@@ -361,7 +361,8 @@
       if (!data.largeFilesDisabled) {
         if (m.kind === 'scan') acts.push(`<button type="button" data-cp="preview" data-i="${i}">Preview</button>`);
         else acts.push(`<button type="button" data-cp="overlay" data-i="${i}">Show on map</button>`);
-        acts.push(`<a href="${esc(auth(m.url))}" download>Download</a>`);
+        // ?download=1: saved as a file even when it comes from the file server
+        acts.push(`<a href="${esc(auth(m.url + '?download=1'))}" download>Download</a>`);
       }
       if (data.canManageLinks) {
         if (m.link === 'possible') acts.push(`<button type="button" data-cp="link" data-i="${i}">Confirm link</button>`, `<button type="button" data-cp="dismiss" data-i="${i}">Not this cave</button>`);
@@ -378,8 +379,9 @@
       <section class="cp-card" id="cp-maps">
         <h3>Maps &amp; GIS <span class="sub">Cave maps, georeferenced images and shapefiles</span></h3>
         <p class="cp-from">From Cave Maps and the uploaded cave map files · <a data-cp="cavemaps">Open Cave Maps</a></p>
+        ${data.mapsUnavailable ? '<div class="cp-note" style="margin-bottom: 10px;">The map files can\'t be listed right now because the photo and map server isn\'t reachable. Please try again later.</div>' : ''}
         ${data.largeFilesDisabled && maps.length ? '<div class="cp-note" style="margin-bottom: 10px;">Viewing and downloading map files is temporarily unavailable while large file transfers are turned off.</div>' : ''}
-        ${items ? `<ul class="cp-files">${items}</ul>` : `<p class="cp-empty">No map files linked to this cave yet.${data.canManageLinks ? ' Upload maps on the Interactive Map tab with this cave\'s ID to link them.' : ''}</p>`}
+        ${items ? `<ul class="cp-files">${items}</ul>` : data.mapsUnavailable ? '' : `<p class="cp-empty">No map files linked to this cave yet.${data.canManageLinks ? ' Upload maps on the Interactive Map tab with this cave\'s ID to link them.' : ''}</p>`}
       </section>`;
   }
 

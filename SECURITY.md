@@ -545,3 +545,40 @@ the server is ever suspected compromised), no forwarding rules or filters you
 didn't make, current recovery phone and address, and a look at the Sent
 folder now and then. If the site moves to its own domain, send from it with
 SPF, DKIM and DMARC set up.
+
+## Photos and maps on the survey's own file server
+
+With `FILE_SERVER_URL` and `FILE_SERVER_SECRET` set, cave photos and map files
+live on a separate machine run by the survey (`file-server/`, set up as in
+`file-server/README.md`) instead of the web hosting.
+
+- **The website still decides who gets a file.** `/cave-pictures/...`,
+  `/cave-maps/...` and `/cave-maps-collection/...` check the login (and the
+  large-files switch) and log map downloads exactly as before, then answer
+  with a redirect to a link signed for that one file (HMAC-SHA256 with the
+  shared secret). It expires after 5 to 10 minutes. Without a valid link the
+  file server answers 403.
+- **The website's own requests** (list, upload, delete) are signed over the
+  method, path, query, time, a one-time nonce and the SHA-256 of the body.
+  A changed, replayed (same nonce) or old (over 5 minutes) request is refused,
+  and an upload whose bytes don't match the signed hash is thrown away. Link
+  and request signatures can't be swapped for one another.
+- **Paths** are checked on both sides (`signing.cleanPath`): only the
+  `pictures` and `maps` areas, at most three folder levels, no `..`, no
+  hidden files, no backslashes or control characters, and the resolved path
+  must stay inside the area's folder.
+- **What a browser gets** from the file server: CORS only for the website's
+  own address, `nosniff`, `no-referrer`, and a `sandbox` content security
+  policy on everything except PDFs, so no file can run as a page on that
+  address. Responses are marked `private`, so Cloudflare doesn't cache them.
+- **The machine** listens only on 127.0.0.1; Cloudflare Tunnel connects out
+  from it, so nothing is opened on the home router. The systemd service runs
+  as its own user with write access to the storage folder only. An optional
+  Cloudflare WAF rule limits `/api/` to the Plesk server's address.
+- **If it's offline**, everything else works: lists answer 503 with a plain
+  message, the Cave Profile says the maps can't be listed right now, and
+  uploads are refused rather than half-done.
+- The page's Content-Security-Policy allows images, fetches and frames from
+  the file server's address (and nowhere else new).
+- The SQLite hillshade tiles stay on the website's server (they're read tile
+  by tile, and their library isn't installed anyway).
