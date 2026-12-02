@@ -23,6 +23,7 @@ const fs = require("fs");
 // for anything but requests to /httpdocs/..., which nothing ever sends.
 const HTACCESS_PATH = path.join(__dirname, "..", ".htaccess");
 const PORT = process.env.PORT || 3000;
+const { withBlock } = require("../lib/app-root-guard");
 
 const CONTENT = `# Written by scripts/write-htaccess.js - see that file for context.
 # Proxies everything to the app running on 127.0.0.1:${PORT} instead of
@@ -34,7 +35,9 @@ ProxyPass / http://127.0.0.1:${PORT}/
 ProxyPassReverse / http://127.0.0.1:${PORT}/
 `;
 
-fs.writeFileSync(HTACCESS_PATH, CONTENT);
+// The rules that stop Apache handing out the app's own files (.env, .git,
+// server.js, ...) stay at the top of the file, ahead of the proxy lines
+fs.writeFileSync(HTACCESS_PATH, withBlock(CONTENT));
 console.log(`Wrote ${HTACCESS_PATH}:`);
 console.log(CONTENT);
 console.log(`If Apache doesn't allow ProxyPass in .htaccess for this vhost, requests will likely start`);

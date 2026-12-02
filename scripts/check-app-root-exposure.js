@@ -21,6 +21,7 @@ const checks = [
   { label: "CAVE_PICTURES_DIR default (httpdocs/cave-pictures/)", target: path.join(APP_ROOT, "httpdocs", "cave-pictures") },
   { label: "SUBMISSIONS_FILE default (pending-submissions.json)", target: path.join(APP_ROOT, "pending-submissions.json") },
   { label: "git metadata (.git/)", target: path.join(APP_ROOT, ".git") },
+  { label: "settings and secrets file (.env)", target: path.join(APP_ROOT, ".env") },
 ];
 
 console.log(`Checking app root: ${APP_ROOT}\n`);

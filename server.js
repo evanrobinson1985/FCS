@@ -537,6 +537,25 @@ function verifyTwoFactorToken(token) {
 // used below are accurate when this app runs behind a TLS-terminating reverse
 // proxy or load balancer (the normal deployment shape for this app).
 app.set("trust proxy", 1);
+// "/API/Login" is not "/api/login": several checks below go by the exact path
+// (the maintenance gate, the no-cache rule, which paths a view-only token
+// opens), so a differently-cased address must not reach a route at all.
+app.set("case sensitive routing", true);
+
+// The address a limit or lockout is counted against. An IPv6 customer is
+// handed a whole /64 block (18 quintillion addresses), so counting each one
+// separately would let a single machine walk past every per-address limit:
+// IPv6 addresses are counted by their /64 instead.
+function clientAddress(req) {
+  const ip = String((req && req.ip) || "unknown").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
+  if (!ip.includes(":")) return ip;
+  let [head, tail = ""] = ip.toLowerCase().split("%")[0].split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+app.locals.clientAddress = clientAddress; // for the test suite
 
 // TEMPORARY diagnostic route - registered before anything else (including
 // the HTTPS-redirect middleware right below) so it's reachable no matter
@@ -650,7 +669,8 @@ app.use(
       },
     },
     crossOriginEmbedderPolicy: false,
-    crossOriginResourcePolicy: { policy: "cross-origin" },
+    // Nothing on another website has any business loading this site's files
+    crossOriginResourcePolicy: { policy: "same-origin" },
     // No "preload": only a registrable domain (caves.org) can be on the
     // browsers' preload list, so on fcs.caves.org it did nothing.
     hsts: {
@@ -659,6 +679,14 @@ app.use(
     },
   })
 );
+
+// Browser features the site never uses are switched off for its pages, so
+// an injected script couldn't turn on a camera or microphone either. (The map
+// can show where you are, so location stays available to the site itself.)
+app.use((req, res, next) => {
+  res.set("Permissions-Policy", "camera=(), microphone=(), payment=(), usb=(), serial=(), bluetooth=(), midi=(), display-capture=(), browsing-topics=(), geolocation=(self)");
+  next();
+});
 
 // CORS: only the configured front-end origin(s) may call this API with
 // credentials. Set ALLOWED_ORIGINS in .env (comma-separated) for any origin
@@ -709,7 +737,7 @@ const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/reauth", "/api/site-updates
 const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
 app.use((req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
-  res.on("finish", () => {
+  res.on("finish", () => { try {
     const u = req.user;
     if (!u || res.statusCode >= 400) return;
     const p = (req.originalUrl || "").split("?")[0];
@@ -733,7 +761,7 @@ app.use((req, res, next) => {
     });
     if (staffLog.length > MAX_STAFF_LOG) staffLog.splice(0, staffLog.length - MAX_STAFF_LOG);
     try { writeFileAtomicSync(STAFF_LOG_FILE, JSON.stringify(staffLog)); } catch (err) { console.error("Could not save the staff activity log:", err.message); }
-  });
+  } catch (err) { console.error("Staff activity logging failed:", err); } });
   next();
 });
 // ---- Suspicious activity: automatic, temporary account restriction --------
@@ -1068,16 +1096,18 @@ app.use((req, res, next) => {
 
   // The JSON body is only read by each route, so it's checked once the
   // request is over (the routes' own validation and sanitizing still apply)
+  // (Nothing in here may throw: an error in an event handler like this one
+  // isn't tied to a request, so it would stop the whole server.)
   res.on("close", () => {
-    const all = findings.slice();
-    if (req.body && typeof req.body === "object" && req.method !== "GET") {
-      try {
+    try {
+      const all = findings.slice();
+      if (req.body && typeof req.body === "object" && req.method !== "GET") {
         attackDetect.scanBody(req.body).forEach((f) => all.push(f));
-      } catch (err) {
-        console.error("Attack check of request body failed:", err);
       }
+      if (all.length) recordSecurityEvent(req, all, blocked ? "Shown the lockout screen instead of the page" : undefined);
+    } catch (err) {
+      console.error("Attack check of a request failed:", err);
     }
-    if (all.length) recordSecurityEvent(req, all, blocked ? "Shown the lockout screen instead of the page" : undefined);
   });
   if (blocked) return sendLockoutPage(req, res, "attack", 403);
   next();
@@ -1894,6 +1924,7 @@ const feedbackLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "You've sent a lot of requests in the last hour. Please try again later." },
+  keyGenerator: clientAddress,
   skip: () => process.env.NODE_ENV === "test",
 });
 
@@ -2033,7 +2064,7 @@ const PANEL_FILES = {
 // (each file's opening comment is for whoever edits it, so it isn't sent)
 const PANELS = Object.fromEntries(Object.entries(PANEL_FILES).map(([k, f]) => [k, fs.readFileSync(f, "utf8").replace(/^<!--[\s\S]*?-->\s*/, "")]));
 app.get("/api/panels/:name", authenticateToken, (req, res) => {
-  const html = PANELS[req.params.name];
+  const html = Object.prototype.hasOwnProperty.call(PANELS, req.params.name) ? PANELS[req.params.name] : null;
   if (!html) return res.status(404).json({ error: "Not found." });
   const isWebmaster = req.user.role === "webmaster";
   let out = null;
@@ -2406,6 +2437,7 @@ const caveJumpLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many scores sent. Take a break and try again later." },
+  keyGenerator: clientAddress,
   skip: () => process.env.NODE_ENV === "test",
 });
 
@@ -2504,6 +2536,7 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many attempts. Please try again in a few minutes." },
+  keyGenerator: clientAddress,
   // The test suite makes far more than 10 login/registration calls across
   // its run, all from the same source as far as this IP-based limiter is
   // concerned - skip it under NODE_ENV=test so tests exercise the actual
@@ -2520,6 +2553,46 @@ const authLimiter = rateLimit({
 // shared computer, or a stolen token, isn't enough on its own. Logging in
 // counts (the password was just typed). The page asks for the password when a
 // request comes back with reauthRequired, then repeats the request.
+// A wrong password here is also a guess at it. A stolen session could
+// otherwise try passwords without limit (and without ever meeting the login
+// page's lockout or emailed code), so after a few wrong ones in a row the
+// session itself is ended: whoever holds it has to log in again.
+const PASSWORD_CONFIRM_MAX = 5;
+const PASSWORD_CONFIRM_WINDOW_MS = 15 * 60 * 1000;
+const PASSWORD_CONFIRM_SIGNED_OUT = "Too many wrong passwords. You've been signed out - please log in again.";
+const passwordConfirmFailures = new Map(); // username -> { count, last }
+// Call when a signed-in account gets its own password wrong. True means the
+// session has just been ended.
+function passwordConfirmFailed(req) {
+  noteSuspicious(req, 3, "password");
+  const name = req.user.username;
+  const f = passwordConfirmFailures.get(name);
+  const count = f && Date.now() - f.last < PASSWORD_CONFIRM_WINDOW_MS ? f.count + 1 : 1;
+  passwordConfirmFailures.delete(name);
+  passwordConfirmFailures.set(name, { count, last: Date.now() });
+  while (passwordConfirmFailures.size > 5000) passwordConfirmFailures.delete(passwordConfirmFailures.keys().next().value);
+  if (count < PASSWORD_CONFIRM_MAX) return false;
+  passwordConfirmFailures.delete(name);
+  if (req.user.sid) {
+    revokeSession(req.user.sid, req.user.exp);
+    recentAuth.delete(req.user.sid);
+  } else {
+    // a token from before sessions had ids: end every session of the account
+    const users = loadUsers();
+    const me = users.find((u) => u.username === name);
+    if (me) { me.tokenVersion = (me.tokenVersion || 0) + 1; saveUsers(users, { backup: false }); }
+  }
+  endActiveSession(name, "signed out: too many wrong passwords");
+  console.warn(`Session of ${name} ended after ${count} wrong passwords in a row`);
+  return true;
+}
+function passwordConfirmRefusal(req, res, message) {
+  const signedOut = passwordConfirmFailed(req);
+  return res.status(401).json(signedOut ? { error: PASSWORD_CONFIRM_SIGNED_OUT, signedOut: true } : { error: message });
+}
+// A password to check against a stored hash: text of a sensible length
+const isPasswordInput = (p) => typeof p === "string" && p.length > 0 && p.length <= MAX_PASSWORD_LENGTH;
+
 const RECENT_AUTH_MS = 10 * 60 * 1000;
 const recentAuth = new Map(); // session id -> confirmed until (ms)
 function markRecentAuth(sid) {
@@ -2536,11 +2609,9 @@ function requireRecentAuth(req, res, next) {
 app.post("/api/reauth", authLimiter, authenticateToken, express.json(), async (req, res) => {
   const password = req.body && req.body.password;
   const me = loadUsers().find((u) => u.username === req.user.username);
-  const ok = typeof password === "string" && password.length <= 200 && me && me.passwordHash && (await bcrypt.compare(password, me.passwordHash));
-  if (!ok) {
-    noteSuspicious(req, 3, "password");
-    return res.status(401).json({ error: "That password isn't right." });
-  }
+  const ok = isPasswordInput(password) && me && me.passwordHash && (await bcrypt.compare(password, me.passwordHash));
+  if (!ok) return passwordConfirmRefusal(req, res, "That password isn't right.");
+  passwordConfirmFailures.delete(req.user.username);
   markRecentAuth(req.user.sid);
   res.json({ success: true });
 });
@@ -2863,9 +2934,11 @@ function isUnknownLoginLockedOut(username) {
     Date.now() - f.last < lockoutWindowMs();
 }
 function recordUnknownLoginFailure(username) {
-  const f = unknownLoginFailures.get(username) || { count: 0, last: 0 };
+  const f = unknownLoginFailures.get(username);
+  // (counted afresh once the lockout time has passed, exactly as for a real account)
+  const fresh = !f || Date.now() - f.last >= lockoutWindowMs();
   unknownLoginFailures.delete(username); // re-insert so the map stays oldest-first
-  unknownLoginFailures.set(username, { count: f.count + 1, last: Date.now() });
+  unknownLoginFailures.set(username, { count: fresh ? 1 : f.count + 1, last: Date.now() });
   while (unknownLoginFailures.size > MAX_TRACKED_UNKNOWN_LOGINS) {
     unknownLoginFailures.delete(unknownLoginFailures.keys().next().value);
   }
@@ -2884,6 +2957,11 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
     if (typeof username !== "string" || typeof password !== "string") {
       return res.status(400).json({ error: "Username and password are required" });
     }
+    // No real username or password is this long; refusing them here keeps
+    // oversized values out of the failed-login records and the hashing
+    if (username.length > MAX_USERNAME_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+      return res.status(401).json({ error: "Invalid username or password" });
+    }
 
     const users = loadUsers();
     const user = users.find((u) => u.username === username);
@@ -2891,7 +2969,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
     if (!user) {
       // Behaves exactly like a real account, lockout included - otherwise
       // "too many attempts" after a few tries would show the name exists.
-      if (isAddressLockedOut(username, req.ip) || isUnknownLoginLockedOut(username)) {
+      if (isAddressLockedOut(username, clientAddress(req)) || isUnknownLoginLockedOut(username)) {
         recordSecurityEvent(req, [{ category: "bruteforce", field: "username", sample: `"${username.slice(0, 40)}" (no such account)` }]);
         return res.status(429).json({
           error: `Too many failed login attempts. Please try again in ${siteConfig.loginLockoutMinutes} minutes.`,
@@ -2906,7 +2984,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
         });
       }
       recordUnknownLoginFailure(username);
-      recordAddressLoginFailure(username, req.ip);
+      recordAddressLoginFailure(username, clientAddress(req));
       return res.status(401).json({ error: "Invalid username or password" });
     }
 
@@ -2919,7 +2997,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       user.loginAttempts >= accountWideLockoutThreshold() &&
       user.lastFailedLogin &&
       Date.now() - new Date(user.lastFailedLogin).getTime() < lockoutMs;
-    if (accountLocked || isAddressLockedOut(user.username, req.ip)) {
+    if (accountLocked || isAddressLockedOut(user.username, clientAddress(req))) {
       recordSecurityEvent(req, [{ category: "bruteforce", field: "username", sample: `"${user.username}" (a real ${user.role} account)` }]);
       return res.status(429).json({
         error: `Too many failed login attempts. Please try again in ${siteConfig.loginLockoutMinutes} minutes.`,
@@ -2932,13 +3010,18 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       !!user.passwordHash && (await bcrypt.compare(password, user.passwordHash));
 
     if (!passwordMatches) {
-      user.loginAttempts = (user.loginAttempts || 0) + 1;
+      // Counted within the lockout time only. The count used to grow for good,
+      // so once an account had ever collected enough failures, one wrong
+      // password every few minutes - from a single machine - kept it locked
+      // for everybody, its owner included.
+      const stale = !user.lastFailedLogin || Date.now() - new Date(user.lastFailedLogin).getTime() >= lockoutMs;
+      user.loginAttempts = stale ? 1 : (user.loginAttempts || 0) + 1;
       user.lastFailedLogin = new Date().toISOString();
       saveUsers(users, { backup: false });
-      recordAddressLoginFailure(user.username, req.ip);
+      recordAddressLoginFailure(user.username, clientAddress(req));
       return res.status(401).json({ error: "Invalid username or password" });
     }
-    ipLoginFailures.delete(ipFailureKey(user.username, req.ip));
+    ipLoginFailures.delete(ipFailureKey(user.username, clientAddress(req)));
 
     // A password once printed in this project's own setup instructions is
     // public: anyone could log in with it, so it's never accepted, whichever
@@ -2991,6 +3074,10 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
     // pending token instead of a real session token. The real token is only
     // issued once that code is confirmed at /api/verify-2fa.
     if (user.twoFactorEnabled || staffMustUseTwoFactor(user)) {
+      if (twoFactorLocked(user)) {
+        saveUsers(users, { backup: false });
+        return res.status(429).json({ error: TWO_FACTOR_LOCKED_MESSAGE });
+      }
       const code = generateOtpCode();
       user.twoFactorCodeHash = hashOtp(code);
       user.twoFactorCodeExpires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
@@ -3062,6 +3149,9 @@ app.post("/api/verify-2fa", authLimiter, express.json(), async (req, res) => {
     if (!user || user.status !== "active" || !user.twoFactorCodeHash || !user.twoFactorCodeExpires) {
       return res.status(400).json({ error: "No pending verification for this account. Please log in again." });
     }
+    if (twoFactorLocked(user)) {
+      return res.status(429).json({ error: TWO_FACTOR_LOCKED_MESSAGE });
+    }
 
     if (new Date(user.twoFactorCodeExpires) < new Date()) {
       delete user.twoFactorCodeHash;
@@ -3084,7 +3174,11 @@ app.post("/api/verify-2fa", authLimiter, express.json(), async (req, res) => {
       return res.status(429).json({ error: "Too many incorrect attempts. Please log in again." });
     }
 
+    if (typeof code !== "string" && typeof code !== "number") {
+      return res.status(400).json({ error: "Verification token and code are required" });
+    }
     if (hashOtp(String(code)) !== user.twoFactorCodeHash) {
+      noteTwoFactorFailure(user);
       user.twoFactorAttempts = (user.twoFactorAttempts || 0) + 1;
       saveUsers(users, { backup: false });
       return res.status(401).json({ error: "Incorrect verification code." });
@@ -3094,6 +3188,8 @@ app.post("/api/verify-2fa", authLimiter, express.json(), async (req, res) => {
     delete user.twoFactorCodeExpires;
     delete user.twoFactorAttempts;
     delete user.twoFactorResends;
+    delete user.twoFactorFailCount;
+    delete user.twoFactorFailSince;
     saveUsers(users, { backup: false });
 
     const sid = newSessionId();
@@ -3168,6 +3264,9 @@ app.post("/api/resend-2fa", authLimiter, express.json(), async (req, res) => {
     if (!user || user.status !== "active") {
       return res.status(400).json({ error: "No pending verification for this account." });
     }
+    if (twoFactorLocked(user)) {
+      return res.status(429).json({ error: TWO_FACTOR_LOCKED_MESSAGE });
+    }
 
     // Each re-send gives a fresh code and a fresh set of guesses, so the
     // number of re-sends per login is capped too.
@@ -3190,6 +3289,27 @@ app.post("/api/resend-2fa", authLimiter, express.json(), async (req, res) => {
     res.status(500).json({ error: "Internal server error" });
   }
 });
+
+// Each login gets a fresh code with a few tries, and nothing used to stop
+// someone who already had the password from logging in again and again for
+// more tries at the six digits. So wrong codes are also counted per account,
+// across logins: after this many in an hour no new code is sent, and none is
+// accepted, until the hour is up.
+const TWO_FACTOR_FAIL_WINDOW_MS = 60 * 60 * 1000;
+const TWO_FACTOR_MAX_FAILS = 15;
+const TWO_FACTOR_LOCKED_MESSAGE =
+  "Too many incorrect verification codes for this account. Wait an hour and try again - and if it wasn't you, change your password (\"Forgot password\").";
+function twoFactorLocked(user) {
+  return (user.twoFactorFailCount || 0) >= TWO_FACTOR_MAX_FAILS && !!user.twoFactorFailSince &&
+    Date.now() - new Date(user.twoFactorFailSince).getTime() < TWO_FACTOR_FAIL_WINDOW_MS;
+}
+function noteTwoFactorFailure(user) {
+  if (!user.twoFactorFailSince || Date.now() - new Date(user.twoFactorFailSince).getTime() >= TWO_FACTOR_FAIL_WINDOW_MS) {
+    user.twoFactorFailSince = new Date().toISOString();
+    user.twoFactorFailCount = 0;
+  }
+  user.twoFactorFailCount = (user.twoFactorFailCount || 0) + 1;
+}
 
 // Admins and webmasters can change or export the whole site, so a stolen or
 // guessed password alone must not be enough to get in: they always get an
@@ -3220,11 +3340,9 @@ app.post("/api/toggle-2fa", authenticateToken, express.json(), async (req, res) 
     }
     if (!enabled) {
       const passwordMatches =
-        !!password && !!user.passwordHash && (await bcrypt.compare(password, user.passwordHash));
-      if (!passwordMatches) {
-        noteSuspicious(req, 3, "password");
-        return res.status(401).json({ error: "Incorrect password." });
-      }
+        isPasswordInput(password) && !!user.passwordHash && (await bcrypt.compare(password, user.passwordHash));
+      if (!passwordMatches) return passwordConfirmRefusal(req, res, "Incorrect password.");
+      passwordConfirmFailures.delete(req.user.username);
       user.twoFactorEnabled = false;
     } else {
       user.twoFactorEnabled = true;
@@ -3648,7 +3766,9 @@ function logFileDownloads(kind) {
         const range = String(req.get("range") || "");
         // 302: sent on to the file server (counted once, like a full download)
         if (res.statusCode === 200 || ((res.statusCode === 206 || res.statusCode === 302) && (!range || /^bytes=0-/.test(range)))) {
-          logDownload(req, { kind, file: path.basename(decodeURIComponent(req.path)).slice(0, 200) });
+          let file = req.path;
+          try { file = decodeURIComponent(req.path); } catch { /* logged as it was sent */ }
+          try { logDownload(req, { kind, file: path.basename(file).slice(0, 200) }); } catch (err) { console.error("Could not log a download:", err); }
         }
       });
     }
@@ -3707,6 +3827,50 @@ app.get("/api/cave-count", (req, res) => {
 });
 
 const MIN_PASSWORD_LENGTH = 10;
+const MAX_PASSWORD_LENGTH = 200;
+const MAX_USERNAME_LENGTH = 64;
+
+// Passwords of 10 characters or more that are on every password-guessing
+// list anyway (compared in lower case), plus this site's own obvious ones
+const COMMON_PASSWORDS = new Set([
+  "1234567890", "12345678910", "123456789a", "1234567890a", "1234567891", "0123456789", "0987654321", "9876543210",
+  "1111111111", "0000000000", "1122334455", "1234512345", "123123123123", "qwertyuiop", "qwerty12345", "qwerty123456",
+  "1q2w3e4r5t", "1q2w3e4r5t6y", "1qaz2wsx3edc", "qazwsxedcrfv", "zxcvbnm123", "asdfghjkl1", "asdfghjkl123", "abcdefghij",
+  "abc1234567", "password123", "password1234", "password12345", "passwordpassword", "p@ssw0rd123", "passw0rd123",
+  "letmein123", "welcome123", "welcome1234", "administrator", "adminadmin", "admin12345", "changeme123", "iloveyou123",
+  "football123", "baseball123", "sunshine123", "princess123", "floridacave", "floridacaves", "cavesurvey", "cavesurvey1",
+]);
+// Why a new password can't be used, or null if it's fine. `about` is the
+// account it's for, so the password can't simply be its username or email.
+function passwordProblem(password, about = {}) {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+    return `Password must be at least ${MIN_PASSWORD_LENGTH} characters long`;
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) return `Password must be at most ${MAX_PASSWORD_LENGTH} characters long`;
+  const lower = password.toLowerCase();
+  if (isPublishedPassword(password) || COMMON_PASSWORDS.has(lower) || /^(.{1,3})\1+$/.test(lower)) {
+    return "That password is too easy to guess. Please choose a different one.";
+  }
+  const own = [about.username, String(about.email || "").split("@")[0]]
+    .filter((v) => typeof v === "string" && v.length >= 4)
+    .map((v) => v.toLowerCase());
+  if (own.some((v) => lower === v || lower.replace(/[^a-z]/g, "") === v.replace(/[^a-z]/g, ""))) {
+    return "Your password can't be your username or email address. Please choose a different one.";
+  }
+  return null;
+}
+
+// Usernames: 3-32 letters, numbers, periods, underscores and hyphens. Names
+// that mean something to JavaScript itself are refused (they're used as keys
+// in the site's records), and nobody can sign up as, or rename themselves to,
+// a name that reads as the site's own staff.
+const USERNAME_MESSAGE = "Username must be 3-32 characters: letters, numbers, periods, underscores, and hyphens only.";
+const UNUSABLE_USERNAMES = new Set(["__proto__", "constructor", "prototype", "hasownproperty", "tostring", "valueof", "__definegetter__", "__definesetter__", "__lookupgetter__", "__lookupsetter__", "isprototypeof", "propertyisenumerable", "tolocalestring"]);
+const STAFF_LIKE_USERNAMES = new Set(["admin", "administrator", "webmaster", "moderator", "treasurer", "staff", "support", "security", "system", "root", "unknown", "anonymous", "fcks", "fcs"]);
+function isValidUsername(username) {
+  return typeof username === "string" && /^[A-Za-z0-9._-]{3,32}$/.test(username) && !UNUSABLE_USERNAMES.has(username.toLowerCase());
+}
+const isStaffLikeUsername = (username) => STAFF_LIKE_USERNAMES.has(String(username).toLowerCase());
 
 // Transitional backward-compat default: every cave-creating route requires
 // a `state`, but the client doesn't send one yet (multi-state frontend work
@@ -4233,6 +4397,12 @@ app.post(
   largeJson,
   (req, res) => {
     const requestData = req.body;
+    if (!requestData || typeof requestData !== "object") {
+      return res.status(400).json({ error: "Invalid data format" });
+    }
+    if ((requestData.action === "updateSingle" || requestData.action === "createNew") && !isPlainObject(requestData.cave)) {
+      return res.status(400).json({ error: "Invalid data format" });
+    }
 
     // Check if this is a single cave update request
     if (requestData.action === "updateSingle" && requestData.cave) {
@@ -4284,6 +4454,12 @@ app.post(
           .status(400)
           .json({ error: "County code is required for new cave." });
       }
+      // The state and county become part of the new cave's ID, which is used
+      // as a file name and shown all over the site: only real ones are taken
+      const stateConfig = typeof stateCode === "string" ? statesConfig.find((st) => st.code === stateCode) : null;
+      if (!stateConfig || typeof countyCode !== "string" || !stateConfig.counties.some((c) => c.code === countyCode)) {
+        return res.status(400).json({ error: "That isn't a valid state and county for a new cave." });
+      }
 
       // A webmaster's chosen ID is used if it's free; otherwise (and for
       // admins) the next number in the county is assigned
@@ -4330,6 +4506,33 @@ app.post(
       if (!Array.isArray(caveData)) {
         return res.status(400).json({ error: "Invalid data format" });
       }
+      // Replacing the whole database at once can wipe or rewrite every cave,
+      // and nothing on the site itself does it: webmasters only, with the
+      // password confirmed, every record checked, and a backup made first.
+      if (req.user.role !== "webmaster") {
+        noteSuspicious(req, 3, "role");
+        return res.status(403).json({ error: "Only a webmaster can replace the whole cave database." });
+      }
+      const confirmedUntil = req.user.sid ? recentAuth.get(req.user.sid) : 0;
+      if (!(confirmedUntil > Date.now())) {
+        return res.status(401).json({ error: "Please confirm your password to do this.", reauthRequired: true });
+      }
+      const ids = new Set();
+      for (const cave of caveData) {
+        if (!isPlainObject(cave) || !isSafeRecordId(cave.id) || ids.has(cave.id)) {
+          return res.status(400).json({ error: "Every cave needs its own valid ID (letters, numbers, hyphens and underscores)." });
+        }
+        ids.add(cave.id);
+      }
+      if (!caveData.length) {
+        return res.status(400).json({ error: "An empty cave database can't be saved." });
+      }
+      try {
+        makeSnapshot("before-replace", req.user.username);
+      } catch (err) {
+        console.error("Backup before replacing the cave database failed:", err);
+        return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was changed." });
+      }
 
       // ── Normalize lat/lng keys on every cave ───────────────────────────
       caveData.forEach((cave) => {
@@ -4354,8 +4557,8 @@ app.post(
   authenticateToken,
   requireRole("admin", "webmaster"),
   (req, res) => {
-    const { id, latitude, longitude } = req.body;
-    if (!id || typeof latitude !== "number" || typeof longitude !== "number") {
+    const { id, latitude, longitude } = req.body || {};
+    if (typeof id !== "string" || !id || !isCoordinate(latitude, 90) || !isCoordinate(longitude, 180)) {
       return res.status(400).json({ error: "Missing or invalid parameters" });
     }
 
@@ -4820,7 +5023,7 @@ app.patch(
   requireRole("admin", "webmaster"),
   async (req, res) => {
     const submissionId = req.params.id;
-    const { status, rejectionReason } = req.body;
+    const { status, rejectionReason } = req.body || {};
 
     if (!status || !["approved", "rejected"].includes(status)) {
       return res
@@ -4877,8 +5080,8 @@ app.patch(
       submission.status = "rejected";
       submission.rejectedBy = req.user.username;
       submission.rejectedDate = new Date().toISOString();
-      if (rejectionReason) {
-        submission.rejectionReason = rejectionReason;
+      if (typeof rejectionReason === "string" && rejectionReason.trim()) {
+        submission.rejectionReason = rejectionReason.trim().slice(0, 2000);
       }
     }
 
@@ -5648,7 +5851,6 @@ app.delete("/delete-narrative", authenticateToken, requireNotReadOnly, express.j
     console.log(
       `[DELETE] File read successfully, length: ${data.length} characters`
     );
-    console.log(`[DELETE] First 200 characters:`, data.substring(0, 200));
 
     try {
       let narratives = [];
@@ -5770,12 +5972,7 @@ app.delete("/delete-narrative", authenticateToken, requireNotReadOnly, express.j
         parseErr.message
       );
       console.error(`[DELETE] Parse error details:`, parseErr);
-      console.error(`[DELETE] Raw file content:`, data);
-      res.status(500).json({
-        error: "Invalid narratives file format",
-        details: parseErr.message,
-        fileLength: data.length,
-      });
+      res.status(500).json({ error: "Invalid narratives file format" });
     }
   });
 });
@@ -6682,7 +6879,7 @@ app.get("/api/sqlite-hillshades/bounds/:filename", authenticateToken, (req, res)
     if (db && db.open) db.close(); // also when something went wrong part-way
     console.error(`Error getting bounds for ${filename}:`, error);
     res.status(500).json({
-      error: error.message,
+      error: "Could not read this hillshade.",
       bounds: [
         [28.0, -83.0],
         [29.5, -81.5],
@@ -7099,7 +7296,7 @@ app.post("/api/create-user", authenticateToken, requireRole("webmaster"), requir
   try {
     const { username, email, password } = req.body;
 
-    if (!username || !email || !password) {
+    if (!username || !email || !password || typeof username !== "string" || typeof email !== "string" || typeof password !== "string") {
       return res.status(400).json({ error: "Username, email, and password are required" });
     }
     const names = nameFields(req, res);
@@ -7107,10 +7304,8 @@ app.post("/api/create-user", authenticateToken, requireRole("webmaster"), requir
     // Same charset restriction as public self-registration - this username/
     // email is rendered in the Account Management table too (escapeStatsHtml()
     // on render is the other half of this defense-in-depth pair).
-    if (!/^[A-Za-z0-9._-]{3,32}$/.test(username)) {
-      return res.status(400).json({
-        error: "Username must be 3-32 characters: letters, numbers, periods, underscores, and hyphens only.",
-      });
+    if (!isValidUsername(username)) {
+      return res.status(400).json({ error: USERNAME_MESSAGE });
     }
     // No profanity, slurs or gruesome words (lib/username-filter.js)
     if (isOffensiveName(username)) {
@@ -7125,11 +7320,11 @@ app.post("/api/create-user", authenticateToken, requireRole("webmaster"), requir
     if (!emailCheck.ok) {
       return res.status(400).json({ error: emailCheck.reason, suggestion: emailCheck.suggestion });
     }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({
-        error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long`,
-      });
+    if (email.length > 254) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
     }
+    const weak = passwordProblem(password, { username, email });
+    if (weak) return res.status(400).json({ error: weak });
 
     const users = loadUsers();
     if (isUsernameInUse(users, username)) {
@@ -7437,11 +7632,9 @@ function restoreSnapshot(snapshot, by) {
 async function confirmWebmasterPassword(req, res) {
   const password = req.body && req.body.password;
   const me = loadUsers().find((u) => u.username === req.user.username);
-  const ok = typeof password === "string" && me && me.passwordHash && (await bcrypt.compare(password, me.passwordHash));
-  if (!ok) {
-    noteSuspicious(req, 3, "password");
-    res.status(401).json({ error: "That password isn't right. Restoring needs your current password." });
-  }
+  const ok = isPasswordInput(password) && me && me.passwordHash && (await bcrypt.compare(password, me.passwordHash));
+  if (!ok) passwordConfirmRefusal(req, res, "That password isn't right. Restoring needs your current password.");
+  else passwordConfirmFailures.delete(req.user.username);
   return !!ok;
 }
 
@@ -7519,17 +7712,25 @@ app.post("/api/snapshots/restore-upload", authenticateToken, requireRole("webmas
   backupUpload.single("backup")(req, res, async (err) => {
     if (err) return res.status(400).json({ error: err.message || "Upload failed" });
     if (!req.file) return res.status(400).json({ error: "Choose a backup file first." });
-    if (!(await confirmWebmasterPassword(req, res))) return;
-    const { snapshot, error, needsPassphrase } = snapshots.parse(req.file.buffer, { passphrase: req.body && req.body.passphrase });
-    if (error) return res.status(400).json({ error, needsPassphrase: !!needsPassphrase });
-    const result = restoreSnapshot(snapshot, req.user.username);
-    if (result.error) return res.status(400).json({ error: result.error });
-    res.json({
-      success: true,
-      restoredFrom: snapshot.createdAt,
-      savedCurrentAs: result.before.id,
-      narrativesIncluded: !!snapshot.narratives,
-    });
+    // (an error thrown in this callback belongs to no request, and would
+    // stop the whole server instead of failing this one upload)
+    try {
+      if (!(await confirmWebmasterPassword(req, res))) return;
+      const passphrase = req.body && typeof req.body.passphrase === "string" ? req.body.passphrase.slice(0, 200) : undefined;
+      const { snapshot, error, needsPassphrase } = snapshots.parse(req.file.buffer, { passphrase });
+      if (error) return res.status(400).json({ error, needsPassphrase: !!needsPassphrase });
+      const result = restoreSnapshot(snapshot, req.user.username);
+      if (result.error) return res.status(400).json({ error: result.error });
+      res.json({
+        success: true,
+        restoredFrom: snapshot.createdAt,
+        savedCurrentAs: result.before.id,
+        narrativesIncluded: !!snapshot.narratives,
+      });
+    } catch (restoreErr) {
+      console.error("Restoring from an uploaded backup failed:", restoreErr);
+      if (!res.headersSent) res.status(500).json({ error: "The backup couldn't be restored." });
+    }
   });
 });
 
@@ -7693,7 +7894,7 @@ app.post("/api/create-account", authLimiter, express.json(), async (req, res) =>
   try {
     const { username, email, password } = req.body;
 
-    if (!username || !email || !password) {
+    if (!username || !email || !password || typeof username !== "string" || typeof email !== "string" || typeof password !== "string") {
       return res.status(400).json({ error: "Username, email, and password are required" });
     }
     // This route is unauthenticated (anyone can self-register), and both
@@ -7701,16 +7902,17 @@ app.post("/api/create-account", authLimiter, express.json(), async (req, res) =>
     // Management tab - restricting the charset here is what stops someone
     // from signing up with a username/email containing HTML/JS syntax in
     // the first place, as defense-in-depth alongside escaping on render.
-    if (!/^[A-Za-z0-9._-]{3,32}$/.test(username)) {
-      return res.status(400).json({
-        error: "Username must be 3-32 characters: letters, numbers, periods, underscores, and hyphens only.",
-      });
+    if (!isValidUsername(username)) {
+      return res.status(400).json({ error: USERNAME_MESSAGE });
     }
     // No profanity, slurs or gruesome words (lib/username-filter.js)
     if (isOffensiveName(username)) {
       return res.status(400).json({ error: OFFENSIVE_NAME_MESSAGE });
     }
-    if (!/^[^\s<>"'&]+@[^\s<>"'&]+\.[^\s<>"'&]+$/.test(email)) {
+    if (isStaffLikeUsername(username)) {
+      return res.status(400).json({ error: "Username already exists" });
+    }
+    if (email.length > 254 || !/^[^\s<>"'&]+@[^\s<>"'&]+\.[^\s<>"'&]+$/.test(email)) {
       return res.status(400).json({ error: "Please enter a valid email address." });
     }
     // Real-looking address whose domain can actually receive email, not a
@@ -7719,11 +7921,8 @@ app.post("/api/create-account", authLimiter, express.json(), async (req, res) =>
     if (!emailCheck.ok) {
       return res.status(400).json({ error: emailCheck.reason, suggestion: emailCheck.suggestion });
     }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({
-        error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long`,
-      });
-    }
+    const weak = passwordProblem(password, { username, email });
+    if (weak) return res.status(400).json({ error: weak });
     const names = nameFields(req, res);
     if (!names) return;
 
@@ -7821,6 +8020,7 @@ const emailCheckLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many checks. Please try again in a few minutes." },
+  keyGenerator: clientAddress,
   skip: () => process.env.NODE_ENV === "test",
 });
 
@@ -7926,6 +8126,14 @@ app.post("/api/resend-verification", authLimiter, express.json(), async (req, re
     if (typeof username !== "string" || typeof password !== "string" || !username || !password) {
       return res.status(400).json({ error: "Username and password are required" });
     }
+    if (username.length > MAX_USERNAME_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+      return res.status(401).json({ error: "Invalid username or password" });
+    }
+    // Counted against the same per-address lockout as logging in
+    const address = clientAddress(req);
+    if (isAddressLockedOut(username, address)) {
+      return res.status(429).json({ error: `Too many failed attempts. Please try again in ${siteConfig.loginLockoutMinutes} minutes.` });
+    }
     const users = loadUsers();
     const user = users.find((u) => u.username === username);
 
@@ -7934,6 +8142,7 @@ app.post("/api/resend-verification", authLimiter, express.json(), async (req, re
       const pendingList = loadPendingSignups();
       const pending = await findPendingSignupByLogin(pendingList, username, password);
       if (!pending) {
+        recordAddressLoginFailure(username, address);
         return res.status(401).json({ error: "Invalid username or password" });
       }
       const verifyUrl = startPendingSignupVerification(pending, req);
@@ -7947,12 +8156,16 @@ app.post("/api/resend-verification", authLimiter, express.json(), async (req, re
       return res.json({ success: true, message: "We've sent a new confirmation link to your email address." });
     }
 
-    const passwordMatches = user.passwordHash ? await bcrypt.compare(password, user.passwordHash) : false;
-    if (!passwordMatches) {
+    // Only an account that is actually waiting for its email to be confirmed
+    // has its password checked here. For every other account this used to
+    // answer differently for a right and a wrong password, which made it a
+    // way to guess passwords that never met the login page's lockout: now
+    // they all get the same reply (after the same hashing time), right or wrong.
+    const waiting = isEmailUnconfirmed(user) && !!user.passwordHash;
+    const passwordMatches = await bcrypt.compare(password, waiting ? user.passwordHash : DUMMY_PASSWORD_HASH);
+    if (!waiting || !passwordMatches) {
+      recordAddressLoginFailure(username, address);
       return res.status(401).json({ error: "Invalid username or password" });
-    }
-    if (!isEmailUnconfirmed(user)) {
-      return res.status(400).json({ error: "This account's email address doesn't need confirming." });
     }
     const verifyUrl = startEmailVerification(user, req);
     saveUsers(users, { backup: false });
@@ -8032,11 +8245,11 @@ app.post("/api/reset-password", authLimiter, express.json(), async (req, res) =>
     if (typeof token !== "string" || !token || !newPassword) {
       return res.status(400).json({ error: "Token and new password are required" });
     }
-    if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({
-        error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long`,
-      });
+    if (token.length > 200) {
+      return res.status(400).json({ error: "This reset link is invalid or has expired. Please request a new one." });
     }
+    const tooSimple = passwordProblem(newPassword);
+    if (tooSimple) return res.status(400).json({ error: tooSimple });
 
     const users = loadUsers();
     const tokenHash = hashResetToken(token);
@@ -8047,6 +8260,11 @@ app.post("/api/reset-password", authLimiter, express.json(), async (req, res) =>
         error: "This reset link is invalid or has expired. Please request a new one.",
       });
     }
+    const weak = passwordProblem(newPassword, user);
+    if (weak) return res.status(400).json({ error: weak });
+    // The emailed code was just used: any wrong-code count starts again
+    delete user.twoFactorFailCount;
+    delete user.twoFactorFailSince;
 
     user.passwordHash = await bcrypt.hash(newPassword, 12);
     delete user.resetTokenHash;
@@ -8075,24 +8293,19 @@ app.post("/api/change-password", authLimiter, authenticateToken, express.json(),
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ error: "Current password and new password are required" });
     }
-    if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({
-        error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long`,
-      });
-    }
 
     const users = loadUsers();
     const user = users.find((u) => u.username === req.user.username);
     if (!user) {
       return res.status(404).json({ error: "User not found" });
     }
+    const weak = passwordProblem(newPassword, user);
+    if (weak) return res.status(400).json({ error: weak });
 
     const passwordMatches =
-      !!user.passwordHash && (await bcrypt.compare(currentPassword, user.passwordHash));
-    if (!passwordMatches) {
-      noteSuspicious(req, 3, "password");
-      return res.status(401).json({ error: "Incorrect current password." });
-    }
+      isPasswordInput(currentPassword) && !!user.passwordHash && (await bcrypt.compare(currentPassword, user.passwordHash));
+    if (!passwordMatches) return passwordConfirmRefusal(req, res, "Incorrect current password.");
+    passwordConfirmFailures.delete(req.user.username);
 
     user.passwordHash = await bcrypt.hash(newPassword, 12);
     user.loginAttempts = 0;
@@ -8128,14 +8341,15 @@ app.post("/api/change-username", authLimiter, authenticateToken, express.json(),
     // (POST /api/create-account, POST /api/create-user) - this username is
     // rendered in the Account Management table too (escapeStatsHtml() on
     // render is the other half of that defense-in-depth pair).
-    if (!/^[A-Za-z0-9._-]{3,32}$/.test(newUsername)) {
-      return res.status(400).json({
-        error: "Username must be 3-32 characters: letters, numbers, periods, underscores, and hyphens only.",
-      });
+    if (!isValidUsername(newUsername)) {
+      return res.status(400).json({ error: USERNAME_MESSAGE });
     }
     // No profanity, slurs or gruesome words (lib/username-filter.js)
     if (isOffensiveName(newUsername)) {
       return res.status(400).json({ error: OFFENSIVE_NAME_MESSAGE });
+    }
+    if (isStaffLikeUsername(newUsername) && req.user.role !== "webmaster") {
+      return res.status(400).json({ error: "That username is already taken." });
     }
 
     const users = loadUsers();
@@ -8145,11 +8359,9 @@ app.post("/api/change-username", authLimiter, authenticateToken, express.json(),
     }
 
     const passwordMatches =
-      !!user.passwordHash && (await bcrypt.compare(currentPassword, user.passwordHash));
-    if (!passwordMatches) {
-      noteSuspicious(req, 3, "password");
-      return res.status(401).json({ error: "Incorrect current password." });
-    }
+      isPasswordInput(currentPassword) && !!user.passwordHash && (await bcrypt.compare(currentPassword, user.passwordHash));
+    if (!passwordMatches) return passwordConfirmRefusal(req, res, "Incorrect current password.");
+    passwordConfirmFailures.delete(req.user.username);
 
     if (newUsername === user.username) {
       return res.status(400).json({ error: "That's already your username." });
@@ -8460,6 +8672,12 @@ app.use((err, req, res, next) => {
   if (!res.headersSent && err && err.type === "entity.too.large") {
     return res.status(413).json({ error: "That request is too large." });
   }
+  if (!res.headersSent && err && err.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: "Requests from that website aren't allowed." });
+  }
+  if (!res.headersSent && err && (err.type === "entity.verify.failed" || err.type === "charset.unsupported" || err.type === "encoding.unsupported" || err.status === 400)) {
+    return res.status(400).json({ error: "That request couldn't be read." });
+  }
   if (!res.headersSent && err && err.type === "entity.parse.failed") {
     return res.status(400).json({ error: "That request isn't valid JSON." });
   }
@@ -8494,7 +8712,13 @@ process.on("unhandledRejection", (reason) => {
 // every request timed out waiting for a server that was never actually
 // listening.
 if (process.env.NODE_ENV !== "test") {
-  app.listen(PORT, "0.0.0.0", () => {
+  // Only this machine can connect by default: visitors come through the web
+  // server in front (Passenger, or a proxy to 127.0.0.1), which is what adds
+  // HTTPS and the visitor's real address. Listening on every network
+  // interface would let anyone who can reach the port skip that, over plain
+  // HTTP, and claim any address they like to dodge the lockouts. Set
+  // HOST=0.0.0.0 only where the proxy runs on a different machine or container.
+  app.listen(PORT, process.env.HOST || "127.0.0.1", () => {
     console.log(`Webmaster portal running at http://localhost:${PORT}`);
     console.log("Cave maps directories:");
     console.log("  - GeoTIFF files: ./cave-maps/geotiff/");

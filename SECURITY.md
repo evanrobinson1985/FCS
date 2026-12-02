@@ -468,6 +468,101 @@ Fixed:
   reputation) from many addresses. At most one reset email per account every
   5 minutes and one sign-up notice an hour, with the same reply either way.
 
+## Security review, fourth pass (December 2026)
+
+Fixed:
+
+- **Passwords could be tested without any lockout.** "Send the confirmation
+  email again" answered differently for a right and a wrong password on any
+  existing account, and counted nothing. It now gives the same "Invalid
+  username or password" for every account that isn't waiting for its email to
+  be confirmed, and failures count towards the per-address lockout.
+- **A stolen session could guess the account's password for ever.** The
+  password boxes inside the site (confirming a sensitive action, changing the
+  password or username, turning off two-step sign-in, restoring a backup) had
+  no limit of their own. Five wrong passwords in 15 minutes now end that
+  session.
+- **Anyone could keep an account locked out indefinitely.** The failed-login
+  count never expired, so one wrong password every quarter of an hour kept a
+  member locked out for good. The count now starts again once the last failure
+  is older than the lockout time.
+- **Limits could be dodged from an IPv6 connection**, where one customer owns
+  billions of addresses. Every per-address limit and lockout now counts a
+  whole IPv6 /64 network as one visitor (`clientAddress`).
+- **Two-step sign-in codes** could be guessed at 5 tries per sign-in, sign-in
+  after sign-in, by someone who already had the password. After 15 wrong
+  codes in an hour, codes are refused for that account until the hour is up.
+- **Ways to crash the whole site.** Any error outside a normal request (in
+  the staff-log and attack-check hooks, and in the backup-upload handler)
+  stopped the server process. They're now caught.
+- **The whole cave database could be replaced in one request** by any admin,
+  with no checks, no backup and no password. That is now webmaster-only,
+  needs a recently confirmed password, checks every record, refuses an empty
+  database and takes a backup first. (The page itself never uses it.)
+- **A new cave's county wasn't checked** when staff created it directly. It
+  becomes part of the cave's ID and of file names, so only the real states
+  and counties are taken. Moving a cave now checks the coordinates too.
+- **Addresses with odd capitals** (`/API/...`) skipped the maintenance-mode
+  gate and the "never cache" rule while still reaching the same code. Routes
+  are now matched exactly.
+- **New passwords** can't be very common ones, a short pattern repeated, or
+  the account's own username or email name, and are capped at 200 characters
+  (as are sign-in attempts, so huge inputs aren't hashed or stored).
+- **Usernames** that read as the site's staff (`admin`, `webmaster`,
+  `support`...) can't be signed up for or renamed to by members, and names
+  that mean something to JavaScript (`__proto__`, `constructor`) are refused.
+- **Internal error text** is no longer sent to the browser from the hillshade
+  and narrative routes; a malformed request body gets a plain 400.
+- **The app listened on every network interface.** It now listens only on
+  this machine (`127.0.0.1`), which is all the web server in front of it
+  needs. Set `HOST=0.0.0.0` only if the proxy runs on a different machine.
+- **Backups:** an uploaded backup can't unpack to more than 512 MB, and only
+  the files a backup is meant to hold are ever looked up. Encrypted values
+  must carry a full-length integrity tag.
+- **Headers:** browsers are told not to give the site camera, microphone,
+  payment or USB access (`Permissions-Policy`), and other sites can't embed
+  this site's files (`Cross-Origin-Resource-Policy: same-origin`).
+
+### The web server and the app's own files
+
+On the live host, Apache's document root is the app's own folder. Apache will
+hand out any real file there (`.env` with every secret, `.git/`, `server.js`,
+`data/`) without the request ever reaching the app, so no sign-in check
+applies. Two layers deal with this:
+
+1. **Move the private data out** (unchanged, and still the real fix):
+   `npm run check-exposure`, then `npm run relocate-private-data`.
+2. **New: `npm run protect-files`** writes a block of rules into the app
+   root's `.htaccess` that makes Apache answer 404 for hidden files, the code
+   and data folders, and `/httpdocs/`. `setup-proxy` and `remove-proxy` keep
+   the block. It can't cover `/cave-maps/` (that address belongs to the site
+   itself), which is why step 1 still matters.
+
+After running it, check from a browser that `/.env` and `/server.js` say Not
+Found and the site still loads. If every page shows a 500 error, the host
+doesn't allow these rules: delete the block between the BEGIN/END markers.
+These rules have been tested against the site's own addresses, but not on the
+live Apache.
+
+Still open after this pass:
+
+- The page's security policy still allows inline scripts (`'unsafe-inline'`),
+  and the session token lives in the browser's sessionStorage. A script
+  injection bug, if one were ever found, could therefore read the token. All
+  user-supplied text is escaped, and narratives are sanitised, but the policy
+  isn't the backstop it could be until the page's inline scripts are moved
+  into files.
+- Two-step sign-in is by emailed code, so it is only as strong as the
+  member's mailbox.
+- `trust proxy` is set for one proxy in front of the app. If Plesk puts two
+  in front (nginx and Apache), every visitor may look like the same address.
+  Signed in as a webmaster, check `/api/debug-headers` shows your real address.
+- Sign-up still says when a username is taken.
+- Any approved member can read the whole cave database: that is what the
+  site is for, and the download log and watermarks are the control.
+- `xlsx` (used only by the import scripts, never by the site) has a known
+  advisory with no fixed version on npm.
+
 ## Encryption at rest
 
 Members' personal details and the site's backups are encrypted on disk

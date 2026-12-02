@@ -1117,7 +1117,7 @@ describe("cave database storage", () => {
       .set("Authorization", `Bearer ${token}`)
       .send({
         action: "createNew",
-        cave: { county: "01", name: 'Cave "Quoted" Name', latitude: 29.1, longitude: -82.3 },
+        cave: { county: "BA", name: 'Cave "Quoted" Name', latitude: 29.1, longitude: -82.3 },
       });
     assert.equal(saveRes.status, 200);
 
@@ -1134,7 +1134,7 @@ describe("cave database storage", () => {
     await request(app)
       .post("/api/save-cave-database")
       .set("Authorization", `Bearer ${token}`)
-      .send({ action: "createNew", cave: { county: "02", name: "Backup Trigger Cave" } });
+      .send({ action: "createNew", cave: { county: "BF", name: "Backup Trigger Cave" } });
 
     const afterCount = fs.readdirSync(backupDir).length;
     assert.ok(afterCount > before, "expected a new backup file after the write");
@@ -1153,28 +1153,28 @@ describe("cave database storage", () => {
   test("generates a state-prefixed ID for a non-Florida state, numbered independently of Florida's same county code", async () => {
     const token = await login("webmaster1", WEBMASTER_PASSWORD);
 
-    // Seed a Florida cave in county "AL" first...
+    // Seed a Florida cave in county "CA" first...
     const flRes = await request(app)
       .post("/api/save-cave-database")
       .set("Authorization", `Bearer ${token}`)
-      .send({ action: "createNew", cave: { state: "FL", county: "AL", name: "Florida Alachua Cave" } });
+      .send({ action: "createNew", cave: { state: "FL", county: "CA", name: "Florida Calhoun Cave" } });
     assert.equal(flRes.status, 200);
 
-    // ...then a Georgia cave that happens to reuse "AL" as its own county
-    // code (Georgia's real code for Allen County) - must not collide with
+    // ...then a Georgia cave that happens to reuse "CA" as one of its own county
+    // codes - must not collide with
     // or continue Florida's numbering for that same county-code string.
     const gaRes = await request(app)
       .post("/api/save-cave-database")
       .set("Authorization", `Bearer ${token}`)
-      .send({ action: "createNew", cave: { state: "GA", county: "AL", name: "Georgia Allen Cave" } });
+      .send({ action: "createNew", cave: { state: "GA", county: "CA", name: "Georgia Same-Code Cave" } });
     assert.equal(gaRes.status, 200);
-    assert.match(gaRes.body.caveId, /^GAAL\d{3}$/);
+    assert.match(gaRes.body.caveId, /^GACA\d{3}$/);
     assert.notEqual(gaRes.body.caveId, flRes.body.caveId);
 
     const dbRes = await request(app).get("/api/cave-database").set("Authorization", `Bearer ${token}`);
     const gaCave = dbRes.body.find((c) => c.id === gaRes.body.caveId);
     assert.equal(gaCave.state, "GA");
-    assert.equal(gaCave.county, "AL");
+    assert.equal(gaCave.county, "CA");
   });
 });
 
@@ -1191,7 +1191,7 @@ describe("moving a cave's pin on the map (POST /api/update-cave-location)", () =
     const res = await request(app)
       .post("/api/save-cave-database")
       .set("Authorization", `Bearer ${token}`)
-      .send({ action: "createNew", cave: { county: "03", name: "Movable Cave", latitude: 29.1, longitude: -82.3 } });
+      .send({ action: "createNew", cave: { county: "BK", name: "Movable Cave", latitude: 29.1, longitude: -82.3 } });
     moveCaveId = res.body.caveId;
   });
 
@@ -1714,7 +1714,7 @@ describe("pending submissions", () => {
     const createRes = await request(app)
       .post("/api/save-cave-database")
       .set("Authorization", `Bearer ${webmasterToken}`)
-      .send({ action: "createNew", cave: { county: "04", name: "Original Name", notes: "original notes" } });
+      .send({ action: "createNew", cave: { county: "BR", name: "Original Name", notes: "original notes" } });
     const caveId = createRes.body.caveId;
 
     const submitRes = await request(app)
@@ -1860,11 +1860,11 @@ describe("cave-data routes are unrestricted (no per-user state scoping)", () => 
     await request(app)
       .post("/api/save-cave-database")
       .set("Authorization", `Bearer ${webmasterToken}`)
-      .send({ action: "createNew", cave: { state: "FL", county: "SC", name: "Scoping Test FL Cave" } });
+      .send({ action: "createNew", cave: { state: "FL", county: "SA", name: "Scoping Test FL Cave" } });
     const gaRes = await request(app)
       .post("/api/save-cave-database")
       .set("Authorization", `Bearer ${webmasterToken}`)
-      .send({ action: "createNew", cave: { state: "GA", county: "SC", name: "Scoping Test GA Cave" } });
+      .send({ action: "createNew", cave: { state: "GA", county: "SA", name: "Scoping Test GA Cave" } });
     gaCaveId = gaRes.body.caveId;
   });
 
@@ -2439,7 +2439,7 @@ describe("website management: site status, banner, and maintenance mode", () => 
       const res = await request(app)
         .post("/api/save-cave-database")
         .set("Authorization", `Bearer ${token}`)
-        .send({ action: "createNew", cave: { state: "FL", county: "RO", name: "Webmaster Still Writes During Read-Only" } });
+        .send({ action: "createNew", cave: { state: "FL", county: "OR", name: "Webmaster Still Writes During Read-Only" } });
       assert.equal(res.status, 200);
     });
   });
@@ -4899,8 +4899,8 @@ describe("security review fixes", () => {
   test("signing up with an email that already has an account looks the same as a new sign-up", async () => {
     const users = readUserList();
     const taken = users.find((u) => u.username === "review-member").email;
-    const fresh = await request(app).post("/api/create-account").send({ username: "brandnewcaver", email: "brandnewcaver@gmail.com", password: "BrandNewCaver123!", firstName: "Brand", lastName: "New" });
-    const dup = await request(app).post("/api/create-account").send({ username: "someoneelse", email: taken, password: "SomeoneElse123!", firstName: "Some", lastName: "One" });
+    const fresh = await request(app).post("/api/create-account").send({ username: "brandnewcaver", email: "brandnewcaver@gmail.com", password: "FreshSignUpPass123!", firstName: "Brand", lastName: "New" });
+    const dup = await request(app).post("/api/create-account").send({ username: "someoneelse", email: taken, password: "DifferentCaver123!", firstName: "Some", lastName: "One" });
     assert.equal(fresh.status, 200);
     assert.equal(dup.status, fresh.status);
     assert.deepEqual(dup.body, fresh.body);
@@ -5182,5 +5182,177 @@ describe("the site's email can't be used to send someone else's message", () => 
     }
     assert.deepEqual(statuses, [200, 200, 502], "the fourth email to the same address is refused");
     app.locals.resetVerificationMailLimit();
+  });
+});
+
+// Fourth security review: see "Security review, fourth pass" in SECURITY.md
+describe("security review, fourth pass", () => {
+  before(async () => {
+    await seedUser({ username: "pass4-admin", password: "Pass4AdminPass123!", role: "admin" });
+    await seedUser({ username: "pass4-member", password: "Pass4MemberPass123!", role: "member" });
+    await seedUser({ username: "pass4-guess", password: "Pass4GuessPass123!", role: "member" });
+    await seedUser({ username: "pass4-slow", password: "Pass4SlowPass123!", role: "member" });
+  });
+
+  test("resending a confirmation email can't be used to test passwords of existing accounts", async () => {
+    const right = await request(app).post("/api/resend-verification").send({ username: "pass4-member", password: "Pass4MemberPass123!" });
+    const wrong = await request(app).post("/api/resend-verification").send({ username: "pass4-member", password: "not-the-password" });
+    assert.equal(right.status, 401);
+    assert.equal(wrong.status, 401);
+    assert.deepEqual(right.body, wrong.body, "a right and a wrong password look the same");
+    const huge = await request(app).post("/api/resend-verification").send({ username: "pass4-member", password: "x".repeat(5000) });
+    assert.equal(huge.status, 401);
+  });
+
+  test("a signed-in session is ended after five wrong password confirmations in a row", async () => {
+    const token = await login("pass4-guess", "Pass4GuessPass123!");
+    const h = { Authorization: `Bearer ${token}` };
+    const replies = [];
+    for (let i = 0; i < 5; i++) replies.push(await request(app).post("/api/reauth").set(h).send({ password: `guess-number-${i}` }));
+    assert.deepEqual(replies.map((r) => r.status), [401, 401, 401, 401, 401]);
+    assert.ok(!replies[3].body.signedOut);
+    assert.equal(replies[4].body.signedOut, true);
+    const after = await request(app).post("/api/reauth").set(h).send({ password: "Pass4GuessPass123!" });
+    assert.ok([401, 403].includes(after.status), "the session no longer works, even with the right password");
+    assert.ok(!after.body.ok);
+  });
+
+  test("one old wrong password doesn't count towards a lockout for ever", async () => {
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await request(app).post("/api/login").send({ username: "pass4-slow", password: "wrong-one" })).status, 401);
+    }
+    // Age the failures past the lockout window, as if they happened long ago
+    const file = usersFilePath();
+    const users = readUserList();
+    const stored = JSON.parse(fs.readFileSync(file, "utf8"));
+    const index = users.findIndex((u) => u.username === "pass4-slow");
+    assert.equal(users[index].loginAttempts, 2);
+    stored[index].lastFailedLogin = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    fs.writeFileSync(file, JSON.stringify(stored, null, 2));
+    assert.equal((await request(app).post("/api/login").send({ username: "pass4-slow", password: "wrong-again" })).status, 401);
+    assert.equal(readUserList().find((u) => u.username === "pass4-slow").loginAttempts, 1, "the count starts again");
+    await login("pass4-slow", "Pass4SlowPass123!");
+  });
+
+  test("sign-in refuses absurdly long usernames and passwords without checking them", async () => {
+    const longName = await request(app).post("/api/login").send({ username: "a".repeat(500), password: "whatever-password" });
+    const longPass = await request(app).post("/api/login").send({ username: "pass4-member", password: "p".repeat(5000) });
+    assert.equal(longName.status, 401);
+    assert.equal(longPass.status, 401);
+  });
+
+  test("addresses in one IPv6 network count as one visitor for the limits", () => {
+    const addr = app.locals.clientAddress;
+    assert.equal(addr({ ip: "203.0.113.9" }), "203.0.113.9");
+    assert.equal(addr({ ip: "::ffff:203.0.113.9" }), "203.0.113.9");
+    assert.equal(addr({ ip: "2001:db8:1:2:aaaa:bbbb:cccc:dddd" }), addr({ ip: "2001:0db8:0001:0002::1" }));
+    assert.equal(addr({ ip: "2001:db8:1:2::1" }), "2001:db8:1:2::/64");
+    assert.notEqual(addr({ ip: "2001:db8:1:2::1" }), addr({ ip: "2001:db8:1:3::1" }));
+    assert.equal(addr({ ip: "::1" }), "0:0:0:0::/64");
+  });
+
+  test("new passwords can't be common ones, repeats, or the account's own name", async () => {
+    const attempt = (username, password) =>
+      request(app).post("/api/create-account").send({ firstName: "Weak", lastName: "Password", username, email: `${username}@example.com`, password });
+    for (const [username, password] of [
+      ["weakpass-a", "password123"],
+      ["weakpass-b", "abcabcabcabc"],
+      ["weakpass-c", "aaaaaaaaaaaa"],
+      ["weakpassword", "WeakPassword1!"],
+      ["weakpass-d", "x".repeat(201)],
+    ]) {
+      const res = await attempt(username, password);
+      assert.equal(res.status, 400, `${password.slice(0, 20)} should be refused`);
+    }
+  });
+
+  test("nobody can sign up under a name that reads as the site's staff, or one JavaScript reserves", async () => {
+    const attempt = (username) =>
+      request(app).post("/api/create-account").send({ firstName: "Some", lastName: "Body", username, email: `signup-${Date.now()}@example.com`, password: "AGoodLongPass123!" });
+    for (const username of ["Admin", "webmaster", "Support", "__proto__", "constructor", "a b", "x".repeat(40)]) {
+      const res = await attempt(username);
+      assert.equal(res.status, 400, username);
+    }
+    assert.ok(!readPendingList().some((p) => ["admin", "webmaster", "support"].includes(String(p.username).toLowerCase())));
+  });
+
+  test("replacing the whole cave database is for a webmaster who has just confirmed their password", async () => {
+    const adminH = { Authorization: `Bearer ${await login("pass4-admin", "Pass4AdminPass123!")}` };
+    const wmH = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const caves = (await request(app).get("/api/cave-database").set(wmH)).body;
+    assert.ok(caves.length > 0);
+
+    const asAdmin = await request(app).post("/api/save-cave-database").set(adminH).send(caves);
+    assert.equal(asAdmin.status, 403);
+
+    // (signing in counts as confirming the password for the next ten minutes)
+    assert.equal((await request(app).post("/api/save-cave-database").set(wmH).send([])).status, 400, "an empty database is refused");
+    assert.equal((await request(app).post("/api/save-cave-database").set(wmH).send([...caves, { id: "../../etc/passwd", name: "x" }])).status, 400);
+    assert.equal((await request(app).post("/api/save-cave-database").set(wmH).send([...caves, caves[0]])).status, 400, "duplicate IDs are refused");
+    assert.equal((await request(app).post("/api/save-cave-database").set(wmH).send([...caves, "not a cave"])).status, 400);
+    const ok = await request(app).post("/api/save-cave-database").set(wmH).send(caves);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await request(app).get("/api/cave-database").set(wmH)).body.length, caves.length);
+  });
+
+  test("a new cave must be in a real state and county", async () => {
+    const h = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const make = (cave) => request(app).post("/api/save-cave-database").set(h).send({ action: "createNew", cave });
+    assert.equal((await make({ state: "FL", county: "../", name: "Bad county" })).status, 400);
+    assert.equal((await make({ state: "ZZ", county: "AL", name: "Bad state" })).status, 400);
+    assert.equal((await make({ state: { $ne: 1 }, county: "AL", name: "Not text" })).status, 400);
+    assert.equal((await request(app).post("/api/save-cave-database").set(h).send({ action: "createNew", cave: "text" })).status, 400);
+  });
+
+  test("moving a cave needs real coordinates and a text ID", async () => {
+    const h = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const id = (await request(app).get("/api/cave-database").set(h)).body[0].id;
+    const move = (body) => request(app).post("/api/update-cave-location").set(h).send(body);
+    assert.equal((await move({ id, latitude: 999, longitude: -82 })).status, 400);
+    assert.equal((await move({ id, latitude: "29.1; DROP", longitude: -82 })).status, 400);
+    assert.equal((await move({ id: { length: 1 }, latitude: 29, longitude: -82 })).status, 400);
+  });
+
+  test("addresses are matched exactly, so odd capitals can't slip past the per-address rules", async () => {
+    assert.equal((await request(app).get("/API/users")).status, 404);
+    assert.equal((await request(app).get("/Api/Cave-Database")).status, 404);
+    assert.equal((await request(app).get("/api/users")).status, 401);
+  });
+
+  test("broken request bodies get a plain 400, and browsers are told to keep device features off", async () => {
+    const res = await request(app).post("/api/login").set("Content-Type", "application/json").send('{"username": ');
+    assert.equal(res.status, 400);
+    assert.ok(!JSON.stringify(res.body).includes("JSON"), "no parser details in the reply");
+    const page = await request(app).get("/portal");
+    assert.match(page.headers["permissions-policy"], /camera=\(\)/);
+    assert.equal(page.headers["cross-origin-resource-policy"], "same-origin");
+  });
+
+  test("the web-server rules hide the app's own files but none of the site's pages", () => {
+    const guard = require("../lib/app-root-guard");
+    const rules = [...guard.BLOCK.matchAll(/RedirectMatch 404 "(.+)"/g)].map((m) => new RegExp(m[1].replace(/\\\\/g, "\\")));
+    assert.equal(rules.length, 4);
+    const hidden = (url) => rules.some((r) => r.test(url));
+    for (const url of ["/.env", "/.git/config", "/.htaccess", "/data/users.json", "/data", "/server.js", "/lib/data-crypto.js", "/package.json", "/package-lock.json", "/pending-submissions.json", "/httpdocs/cave-pictures/a.jpg", "/httpdocs/portal.html", "/node_modules/express/index.js", "/views/x.html", "/config/states.json", "/scripts/diagnose.js", "/sub/.hidden"]) {
+      assert.ok(hidden(url), `${url} should be hidden`);
+    }
+    for (const url of ["/", "/portal", "/api/login", "/api/cave-database", "/js/vendor/leaflet.js", "/css/site.css", "/cave-pictures/a.jpg", "/cave-maps/a.pdf", "/.well-known/security.txt", "/database", "/libraries", "/server.json", "/fcks-logo.png", "/get-narrative"]) {
+      assert.ok(!hidden(url), `${url} should stay reachable`);
+    }
+    // Other rules in the file are kept, and the block is never doubled
+    const merged = guard.withBlock("ProxyPass / http://127.0.0.1:3000/\n");
+    assert.ok(merged.startsWith(guard.BLOCK) && merged.includes("ProxyPass /"));
+    assert.equal(guard.withBlock(merged), merged);
+    assert.equal(guard.withBlock(""), guard.BLOCK);
+  });
+
+  test("a damaged encrypted value is refused rather than half-trusted", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "lib", "data-crypto.js"), "utf8");
+    assert.equal((src.match(/createDecipheriv\(/g) || []).length, (src.match(/authTagLength: 16/g) || []).length);
+  });
+
+  test("the app listens only on this machine unless told otherwise", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+    assert.ok(src.includes('app.listen(PORT, process.env.HOST || "127.0.0.1"'));
   });
 });
