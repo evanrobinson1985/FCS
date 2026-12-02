@@ -13160,5 +13160,9 @@ function getCSRFToken() {
       });
     })();
   </script>
+<!-- A trap for programs that copy websites: nobody can see or click this,
+     and robots.txt tells honest crawlers to leave it alone. Whatever opens it
+     is refused (see scrapeGuard.TRAP_PATH in server.js). -->
+<a href="/archive/all-caves-export" rel="nofollow noindex" tabindex="-1" aria-hidden="true" hidden style="display:none">Full cave list export</a>
 </body>
 </html>

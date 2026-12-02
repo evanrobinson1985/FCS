@@ -27,6 +27,7 @@ const dues = require("./lib/dues");
 const { checkEmail } = require("./lib/email-check");
 const githubUpdates = require("./lib/github-updates");
 const attackDetect = require("./lib/attack-detect");
+const scrapeGuard = require("./lib/scrape-guard");
 const { createSnapshotStore } = require("./lib/snapshots");
 const { isOffensiveName, OFFENSIVE_NAME_MESSAGE, isOffensivePersonName, OFFENSIVE_PERSON_NAME_MESSAGE } = require("./lib/username-filter");
 // DNS check of email domains at sign-up (see lib/email-check.js). Off in
@@ -789,6 +790,7 @@ const SUSPICION_LABELS = {
   input: "sent hacking-style input (path tricks, script or database code)",
   flood: "sent an unusually large number of requests",
   password: "entered the wrong current password while changing account settings",
+  scrape: "behaved like an automated collector (followed a link only a program can see)",
 };
 
 function suspicionSummary(events) {
@@ -1052,6 +1054,31 @@ const BLOCKING_CATEGORIES = new Set(["sqli", "xss", "traversal", "command", "tem
 // site doesn't have (/.env, /wp-login.php, ...)
 const PAGE_BLOCKING_CATEGORIES = new Set([...BLOCKING_CATEGORIES, "tool", "probe"]);
 
+// ---- Automated collectors ("scrapers") - see lib/scrape-guard.js ----------
+//
+// What crawlers are told (robots.txt and a header on every reply), and the
+// ones that are refused outright: AI and data-harvesting crawlers everywhere,
+// scripts using a programming library's default name everywhere but the
+// front page and the status check.
+const blockedAddresses = new scrapeGuard.AddressBlocks();
+app.locals.blockedAddresses = blockedAddresses; // for the test suite
+const TRAP_BLOCK_MS = 12 * 60 * 60 * 1000;
+app.get("/robots.txt", (req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(scrapeGuard.ROBOTS_TXT));
+app.use((req, res, next) => {
+  res.setHeader("X-Robots-Tag", req.path === "/" ? scrapeGuard.ROBOTS_HEADER_FRONT_PAGE : scrapeGuard.ROBOTS_HEADER);
+  const kind = scrapeGuard.automatedKind(req.headers["user-agent"], req.path);
+  if (kind) {
+    recordSecurityEvent(req, [{ category: "scraper", field: "User-Agent", sample: kind === "crawler" ? "A crawler that collects pages" : "A script, not a browser" }], "Refused");
+    return res.status(403).type("text/plain").send("Automated access to this site is not allowed.");
+  }
+  // An address that followed the trap link is refused for a while
+  if (blockedAddresses.isBlocked(clientAddress(req))) {
+    if (req.method === "GET" && /text\/html/.test(String(req.headers.accept || ""))) return sendLockoutPage(req, res, "attack", 403);
+    return res.status(403).json({ error: "Access denied.", lockout: "attack" });
+  }
+  next();
+});
+
 // Who a request claims to come from (from its login token), for scoring and
 // attributing requests that never reach a route's own login check. Only
 // ever used to add points or label an alert, never to grant access.
@@ -1120,6 +1147,74 @@ app.use((req, res, next) => {
   if (blocked) return sendLockoutPage(req, res, "attack", 403);
   next();
 });
+
+// The trap: a link in the page that no person can see or click, and that
+// robots.txt tells honest crawlers to leave alone. Whatever opens it is a
+// program walking every link. A signed-in account is scored (twice restricts
+// it); an address no member has used is refused for 12 hours.
+app.all(scrapeGuard.TRAP_PATH, (req, res) => {
+  const known = req.suspectUsername || membersSeenAt(req.ip).length > 0;
+  recordSecurityEvent(req, [{ category: "scraper", field: "address", sample: "Followed the hidden trap link" }], known ? undefined : "Address refused for 12 hours");
+  if (req.suspectUsername) noteSuspicious(req, 10, "scrape");
+  else if (!known) blockedAddresses.block(clientAddress(req), TRAP_BLOCK_MS);
+  sendLockoutPage(req, res, "attack", 403);
+});
+
+// Visitors who aren't signed in only need the sign-in page and its files.
+// One address asking for much more than that is a program, not a person.
+const anonymousLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: clientAddress,
+  skip: (req) => process.env.NODE_ENV === "test" || !!req.suspectUsername,
+  message: { error: "Too many requests. Please wait a few minutes and try again." },
+});
+app.use(anonymousLimiter);
+
+// A signed-in account taking far more narratives, photos or maps than anyone
+// reading the site would. Counts DIFFERENT items per account, per hour and
+// per day; looking at the same one again never counts. Over the limit, more
+// are refused until the time is up, and the webmasters are told once a day.
+// Staff get five times the room, since bulk work is part of their role.
+const BULK_LIMITS = {
+  narratives: { label: "narratives", perHour: 150, perDay: 600 },
+  photos: { label: "photos", perHour: 800, perDay: 3000 },
+  maps: { label: "map files", perHour: 200, perDay: 600 },
+};
+const bulkWatches = Object.fromEntries(Object.entries(BULK_LIMITS).map(([k, v]) => [k, new scrapeGuard.BulkWatch(v)]));
+app.locals.bulkWatches = bulkWatches; // for the test suite
+function bulkGuard(kind, itemOf) {
+  const { label } = BULK_LIMITS[kind];
+  return (req, res, next) => {
+    if (req.method !== "GET" || !req.user) return next();
+    let item;
+    try { item = itemOf(req); } catch { item = null; }
+    if (!item) return next();
+    const staff = req.user.role === "admin" || req.user.role === "webmaster";
+    const result = bulkWatches[kind].take(req.user.username, item, { scale: staff ? 5 : 1 });
+    if (result.allowed) return next();
+    if (result.firstRefusal) {
+      const taken = `${result.hour} different ${label} in the last hour, ${result.day} in the last day`;
+      console.warn(`Possible scraping by ${req.user.username}: ${taken}`);
+      try {
+        recordSecurityEvent(req, [{ category: "scraper", field: label, sample: `Took ${taken}` }], "Further ones refused for now");
+        sendAdminNotification(
+          getNotificationRecipients(["webmaster"]),
+          "Florida Cave and Karst Survey - Possible bulk copying by an account",
+          `The account "${untrusted(req.user.username, 40)}" (${req.user.role}) opened ${taken}. That is far more than someone reading the site would, ` +
+            `so more ${label} are being refused for that account until the ${result.window} is up. Nothing else about the account has changed.\n\n` +
+            `Address: ${untrusted(req.ip, 60)}\n\nWhat it took is listed in Website Management > Download Log. If this is someone copying the survey's data, ` +
+            `you can restrict the account in Account Management.`
+        ).catch((err) => console.error("Failed to send bulk-copying alert:", err));
+      } catch (err) {
+        console.error("Could not report possible scraping:", err);
+      }
+    }
+    res.status(429).json({ error: `You've opened a very large number of ${label}. Please try again ${result.window === "day" ? "tomorrow" : "in an hour"}.` });
+  };
+}
 
 // ---- Website management: maintenance mode + site-wide banner --------------
 //
@@ -3965,6 +4060,7 @@ app.use(
   "/cave-pictures",
   authenticateToken,
   requireLargeFilesEnabled,
+  bulkGuard("photos", (req) => req.path),
   FILE_SERVER_URL ? sendToFileServer("pictures") : express.static(CAVE_PICTURES_DIR)
 );
 
@@ -5356,6 +5452,7 @@ app.get(
   "/api/cave-maps-collection/download/:filename",
   authenticateToken,
   requireLargeFilesEnabled,
+  bulkGuard("maps", (req) => "collection/" + req.params.filename),
   async (req, res) => {
     const filename = path.basename(req.params.filename);
     const rel = fileSigning.cleanPath(`cavemaps/${filename}`);
@@ -5382,6 +5479,7 @@ app.use(
   "/cave-maps-collection",
   authenticateToken,
   requireLargeFilesEnabled,
+  bulkGuard("maps", (req) => "collection" + req.path),
   logFileDownloads("map file"),
   FILE_SERVER_URL ? sendToFileServer("maps", "cavemaps/") : express.static(caveMapsCollectionDir)
 );
@@ -5555,6 +5653,7 @@ app.use(
   "/cave-maps",
   authenticateToken,
   requireLargeFilesEnabled,
+  bulkGuard("maps", (req) => req.path),
   logFileDownloads("map file"),
   FILE_SERVER_URL ? sendToFileServer("maps") : express.static(caveMapsDir)
 );
@@ -6321,7 +6420,7 @@ if (!fs.existsSync(narrativesDir)) {
   fs.mkdirSync(narrativesDir);
 }
 
-app.get("/get-narrative", authenticateToken, (req, res) => {
+app.get("/get-narrative", authenticateToken, bulkGuard("narratives", (req) => (typeof req.query.id === "string" ? req.query.id : null)), (req, res) => {
   const caveId = req.query.id;
   if (!caveId) return res.status(400).json({ error: "Missing caveId" });
   if (!isSafeRecordId(caveId)) {
@@ -6564,7 +6663,7 @@ app.delete("/delete-narrative-image", authenticateToken, requireNotReadOnly, exp
 });
 
 // Download narrative image with proper headers
-app.get("/download-narrative-image/:filename", authenticateToken, requireLargeFilesEnabled, async (req, res) => {
+app.get("/download-narrative-image/:filename", authenticateToken, requireLargeFilesEnabled, bulkGuard("photos", (req) => "/" + req.params.filename), async (req, res) => {
   const filename = path.basename(req.params.filename);
   let found;
   try {

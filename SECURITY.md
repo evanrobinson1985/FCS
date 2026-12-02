@@ -586,6 +586,47 @@ Still open after this pass:
 - `xlsx` (used only by the import scripts, never by the site) has a known
   advisory with no fixed version on npm.
 
+## Bots and scraping (December 2026)
+
+All cave data already needed a login. This adds layers against automated
+copying, both by outside crawlers and by a signed-in account
+(`lib/scrape-guard.js`):
+
+- **`/robots.txt`** tells search engines they may list the front page only,
+  and tells AI-training and data-harvesting crawlers to stay out altogether.
+  Every reply also carries an `X-Robots-Tag` header (no indexing, archiving
+  or AI use; the front page alone may be indexed, so members can still find
+  the site by name).
+- **Crawlers that name themselves are refused** (403): AI and data crawlers
+  (GPTBot, ClaudeBot, CCBot, Bytespider...), SEO crawlers and site-copying
+  tools everywhere; scripts using a programming library's default name
+  (python-requests, curl, headless Chrome...) everywhere except the front
+  page and `/api/site-status`, so an uptime monitor keeps working. Ordinary
+  search engines and chat apps' link previews are not on the list.
+- **A trap link** sits in the page where no person can see or click it.
+  An address that follows it is refused for 12 hours (it gets the lockout
+  screen). A signed-in account that follows it is scored instead: twice
+  restricts the account. Addresses members have signed in from aren't blocked.
+- **Visitors who aren't signed in** are limited to 600 requests per five
+  minutes per address.
+- **Bulk copying by an account.** The server counts how many *different*
+  narratives, photos and map files each account opens: 150 / 800 / 200 an
+  hour and 600 / 3000 / 600 a day (`BULK_LIMITS` in server.js; staff get
+  five times that). Opening the same thing again never counts. Past the
+  limit, more are refused until the time is up, the webmasters are emailed
+  once a day, and it shows under Security Alerts. The account isn't
+  restricted automatically: that stays a webmaster's decision.
+
+These sit alongside the existing limits (60 database downloads an hour, 50
+exports a day, 300 API requests a minute), the download log and the export
+watermarks.
+
+What this can't do: a program that pretends to be a normal browser, signs in
+with a real member's account and reads slowly, under the limits, looks the
+same as a person. The limits cap how fast it can copy, and the download log
+and watermarks show who did it. Blocked addresses and counts are kept in
+memory, so they start again when the app restarts.
+
 ## Encryption at rest
 
 Members' personal details and the site's backups are encrypted on disk

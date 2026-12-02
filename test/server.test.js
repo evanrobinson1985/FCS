@@ -5374,3 +5374,109 @@ describe("security review, fourth pass", () => {
     assert.ok(src.includes('body.lockout === "attack"') && src.includes("endedForWrongPasswords"));
   });
 });
+
+describe("bot and scraping prevention", () => {
+  const guard = require("../lib/scrape-guard");
+  const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+  test("robots.txt keeps crawlers out of everything but the front page, and AI crawlers out altogether", async () => {
+    const res = await request(app).get("/robots.txt").set("User-Agent", "GPTBot/1.0");
+    assert.equal(res.status, 200, "even a refused crawler can read the rules");
+    assert.match(res.headers["content-type"], /text\/plain/);
+    assert.match(res.text, /User-agent: GPTBot[\s\S]*?Disallow: \/\n/);
+    assert.match(res.text, /User-agent: \*\nAllow: \/\$\nDisallow: \/\n/);
+  });
+
+  test("every reply tells search engines not to index or archive it", async () => {
+    const api = await request(app).get("/api/site-status");
+    assert.match(api.headers["x-robots-tag"], /noindex/);
+    assert.match(api.headers["x-robots-tag"], /noai/);
+    const front = await request(app).get("/");
+    assert.doesNotMatch(front.headers["x-robots-tag"], /noindex/, "the front page can still be found by name");
+    assert.match(front.headers["x-robots-tag"], /noarchive/);
+  });
+
+  test("AI and data crawlers are refused everywhere; scripts everywhere but the front page and status check", async () => {
+    for (const ua of ["Mozilla/5.0 AppleWebKit/537.36 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "CCBot/2.0 (https://commoncrawl.org/faq/)", "Mozilla/5.0 (compatible; ClaudeBot/1.0)", "Mozilla/5.0 (compatible; Bytespider; spider-feedback@bytedance.com)", "Mozilla/5.0 (compatible; AhrefsBot/7.0)", "Scrapy/2.11 (+https://scrapy.org)"]) {
+      assert.equal((await request(app).get("/").set("User-Agent", ua)).status, 403, ua);
+      assert.equal((await request(app).get("/api/site-status").set("User-Agent", ua)).status, 403, ua);
+    }
+    for (const ua of ["python-requests/2.32.3", "curl/8.5.0", "Go-http-client/2.0", "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/131.0"]) {
+      assert.equal((await request(app).post("/api/login").set("User-Agent", ua).send({ username: "x", password: "y" })).status, 403, ua);
+      assert.equal((await request(app).get("/portal").set("User-Agent", ua)).status, 403, ua);
+      assert.equal((await request(app).get("/api/site-status").set("User-Agent", ua)).status, 200, `${ua} may check the site is up`);
+    }
+    // Browsers, search engines and chat apps' link previews are untouched
+    for (const ua of [BROWSER, "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "facebookexternalhit/1.1", "Slackbot-LinkExpanding 1.0", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1", ""]) {
+      assert.equal(guard.automatedKind(ua, "/portal"), null, ua);
+    }
+    assert.equal((await request(app).get("/").set("User-Agent", BROWSER)).status, 200);
+  });
+
+  test("the hidden trap link is in the page, and following it gets an unknown address refused", async () => {
+    const page = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    assert.ok(page.includes(`<a href="${guard.TRAP_PATH}"`) && guard.ROBOTS_TXT.includes("Disallow: /\n"));
+    const from = { "X-Forwarded-For": "198.51.100.200", "User-Agent": BROWSER };
+    assert.equal((await request(app).get("/api/site-status").set(from)).status, 200);
+    const trap = await request(app).get(guard.TRAP_PATH).set(from).set("Accept", "text/html");
+    assert.equal(trap.status, 403);
+    assert.match(trap.text, /magic-word\.wav/);
+    const after = await request(app).get("/api/site-status").set(from);
+    assert.equal(after.status, 403);
+    assert.equal(after.body.lockout, "attack");
+    assert.equal((await request(app).get("/").set(from).set("Accept", "text/html")).status, 403);
+    // Other visitors are unaffected, and the block ends
+    assert.equal((await request(app).get("/api/site-status").set("X-Forwarded-For", "198.51.100.201")).status, 200);
+    app.locals.blockedAddresses.clear();
+    assert.equal((await request(app).get("/api/site-status").set(from)).status, 200);
+  });
+
+  test("a signed-in member who follows the trap isn't blocked by address, but is scored", async () => {
+    await seedUser({ username: "trapmember", password: "TrapMemberPass123!", role: "member" });
+    const from = { "X-Forwarded-For": "198.51.100.210" };
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    await request(app).post("/api/site-config").set(wm).send({ autoRestrictEnabled: true, autoRestrictMinutes: 60 });
+    const token = (await request(app).post("/api/login").set(from).send({ username: "trapmember", password: "TrapMemberPass123!" })).body.token;
+    const h = { ...from, Authorization: `Bearer ${token}` };
+    assert.equal((await request(app).get(guard.TRAP_PATH).set(h)).status, 403);
+    assert.equal((await request(app).get("/api/cave-database").set(h)).status, 200, "once could be curiosity");
+    assert.equal((await request(app).get(guard.TRAP_PATH).set(h)).status, 403);
+    const restricted = await request(app).get("/api/cave-database").set(h);
+    assert.equal(restricted.status, 403, "twice restricts the account");
+    await request(app).post("/api/site-config").set(wm).send({ autoRestrictEnabled: false });
+  });
+
+  test("counting different items per account: repeats are free, the limit holds for the hour and the day", () => {
+    const watch = new guard.BulkWatch({ perHour: 3, perDay: 5 });
+    const t0 = 1_000_000_000_000;
+    for (const item of ["a", "b", "c", "a", "b", "a"]) assert.equal(watch.take("ann", item, { now: t0 }).allowed, true);
+    const refused = watch.take("ann", "d", { now: t0 + 1000 });
+    assert.deepEqual([refused.allowed, refused.firstRefusal, refused.window], [false, true, "hour"]);
+    assert.equal(watch.take("ann", "e", { now: t0 + 2000 }).firstRefusal, false, "reported once");
+    assert.equal(watch.take("ann", "a", { now: t0 + 3000 }).allowed, true, "things already open still open");
+    assert.equal(watch.take("bob", "d", { now: t0 + 1000 }).allowed, true, "other accounts are separate");
+    assert.equal(watch.take("staff", "x4", { now: t0, scale: 5 }).allowed, true);
+    const hour = 60 * 60 * 1000;
+    assert.equal(watch.take("ann", "d", { now: t0 + hour + 1 }).allowed, true);
+    assert.equal(watch.take("ann", "e", { now: t0 + hour + 2 }).allowed, true);
+    const daily = watch.take("ann", "f", { now: t0 + hour + 3 });
+    assert.deepEqual([daily.allowed, daily.window], [false, "day"]);
+    assert.equal(watch.take("ann", "f", { now: t0 + 25 * hour }).allowed, true, "a day later it starts again");
+  });
+
+  test("an account opening hundreds of different narratives is stopped; staff have more room", async () => {
+    await seedUser({ username: "bulkreader", password: "BulkReaderPass123!", role: "member" });
+    const h = { Authorization: `Bearer ${await login("bulkreader", "BulkReaderPass123!")}` };
+    const watch = app.locals.bulkWatches.narratives;
+    for (let i = 0; i < watch.perHour; i++) watch.take("bulkreader", `FAL${String(i).padStart(3, "0")}`);
+    assert.equal((await request(app).get("/get-narrative?id=FAL000").set(h)).status, 200, "one already opened");
+    const refused = await request(app).get("/get-narrative?id=FBA999").set(h);
+    assert.equal(refused.status, 429);
+    assert.match(refused.body.error, /narratives/);
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    for (let i = 0; i < watch.perHour; i++) watch.take("webmaster1", `FAL${String(i).padStart(3, "0")}`);
+    assert.equal((await request(app).get("/get-narrative?id=FBA999").set(wm)).status, 200);
+    const log = await request(app).get("/api/security-events").set(wm);
+    if (log.status === 200) assert.match(JSON.stringify(log.body), /scraper/);
+  });
+});
