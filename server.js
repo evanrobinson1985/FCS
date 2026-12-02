@@ -322,10 +322,10 @@ function untrustedBlock(value, max = 4000) {
 app.locals.untrustedEmailText = untrusted; // for the test suite
 
 async function sendPasswordResetEmail(user, resetUrl) {
-  const subject = "Florida Cave Survey - Password Reset";
+  const subject = "Florida Cave and Karst Survey - Password Reset";
   const text =
     `Hi ${user.fullName || user.username},\n\n` +
-    "A password reset was requested for your Florida Cave Survey account. " +
+    "A password reset was requested for your Florida Cave and Karst Survey account. " +
     "If this was you, set a new password here (this link expires in 1 hour):\n\n" +
     `${resetUrl}\n\n` +
     "If you didn't request this, you can safely ignore this email - your password will not change.";
@@ -373,7 +373,7 @@ function hashOtp(code) {
 }
 
 async function sendTwoFactorCode(user, code) {
-  const subject = "Florida Cave Survey - Your Login Verification Code";
+  const subject = "Florida Cave and Karst Survey - Your Login Verification Code";
   const text =
     `Hi ${user.fullName || user.username},\n\n` +
     `Your verification code is: ${code}\n\n` +
@@ -453,9 +453,9 @@ async function sendUserEmail(user, { subject, text }) {
 async function notifyNewSubmission(submission, req) {
   try {
     const recipients = getNotificationRecipients(["admin", "webmaster"]);
-    const subject = `Florida Cave Survey - New ${submission.type === "new_cave" ? "Cave" : "Edit"} Submission Pending Review`;
+    const subject = `Florida Cave and Karst Survey - New ${submission.type === "new_cave" ? "Cave" : "Edit"} Submission Pending Review`;
     const text =
-      "A new submission is waiting for review on the Florida Cave Survey.\n\n" +
+      "A new submission is waiting for review on the Florida Cave and Karst Survey.\n\n" +
       `Type: ${submission.type === "new_cave" ? "New cave" : "Cave edit"}\n` +
       `Cave: ${untrusted(submission.caveName || submission.caveId, 120)} (${untrusted(submission.caveId, 40)})\n` +
       `State/County: ${untrusted(submission.state, 10)}/${untrusted(submission.county, 10)}\n` +
@@ -508,7 +508,7 @@ async function notifyNewAccount(user, req) {
       .filter((u) => isTreasurerAccount(u) && u.status === "active" && u.email)
       .map((u) => u.email);
     const recipients = [...new Set([...webmasterEmails, ...treasurerEmails])];
-    const subject = "Florida Cave Survey - New Account Awaiting Approval";
+    const subject = "Florida Cave and Karst Survey - New Account Awaiting Approval";
     const text =
       "A new account has signed up and is waiting for approval.\n\n" +
       `Name: ${untrusted(`${user.firstName || ""} ${user.lastName || ""}`, 110)}\n` +
@@ -594,7 +594,7 @@ app.use((req, res, next) => {
 // are plain text and compress 70-85% - directly cuts bandwidth on a
 // hosting account with a monthly traffic allowance. Images (the actual
 // biggest payload on the page) don't benefit - see the separate fix to
-// httpdocs/fcs-logo.png, which was 2073x2081px (1.6MB) despite never being
+// httpdocs/fcs-logo.png (now fcks-logo.png), which was 2073x2081px (1.6MB) despite never being
 // displayed larger than 100px anywhere on the site.
 app.use(compression());
 
@@ -836,7 +836,7 @@ function restrictAccount(username, reason, req) {
     console.warn(`Account ${username} automatically restricted ${howLong}: ${reason}`);
     sendAdminNotification(
       getNotificationRecipients(["webmaster"]),
-      "Florida Cave Survey - Account automatically restricted",
+      "Florida Cave and Karst Survey - Account automatically restricted",
       `The account "${untrusted(username, 40)}" (${user.role}) was automatically restricted ${howLong} ` +
         `because it ${untrusted(reason, 300)}.\n\nLast address: ${untrusted(req.ip, 60)}\nRequest (links disabled): ${req.method} ${untrusted(req.originalUrl, 200)}\n\n` +
         (minutes > 0
@@ -999,7 +999,7 @@ function maybeEmailSecurityEvent(event, eventsFromIpThisHour) {
     (event.detail ? `Detail: ${untrusted(event.detail, 300)}\n` : "") +
     `Browser/tool: ${untrusted(event.userAgent || "(none given)", 200)}\n\n` +
     `More details are in Website Management > Security Alerts. You'll get at most one email per address every 6 hours.`;
-  sendAdminNotification(getNotificationRecipients(["webmaster"]), `Florida Cave Survey - Security alert: ${labels}`, text)
+  sendAdminNotification(getNotificationRecipients(["webmaster"]), `Florida Cave and Karst Survey - Security alert: ${labels}`, text)
     .catch((err) => console.error("Failed to send security alert:", err));
 }
 
@@ -1479,7 +1479,7 @@ app.post("/api/backup-now", authenticateToken, requireRole("webmaster"), require
     // narratives...), in the same form "Restore from a file" accepts
     const snapshot = snapshots.capture("download", req.user.username);
     logDownload(req, { kind: "backup", caves: (snapshot.counts && snapshot.counts.caves) || 0 });
-    sendBackupFile(res, snapshots.exportBuffer(snapshot, passphrase), `fcs-backup-${new Date().toISOString().slice(0, 10)}.fcsbackup`);
+    sendBackupFile(res, snapshots.exportBuffer(snapshot, passphrase), `fcks-backup-${new Date().toISOString().slice(0, 10)}.fcsbackup`);
   } catch (err) {
     console.error("Error creating on-demand backup:", err);
     res.status(500).json({ error: "Failed to create backup." });
@@ -1881,7 +1881,7 @@ async function notifyNewFeedback(item, req) {
       `${untrustedBlock(item.description)}\n\n` +
       (item.userAgent ? `Browser: ${untrusted(item.userAgent, 200)}\n\n` : "") +
       `See and manage it on the Site Updates tab: ${siteOrigin(req)}/portal`;
-    await sendAdminNotification(recipients, `Florida Cave Survey - New ${kind}: ${untrusted(item.title, 80)}`, text);
+    await sendAdminNotification(recipients, `Florida Cave and Karst Survey - New ${kind}: ${untrusted(item.title, 80)}`, text);
   } catch (err) {
     console.error("Error sending feedback notification:", err);
   }
@@ -3487,12 +3487,12 @@ async function sendVerificationEmail(user, verifyUrl) {
     return;
   }
   await sendUserEmail(user, {
-    subject: "Florida Cave Survey - Confirm your email address",
+    subject: "Florida Cave and Karst Survey - Confirm your email address",
     text:
       // No name here: this goes to an address nobody has proven is theirs, so
       // nothing typed into the sign-up form is put in front of its owner
       "Hello,\n\n" +
-      "Thanks for signing up for the Florida Cave Survey. Please confirm this is your email address " +
+      "Thanks for signing up for the Florida Cave and Karst Survey. Please confirm this is your email address " +
       `by opening this link within ${EMAIL_VERIFY_MINUTES} minutes:\n\n` +
       `${verifyUrl}\n\n` +
       "Your account is created when you open the link, then it goes to an administrator for approval. If the link has expired, just sign up again.\n\n" +
@@ -4125,7 +4125,7 @@ function notifyRepeatMove(submission, cave, history, req) {
   const proposed = { lat: submission.proposedData.lat ?? (now && now.lat), lng: submission.proposedData.lng ?? (now && now.lng) };
   sendAdminNotification(
     getNotificationRecipients(["webmaster"]),
-    `Florida Cave Survey - Cave ${cave.id} asked to be moved again`,
+    `Florida Cave and Karst Survey - Cave ${cave.id} asked to be moved again`,
     `${untrusted(submission.submittedBy, 40)} has asked to move cave ${untrusted(cave.id, 40)} (${untrusted(cave.name || "unnamed", 120)}), whose location has already been changed:\n\n` +
       lines.join("\n") +
       `\n\nNow: ${fmt(now)}\nRequested: ${fmt(proposed)}\n\n` +
@@ -6021,7 +6021,7 @@ app.post("/api/diagnostics/test-email", authenticateToken, requireRole("webmaste
     await mailTransporter.sendMail({
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
       to: me.email,
-      subject: "Florida Cave Survey - test email",
+      subject: "Florida Cave and Karst Survey - test email",
       text: "This is a test email from the Website Management > Email Diagnostics panel. If you received this, outbound email is working.",
     });
     res.json({ ...config, sendTest: { ok: true, sentTo: me.email } });
@@ -7381,7 +7381,7 @@ function checkForDataLoss(previous, latest) {
   if (!drops.length) return null;
   sendAdminNotification(
     getNotificationRecipients(["webmaster"]),
-    "Florida Cave Survey - Large drop in site data",
+    "Florida Cave and Karst Survey - Large drop in site data",
     `The latest backup (${latest.createdAt}) has much less data than the one before it (${previous.createdAt}):\n\n` +
       drops.join("\n") +
       "\n\nIf that wasn't intended, restore the earlier backup in Website Management > Backups & Recovery."
@@ -7500,7 +7500,7 @@ app.post("/api/snapshots/:id/download", authenticateToken, requireRole("webmaste
   const { snapshot, error } = snapshots.read(req.params.id);
   if (error) return res.status(500).json({ error });
   logDownload(req, { kind: "backup", file: path.basename(file) });
-  sendBackupFile(res, snapshots.exportBuffer(snapshot, passphrase), `fcs-backup-${req.params.id}.fcsbackup`);
+  sendBackupFile(res, snapshots.exportBuffer(snapshot, passphrase), `fcks-backup-${req.params.id}.fcsbackup`);
 });
 
 app.post("/api/snapshots/:id/restore", authenticateToken, requireRole("webmaster"), express.json(), async (req, res) => {
@@ -7761,7 +7761,7 @@ app.post("/api/create-account", authLimiter, express.json(), async (req, res) =>
       saveUsers(users, { backup: false });
       try {
         await sendUserEmail(existingByEmail, {
-          subject: "Florida Cave Survey - Someone tried to sign up with your email",
+          subject: "Florida Cave and Karst Survey - Someone tried to sign up with your email",
           text:
             `Hi ${existingByEmail.firstName || existingByEmail.username},\n\n` +
             "Someone just tried to create a new account with this email address, which already has an account. " +

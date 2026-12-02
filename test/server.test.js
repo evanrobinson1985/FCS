@@ -2326,7 +2326,7 @@ describe("website management: site status, banner, and maintenance mode", () => 
     test("GET /portal always serves the real app, maintenance mode or not", async () => {
       const res = await request(app).get("/portal");
       assert.equal(res.status, 200);
-      assert.match(res.text, /Florida Cave Survey/);
+      assert.match(res.text, /Florida Cave and Karst Survey/);
       assert.ok(!/Under Construction/.test(res.text));
     });
   });
@@ -2666,7 +2666,7 @@ describe("website management: site status, banner, and maintenance mode", () => 
       const token = await login("webmaster1", WEBMASTER_PASSWORD);
       const res = await downloadBackup({ Authorization: `Bearer ${token}` });
       assert.equal(res.status, 200);
-      assert.match(res.headers["content-disposition"], /attachment; filename="fcs-backup-\d{4}-\d{2}-\d{2}\.fcsbackup"/);
+      assert.match(res.headers["content-disposition"], /attachment; filename="fcks-backup-\d{4}-\d{2}-\d{2}\.fcsbackup"/);
       assert.ok(dataCrypto.isPassphraseSealed(res.body), "the file is encrypted");
       assert.ok(!res.body.toString("latin1").includes("fcs-snapshot"), "nothing readable without the passphrase");
       assert.throws(() => openBackup(res.body, "the wrong passphrase"));

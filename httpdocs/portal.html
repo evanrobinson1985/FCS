@@ -4,17 +4,17 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
-<title>Florida Cave Survey</title>
+<title>Florida Cave and Karst Survey</title>
 <!-- Link previews (Messenger, Facebook, iMessage, etc.) scrape this page's
      raw HTML with no login and no JS execution - they will never see the
      role-specific title completeLogin() sets further down, only whatever
      is static here. Keep this generic; the page's own <h1>/<h2> and
      document.title become role-specific (Webmaster/Admin/Member Portal)
      only after an actual login, in JS - see completeLogin(). -->
-<meta property="og:title" content="Florida Cave Survey">
-<meta property="og:site_name" content="Florida Cave Survey">
+<meta property="og:title" content="Florida Cave and Karst Survey">
+<meta property="og:site_name" content="Florida Cave and Karst Survey">
 <meta property="og:description" content="Documenting and preserving Florida's cave systems.">
-<meta property="og:image" content="/fcs-logo.png">
+<meta property="og:image" content="/fcks-logo.png">
 <meta property="og:type" content="website">
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
@@ -226,10 +226,10 @@
 <div class="header">
 <div class="header-content">
 <div class="logo-container">
-<img alt="Florida Cave Survey Logo" class="header-logo" src="fcs-logo.png"/>
+<img alt="Florida Cave and Karst Survey Logo" class="header-logo" src="fcks-logo.png"/>
 </div>
 <div class="title-container">
-<h1 id="main-header-title">Florida Cave Survey</h1>
+<h1 id="main-header-title">Florida Cave and Karst Survey</h1>
 <p>Review and manage cave survey submissions</p>
 <p id="cave-counter-banner" aria-live="polite"></p>
 </div>
@@ -238,7 +238,7 @@
      this site, and so the page's CSP form-action rule doesn't apply. -->
 <div class="donate-container">
 <button type="button" class="donate-btn theme-toggle-btn" data-theme-toggle aria-pressed="false">&#127769; Dark</button>
-<a class="donate-btn" href="https://www.paypal.com/donate/?business=Floridacavesurvey%40gmail.com&amp;item_name=Donation+to+the+Florida+Cave+Survey&amp;currency_code=USD" target="_blank" rel="noopener noreferrer" title="Donate to the Florida Cave Survey with PayPal (opens in a new tab)">&#10084; Donate</a>
+<a class="donate-btn" href="https://www.paypal.com/donate/?business=Floridacavesurvey%40gmail.com&amp;item_name=Donation+to+the+Florida+Cave+and+Karst+Survey&amp;currency_code=USD" target="_blank" rel="noopener noreferrer" title="Donate to the Florida Cave and Karst Survey with PayPal (opens in a new tab)">&#10084; Donate</a>
 </div>
 </div>
 </div>
@@ -247,7 +247,7 @@
   <div class="login-form">
     <!-- Main Login Form -->
     <div id="login-form" class="auth-form">
-      <h2>Login to Florida Cave Survey</h2>
+      <h2>Login to Florida Cave and Karst Survey</h2>
       <p>Please enter your credentials to access the portal.</p>
       <div class="form-group">
         <label for="username">Username or Email:</label>
@@ -281,7 +281,7 @@
       <div class="form-group">
         <label for="new-last-name">Last name: <span class="required-mark" aria-hidden="true">*</span></label>
         <input id="new-last-name" placeholder="Your legal last name" type="text" maxlength="50" autocomplete="family-name" required/>
-        <small>Your legal name, so the Florida Cave Survey can identify its members. Only webmasters can see it.</small>
+        <small>Your legal name, so the Florida Cave and Karst Survey can identify its members. Only webmasters can see it.</small>
       </div>
       <div class="form-group">
         <label for="new-username">Username: <span class="required-mark" aria-hidden="true">*</span></label>
@@ -572,7 +572,7 @@
 <div class="tab-content" id="map-tab">
 <div class="map-controls">
 <div class="map-title">
-<h3>Florida Cave Survey Interactive Map</h3>
+<h3>Florida Cave and Karst Survey Interactive Map</h3>
 <div class="map-options">
 <!-- County Filter -->
 <select class="filter-select" id="map-filter-county">
@@ -756,7 +756,7 @@
 </div>
 <div class="tab-content" id="cave-database">
 <h3>Cave Database</h3>
-<p>This section allows you to browse and manage all caves in the Florida Cave Survey database.</p>
+<p>This section allows you to browse and manage all caves in the Florida Cave and Karst Survey database.</p>
 <!-- Add search bar and filters here -->
 <div style="margin-bottom: 15px;">
 <div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
@@ -830,7 +830,7 @@
 </div>
 <!-- Statistics Tab Content -->
 <div class="tab-content" id="statistics">
-<h3>Florida Cave Survey Statistics</h3>
+<h3>Florida Cave and Karst Survey Statistics</h3>
 <p>Overview of the cave database statistics and analytics.</p>
 <div id="stats-customize-bar" style="margin-bottom: 10px;">
 <button type="button" class="btn-success" onclick="toggleStatsCustomizeMode()" id="stats-customize-toggle-btn">Customize Layout</button>
@@ -4710,7 +4710,7 @@ function loadFcsDatabaseTable() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.exportId) throw new Error(data.error || 'the export could not be registered');
       data.when = new Date(data.at).toLocaleString();
-      data.notice = `Florida Cave Survey - confidential cave location data. Exported for ${data.name} (${data.username}) on ${data.when}. ` +
+      data.notice = `Florida Cave and Karst Survey - confidential cave location data. Exported for ${data.name} (${data.username}) on ${data.when}. ` +
         `Export ID ${data.exportId}. Do not share, publish or post this file.`;
       return data;
     }
@@ -4811,7 +4811,7 @@ function loadFcsDatabaseTable() {
       const blob = new Blob([csvContent], { type: 'text/csv' });
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = `FCS_Cave_Database_Export_${wm.exportId}.csv`;
+      link.download = `FCKS_Cave_Database_Export_${wm.exportId}.csv`;
       link.click();
     }
 
@@ -4905,7 +4905,7 @@ function loadFcsDatabaseTable() {
       // carrying the Export ID), with the same notice in the file's properties
       const wb = XLSX.utils.book_new();
       const about = XLSX.utils.aoa_to_sheet([
-        ['Florida Cave Survey - confidential cave location data'],
+        ['Florida Cave and Karst Survey - confidential cave location data'],
         [],
         ['Exported for', `${wm.name} (${wm.username})`],
         ['Date', wm.when],
@@ -4915,11 +4915,11 @@ function loadFcsDatabaseTable() {
       ]);
       about['!cols'] = [{ wch: 16 }, { wch: 60 }];
       XLSX.utils.book_append_sheet(wb, about, "About this export");
-      XLSX.utils.book_append_sheet(wb, ws, "FCS Database");
-      wb.Props = { Title: 'Florida Cave Survey export ' + wm.exportId, Author: wm.name, Subject: 'Confidential cave location data', Comments: wm.notice };
+      XLSX.utils.book_append_sheet(wb, ws, "FCKS Database");
+      wb.Props = { Title: 'Florida Cave and Karst Survey export ' + wm.exportId, Author: wm.name, Subject: 'Confidential cave location data', Comments: wm.notice };
       
       // Generate the Excel file and trigger download
-      XLSX.writeFile(wb, `FCS_Cave_Database_${wm.exportId}.xlsx`);
+      XLSX.writeFile(wb, `FCKS_Cave_Database_${wm.exportId}.xlsx`);
     }
 
     // Format a date string
@@ -5912,7 +5912,7 @@ function loadFcsDatabaseTable() {
 
     async function downloadBackupById(id) {
       try {
-        await downloadEncryptedBackup(`/api/snapshots/${encodeURIComponent(id)}/download`, 'fcs-backup.fcsbackup');
+        await downloadEncryptedBackup(`/api/snapshots/${encodeURIComponent(id)}/download`, 'fcks-backup.fcsbackup');
       } catch (error) {
         alert('Could not download the backup: ' + error.message);
       }
@@ -5988,7 +5988,7 @@ function loadFcsDatabaseTable() {
 
     async function downloadBackupNow() {
       try {
-        await downloadEncryptedBackup('/api/backup-now', 'fcs-backup.fcsbackup');
+        await downloadEncryptedBackup('/api/backup-now', 'fcks-backup.fcsbackup');
       } catch (error) {
         console.error('Backup download failed:', error);
         alert('Could not download the backup: ' + error.message);
@@ -8168,9 +8168,9 @@ window.addEventListener('error', function(e) {
 
       let gpx = `<?xml version="1.0" encoding="UTF-8"?>
     <!-- ${xmlText(wm.notice).replace(/--/g, '-')} -->
-    <gpx version="1.1" creator="Florida Cave Survey" xmlns="http://www.topografix.com/GPX/1/1">
+    <gpx version="1.1" creator="Florida Cave and Karst Survey" xmlns="http://www.topografix.com/GPX/1/1">
       <metadata>
-        <name>Florida Cave Survey export ${xmlText(wm.exportId)}</name>
+        <name>Florida Cave and Karst Survey export ${xmlText(wm.exportId)}</name>
         <desc>${xmlText(wm.notice)}</desc>
         <author><name>${xmlText(wm.name)}</name></author>
         <keywords>${xmlText(wm.exportId)}</keywords>
@@ -8242,7 +8242,7 @@ window.addEventListener('error', function(e) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `FCS_Caves_${wm.exportId}.gpx`;
+      a.download = `FCKS_Caves_${wm.exportId}.gpx`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -8782,8 +8782,8 @@ window.addEventListener('error', function(e) {
     window.pendingTwoFactorToken = null;
 
     const roleName = roleDisplayName(result.role);
-    document.title = `Florida Cave Survey - ${roleName} Portal`;
-    document.getElementById('main-header-title').textContent = `Florida Cave Survey - ${roleName} Portal`;
+    document.title = `Florida Cave and Karst Survey - ${roleName} Portal`;
+    document.getElementById('main-header-title').textContent = `Florida Cave and Karst Survey - ${roleName} Portal`;
     document.getElementById('dashboard-heading').textContent = `${roleName} Dashboard`;
 
     // A notice closed during an earlier login shows again now
@@ -9310,8 +9310,8 @@ window.addEventListener('error', function(e) {
         if (window.ActiveSessions) ActiveSessions.stop();
         window.caveDatabase = undefined;
         window.caveDataStore = undefined;
-        document.title = 'Florida Cave Survey';
-        document.getElementById('main-header-title').textContent = 'Florida Cave Survey';
+        document.title = 'Florida Cave and Karst Survey';
+        document.getElementById('main-header-title').textContent = 'Florida Cave and Karst Survey';
         document.getElementById('login-section').style.display = 'block';
         document.getElementById('dashboard').style.display = 'none';
         const exportBar = document.getElementById('export-bar');

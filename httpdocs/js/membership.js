@@ -150,7 +150,7 @@
     }
     box.textContent = '';
     box.appendChild(el('h3', null, 'Your membership has expired'));
-    box.appendChild(el('p', null, `Your Florida Cave Survey membership expired on ${fmtDate(mine.expires)}. Please pay your yearly dues of ${money(mine.duesAmount)} to regain access to the site.`));
+    box.appendChild(el('p', null, `Your Florida Cave and Karst Survey membership expired on ${fmtDate(mine.expires)}. Please pay your yearly dues of ${money(mine.duesAmount)} to regain access to the site.`));
     if (mine.payLink) {
       const a = el('a', 'ms-pay-big', `Pay dues with PayPal (${money(mine.duesAmount)})`);
       a.href = mine.payLink; a.target = '_blank'; a.rel = 'noopener noreferrer';
@@ -479,7 +479,7 @@
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = `fcs-dues-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `fcks-dues-${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
       if (button) button.textContent = `Exported ${plural(members.length, 'member')}`;

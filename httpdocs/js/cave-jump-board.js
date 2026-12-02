@@ -86,7 +86,7 @@
       }
     } else {
       note.appendChild(document.createTextNode('Want your name on the board? '));
-      const a = el('a', null, 'Log in to the Florida Cave Survey');
+      const a = el('a', null, 'Log in to the Florida Cave and Karst Survey');
       a.href = '/portal';
       note.appendChild(a);
       note.appendChild(document.createTextNode(', then open Cave Jump from the link at the bottom of the page.'));
@@ -101,7 +101,7 @@
     root.textContent = '';
     root.appendChild(el('h2', null, '🏆 Top 10'));
     const note = el('p', 'cj-note');
-    const a = el('a', null, 'Log in to the Florida Cave Survey');
+    const a = el('a', null, 'Log in to the Florida Cave and Karst Survey');
     a.href = '/portal';
     note.appendChild(a);
     note.appendChild(document.createTextNode(' to see the Top 10 and put your name on it, then open Cave Jump from the link at the bottom of the page.'));
