@@ -81,6 +81,7 @@
             }).then(function (confirm) {
               if (!confirm.ok) {
                 return confirm.json().catch(function () { return {}; }).then(function (b) {
+                  if (b && b.signedOut) { endedForWrongPasswords(); return response; }
                   alert((b && b.error) || "That password isn't right.");
                   return response;
                 });
@@ -95,7 +96,8 @@
       return result.then(function (response) {
         if (response.status === 403 && !window.__fcsRestrictedShown) {
           response.clone().json().then(function (body) {
-            if (!body || !body.restricted || window.__fcsRestrictedShown) return;
+            // (or a request the server recognised as an attack: "lockout")
+            if (!body || !(body.restricted || body.lockout === "attack") || window.__fcsRestrictedShown) return;
             window.__fcsRestrictedShown = true;
             try {
               ["sessionToken", "assetToken", "role"].forEach(function (k) { sessionStorage.removeItem(k); });
@@ -104,9 +106,25 @@
             window.location.href = "/security-lockout?mode=attack";
           }).catch(function () {});
         }
+        if (response.status === 401 && !window.__fcsRestrictedShown) {
+          response.clone().json().then(function (body) {
+            if (body && body.signedOut) endedForWrongPasswords();
+          }).catch(function () {});
+        }
         return response;
       });
     };
+    // The server ended this session after too many wrong passwords in a row
+    // (see passwordConfirmFailed in server.js): the wagging-finger screen
+    function endedForWrongPasswords() {
+      if (window.__fcsRestrictedShown) return;
+      window.__fcsRestrictedShown = true;
+      try {
+        ["sessionToken", "assetToken", "role"].forEach(function (k) { sessionStorage.removeItem(k); });
+        localStorage.removeItem("role");
+      } catch (e) { /* storage blocked */ }
+      window.location.href = "/security-lockout?mode=password";
+    }
   })();
 
   // A small "confirm your password" box (a masked field, unlike prompt()).

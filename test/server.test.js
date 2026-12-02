@@ -4395,12 +4395,13 @@ describe("the access-denied lockout screen", () => {
     assert.match(JSON.stringify(g.events), /lockout screen/);
   });
 
-  test("ordinary pages, API calls, and addresses members use are never blocked", async () => {
+  test("ordinary pages and addresses members use are never blocked", async () => {
     const page = await request(app).get("/portal").set("Accept", "text/html").set("X-Forwarded-For", "203.0.113.201");
     assert.equal(page.status, 200);
     assert.doesNotMatch(page.text, /security-lockout\.html|const VISITOR_IP/);
     const api = await request(app).get("/api/cave-count?q=%3Cscript%3E").set("Accept", "application/json").set("X-Forwarded-For", "203.0.113.202");
-    assert.equal(api.status, 200, "API calls are logged, not swapped for a page");
+    assert.equal(api.status, 403, "an attack in one of the page's own requests is refused");
+    assert.equal(api.body.lockout, "attack", "with a reply that makes the page show the screen, not a page of HTML");
     await seedUser({ username: "sameplace", password: "SamePlacePass123!", role: "member" });
     await request(app).post("/api/login").set("X-Forwarded-For", "203.0.113.203").send({ username: "sameplace", password: "SamePlacePass123!" });
     const member = await request(app).get("/portal?q=%3Cscript%3E").set("Accept", "text/html").set("X-Forwarded-For", "203.0.113.203");
@@ -5354,5 +5355,22 @@ describe("security review, fourth pass", () => {
   test("the app listens only on this machine unless told otherwise", () => {
     const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
     assert.ok(src.includes('app.listen(PORT, process.env.HOST || "127.0.0.1"'));
+  });
+
+  test("probing for files and attacking the page's own requests bring up the lockout screen", async () => {
+    const probe = await request(app).get("/wp-login.php").set("Accept", "text/html").set("X-Forwarded-For", "198.51.100.140");
+    assert.equal(probe.status, 403);
+    assert.match(probe.text, /magic-word\.wav/);
+    assert.match(probe.text, /"attack" === "attack"/);
+    const env = await request(app).get("/.env").set("Accept", "text/html").set("X-Forwarded-For", "198.51.100.141");
+    assert.equal(env.status, 403);
+    const api = await request(app).get("/api/site-status?x=<script>alert(1)</script>").set("X-Forwarded-For", "198.51.100.142");
+    assert.equal(api.status, 403);
+    assert.equal(api.body.lockout, "attack");
+    // ...but never for an ordinary visit
+    const plain = await request(app).get("/api/site-status").set("X-Forwarded-For", "198.51.100.143");
+    assert.equal(plain.status, 200);
+    const src = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    assert.ok(src.includes('body.lockout === "attack"') && src.includes("endedForWrongPasswords"));
   });
 });

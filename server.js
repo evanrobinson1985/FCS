@@ -1048,6 +1048,9 @@ app.get("/security-lockout", (req, res) => sendLockoutPage(req, res, req.query.m
 // Injection-type findings that, in a page a browser opens without a real
 // login, mean an attack worth stopping (not just logging)
 const BLOCKING_CATEGORIES = new Set(["sqli", "xss", "traversal", "command", "template", "nosql", "forged"]);
+// For a page a browser opens, also: attack tools, and probes for files this
+// site doesn't have (/.env, /wp-login.php, ...)
+const PAGE_BLOCKING_CATEGORIES = new Set([...BLOCKING_CATEGORIES, "tool", "probe"]);
 
 // Who a request claims to come from (from its login token), for scoring and
 // attributing requests that never reach a route's own login check. Only
@@ -1088,9 +1091,13 @@ app.use((req, res, next) => {
   // Requests that could belong to a member (a valid login, or an address a
   // member has used) are only logged, never shown it, in case of a false alarm.
   const isPageLoad = req.method === "GET" && /text\/html/.test(String(req.headers.accept || ""));
-  const blockable = findings.some((f) => BLOCKING_CATEGORIES.has(f.category));
+  const blockable = findings.some((f) => (isPageLoad ? PAGE_BLOCKING_CATEGORIES : BLOCKING_CATEGORIES).has(f.category));
+  // The page's own requests (/api/...) are refused the same way, with a reply
+  // that makes the page show the lockout screen (see the fetch wrapper at the
+  // top of portal.html)
+  const isApiCall = !isPageLoad && req.path.startsWith("/api/");
   let blocked = false;
-  if (isPageLoad && blockable && !req.suspectUsername && (req.forgedClaim || membersSeenAt(req.ip).length === 0)) {
+  if ((isPageLoad || isApiCall) && blockable && !req.suspectUsername && (req.forgedClaim || membersSeenAt(req.ip).length === 0)) {
     blocked = true;
   }
 
@@ -1109,6 +1116,7 @@ app.use((req, res, next) => {
       console.error("Attack check of a request failed:", err);
     }
   });
+  if (blocked && isApiCall) return res.status(403).json({ error: "Access denied.", lockout: "attack" });
   if (blocked) return sendLockoutPage(req, res, "attack", 403);
   next();
 });

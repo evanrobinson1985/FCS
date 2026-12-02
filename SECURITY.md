@@ -523,6 +523,29 @@ Fixed:
   payment or USB access (`Permissions-Policy`), and other sites can't embed
   this site's files (`Cross-Origin-Resource-Policy: same-origin`).
 
+### When the "magic word" lockout screen plays
+
+The access-denied screen (the clip with the middle finger, and the visitor's
+logged address) now comes up in more cases:
+
+- a browser opening an address with an attack in it (as before), **or probing
+  for files attackers look for** (`/.env`, `/wp-login.php`, `/phpmyadmin`...),
+  or using a known attack tool;
+- **an attack in one of the page's own requests** (`/api/...`): the server
+  refuses it and the page switches to the screen;
+- an account restricted for misuse (as before).
+
+A session ended for five wrong passwords gets the wagging-finger version.
+
+Two limits are deliberate. A signed-in member, or a visitor at an address a
+member has signed in from, is logged and scored but not shown the screen for
+a single odd request (in case it is a false alarm); it plays once their
+account is restricted. And an attack that never uses a browser (a script or
+scanner) can't be shown anything: those are blocked, logged and emailed to
+the webmasters. Browsers also only start sound on a page the visitor has
+clicked or typed on, so on a freshly opened page the clip may be silent until
+they do.
+
 ### The web server and the app's own files
 
 On the live host, Apache's document root is the app's own folder. Apache will
