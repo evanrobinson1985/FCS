@@ -6134,7 +6134,7 @@ function cleanupImageUrls(htmlContent) {
   // Fix malformed ngrok URLs
   return htmlContent.replace(
     /https:\/\/[^\/\s]+\.ngrok-free\.app\s+https:\/\/[^\/\s]+\.ngrok-free\.apphttps:\/\/[^\/\s]+\.ngrok-free\.app/g,
-    "https://fcs.caves.org"
+    defaultSiteUrl()
   );
 }
 

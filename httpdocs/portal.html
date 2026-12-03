@@ -11430,7 +11430,7 @@ async function loadNarrativeEditor() {
             // Fix image URL
             let correctedUrl = img.url;
             if (correctedUrl.includes('localhost:3000')) {
-              correctedUrl = correctedUrl.replace('http://localhost:3000', 'https://fcs.caves.org');
+              correctedUrl = correctedUrl.replace('http://localhost:3000', window.location.origin);
             } else if (!correctedUrl.startsWith('http')) {
               correctedUrl = `${window.location.origin}/${correctedUrl.replace(/^\/+/, '')}`;
             }
