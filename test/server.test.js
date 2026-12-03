@@ -5405,6 +5405,7 @@ describe("bot and scraping prevention", () => {
       assert.equal((await request(app).post("/api/login").set("User-Agent", ua).send({ username: "x", password: "y" })).status, 403, ua);
       assert.equal((await request(app).get("/portal").set("User-Agent", ua)).status, 403, ua);
       assert.equal((await request(app).get("/api/site-status").set("User-Agent", ua)).status, 200, `${ua} may check the site is up`);
+      assert.notEqual(guard.automatedKind(ua, "/api/dues/run-reminders"), "script", `${ua}: Plesk's scheduled task can run the dues reminders`);
     }
     // Browsers, search engines and chat apps' link previews are untouched
     for (const ua of [BROWSER, "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "facebookexternalhit/1.1", "Slackbot-LinkExpanding 1.0", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1", ""]) {
