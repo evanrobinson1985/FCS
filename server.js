@@ -1060,13 +1060,31 @@ const PAGE_BLOCKING_CATEGORIES = new Set([...BLOCKING_CATEGORIES, "tool", "probe
 // ones that are refused outright: AI and data-harvesting crawlers everywhere,
 // scripts using a programming library's default name everywhere but the
 // front page and the status check.
+const SCRIPT_SIGN_IN_PATHS = new Set(["/api/login", "/api/verify-2fa", "/api/resend-2fa"]);
+function isStaffScript(req) {
+  const h = req.headers["authorization"];
+  const token = h && h.startsWith("Bearer ") ? h.slice(7) : typeof req.query.token === "string" ? req.query.token : null;
+  if (!token) return false;
+  try {
+    const d = jwt.verify(token, JWT_SECRET, JWT_VERIFY_OPTIONS);
+    if (!d || d.pending2FA || !d.username) return false;
+    const user = loadUsers().find((u) => u.username === d.username);
+    return !!user && (user.role === "admin" || user.role === "webmaster") && user.status === "active" && !isRestricted(user);
+  } catch {
+    return false;
+  }
+}
 const blockedAddresses = new scrapeGuard.AddressBlocks();
 app.locals.blockedAddresses = blockedAddresses; // for the test suite
 const TRAP_BLOCK_MS = 12 * 60 * 60 * 1000;
 app.get("/robots.txt", (req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(scrapeGuard.ROBOTS_TXT));
 app.use((req, res, next) => {
   res.setHeader("X-Robots-Tag", req.path === "/" ? scrapeGuard.ROBOTS_HEADER_FRONT_PAGE : scrapeGuard.ROBOTS_HEADER);
-  const kind = scrapeGuard.automatedKind(req.headers["user-agent"], req.path);
+  let kind = scrapeGuard.automatedKind(req.headers["user-agent"], req.path);
+  // The survey's own scripts: one that signs in as an admin or webmaster is
+  // let through like a browser. (This only skips the "is it a script?" check:
+  // every route still checks the login itself, in full.)
+  if (kind === "script" && (SCRIPT_SIGN_IN_PATHS.has(req.path) || isStaffScript(req))) kind = null;
   if (kind) {
     recordSecurityEvent(req, [{ category: "scraper", field: "User-Agent", sample: kind === "crawler" ? "A crawler that collects pages" : "A script, not a browser" }], "Refused");
     return res.status(403).type("text/plain").send("Automated access to this site is not allowed.");

@@ -5402,7 +5402,7 @@ describe("bot and scraping prevention", () => {
       assert.equal((await request(app).get("/api/site-status").set("User-Agent", ua)).status, 403, ua);
     }
     for (const ua of ["python-requests/2.32.3", "curl/8.5.0", "Go-http-client/2.0", "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/131.0"]) {
-      assert.equal((await request(app).post("/api/login").set("User-Agent", ua).send({ username: "x", password: "y" })).status, 403, ua);
+      assert.equal((await request(app).get("/api/cave-count").set("User-Agent", ua)).status, 403, ua);
       assert.equal((await request(app).get("/portal").set("User-Agent", ua)).status, 403, ua);
       assert.equal((await request(app).get("/api/site-status").set("User-Agent", ua)).status, 200, `${ua} may check the site is up`);
     }
@@ -5478,5 +5478,21 @@ describe("bot and scraping prevention", () => {
     assert.equal((await request(app).get("/get-narrative?id=FBA999").set(wm)).status, 200);
     const log = await request(app).get("/api/security-events").set(wm);
     if (log.status === 200) assert.match(JSON.stringify(log.body), /scraper/);
+  });
+
+  test("the survey's own scripts work once they sign in as an admin or webmaster", async () => {
+    const script = { "User-Agent": "python-requests/2.32.3" };
+    assert.equal((await request(app).get("/api/cave-database").set(script)).status, 403, "not signed in: refused as a script");
+    const signIn = await request(app).post("/api/login").set(script).send({ username: "webmaster1", password: WEBMASTER_PASSWORD });
+    assert.equal(signIn.status, 200, "a script may sign in");
+    const staff = { ...script, Authorization: `Bearer ${signIn.body.token}` };
+    assert.equal((await request(app).get("/api/cave-database").set(staff)).status, 200);
+    assert.equal((await request(app).get("/api/users").set(staff)).status, 200);
+    // A member's login doesn't open the site to a script, nor does a made-up token
+    const member = { ...script, Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    assert.equal((await request(app).get("/api/cave-database").set(member)).status, 403);
+    assert.equal((await request(app).get("/api/cave-database").set({ ...script, Authorization: "Bearer not.a.token" })).status, 403);
+    // AI and data crawlers stay out whatever they send
+    assert.equal((await request(app).get("/api/cave-database").set({ ...staff, "User-Agent": "GPTBot/1.0" })).status, 403);
   });
 });
