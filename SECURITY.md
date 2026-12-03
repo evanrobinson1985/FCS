@@ -601,11 +601,7 @@ copying, both by outside crawlers and by a signed-in account
   (GPTBot, ClaudeBot, CCBot, Bytespider...), SEO crawlers and site-copying
   tools everywhere; scripts using a programming library's default name
   (python-requests, curl, headless Chrome...) everywhere except the front
-  page and `/api/site-status`, so an uptime monitor keeps working. **The
-  survey's own scripts still work:** a script may sign in (`/api/login`), and
-  one signed in as an admin or webmaster is let through like a browser. The
-  `npm run ...` scripts work on the server's files directly and the Website
-  Management page runs in the webmaster's browser, so neither is affected. Ordinary
+  page and `/api/site-status`, so an uptime monitor keeps working. Ordinary
   search engines and chat apps' link previews are not on the list.
 - **A trap link** sits in the page where no person can see or click it.
   An address that follows it is refused for 12 hours (it gets the lockout
