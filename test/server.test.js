@@ -1107,6 +1107,60 @@ describe("password reset", () => {
     const res = await request(app).post("/api/reset-password").send({ token, newPassword: "short1" });
     assert.equal(res.status, 400);
   });
+  // "Send reset link" in Account Management
+  async function webmasterSendsReset(username) {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const originalLog = console.log;
+    let capturedUrl = null;
+    console.log = (...args) => {
+      const match = args.join(" ").match(/\[DEV\] Password reset link for [^:]+: (\S+)/);
+      if (match) capturedUrl = match[1]; else originalLog(...args);
+    };
+    let res;
+    try { res = await request(app).post(`/api/users/${username}/send-password-reset`).set(wm); } finally { console.log = originalLog; }
+    return { res, token: capturedUrl && new URL(capturedUrl).searchParams.get("resetToken") };
+  }
+  function setResetExpiry(username, iso) {
+    const file = path.join(process.env.DATA_DIR, "users.json");
+    const users = JSON.parse(fs.readFileSync(file, "utf8"));
+    const u = users.find((x) => x.username === username);
+    if (iso === undefined) return u;
+    u.resetTokenExpires = iso;
+    fs.writeFileSync(file, JSON.stringify(users, null, 2));
+    return u;
+  }
+
+  test("a webmaster can email a member a reset link that lasts 24 hours, and nothing changes until it's used", async () => {
+    await seedUser({ username: "wmreset", password: "WmResetOld123!", role: "member" });
+    const member = { Authorization: `Bearer ${await login("wmreset", "WmResetOld123!")}` };
+    assert.equal((await request(app).post("/api/users/resetuser/send-password-reset").set(member)).status, 403, "members can't send them");
+
+    const { res, token } = await webmasterSendsReset("wmreset");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.hours, 24);
+    assert.ok(token, "the link was emailed");
+    const hoursLeft = (new Date(setResetExpiry("wmreset").resetTokenExpires) - Date.now()) / 3600000;
+    assert.ok(hoursLeft > 23.9 && hoursLeft <= 24);
+    await login("wmreset", "WmResetOld123!"); // the old password still works
+
+    const again = await webmasterSendsReset("wmreset");
+    assert.equal(again.res.status, 429, "at most one every 5 minutes");
+
+    assert.equal((await request(app).post("/api/reset-password").send({ token, newPassword: "WmResetNew123!" })).status, 200);
+    await login("wmreset", "WmResetNew123!");
+    assert.equal((await request(app).post("/api/reset-password").send({ token, newPassword: "WmResetAgain123!" })).status, 400, "works only once");
+  });
+
+  test("an expired webmaster-sent link changes nothing", async () => {
+    await seedUser({ username: "wmexpire", password: "WmExpireOld123!", role: "member" });
+    const { token } = await webmasterSendsReset("wmexpire");
+    setResetExpiry("wmexpire", new Date(Date.now() - 1000).toISOString());
+    const res = await request(app).post("/api/reset-password").send({ token, newPassword: "WmExpireNew123!" });
+    assert.equal(res.status, 400);
+    assert.match(res.body.error, /expired/);
+    await login("wmexpire", "WmExpireOld123!");
+    assert.equal((await request(app).post("/api/users/nobody-here/send-password-reset").set({ Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` })).status, 404);
+  });
 });
 
 describe("cave database storage", () => {

@@ -322,14 +322,22 @@ function untrustedBlock(value, max = 4000) {
 }
 app.locals.untrustedEmailText = untrusted; // for the test suite
 
-async function sendPasswordResetEmail(user, resetUrl) {
+// `byWebmaster`: the link was sent from Account Management, not asked for
+// with "Forgot Password?", so the email says so (and gives the longer expiry)
+async function sendPasswordResetEmail(user, resetUrl, { byWebmaster = false } = {}) {
   const subject = "Florida Cave and Karst Survey - Password Reset";
-  const text =
-    `Hi ${user.fullName || user.username},\n\n` +
-    "A password reset was requested for your Florida Cave and Karst Survey account. " +
-    "If this was you, set a new password here (this link expires in 1 hour):\n\n" +
-    `${resetUrl}\n\n` +
-    "If you didn't request this, you can safely ignore this email - your password will not change.";
+  const text = byWebmaster
+    ? `Hi ${user.fullName || user.username},\n\n` +
+      "A Florida Cave and Karst Survey webmaster has sent you a link to set a new password for your account " +
+      `(username: ${user.username}). Set your new password here (this link expires in ${ADMIN_RESET_LINK_HOURS} hours ` +
+      "and works only once):\n\n" +
+      `${resetUrl}\n\n` +
+      "If you weren't expecting this, you can ignore this email - your password stays the same unless you use the link."
+    : `Hi ${user.fullName || user.username},\n\n` +
+      "A password reset was requested for your Florida Cave and Karst Survey account. " +
+      "If this was you, set a new password here (this link expires in 1 hour):\n\n" +
+      `${resetUrl}\n\n` +
+      "If you didn't request this, you can safely ignore this email - your password will not change.";
 
   if (!mailTransporter) {
     console.log(`[DEV] Password reset link for ${user.email}: ${resetUrl}`);
@@ -350,6 +358,7 @@ async function sendPasswordResetEmail(user, resetUrl) {
 // equality lookup rather than slow verification, so bcrypt isn't the right
 // tool here - a random 32-byte token has enough entropy that a fast hash is
 // fine.
+const ADMIN_RESET_LINK_HOURS = 24; // a webmaster-sent link (Account Management)
 function hashResetToken(token) {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
@@ -7529,6 +7538,40 @@ app.post("/api/users/:username/lift-restriction", authenticateToken, requireRole
   saveUsers(users);
   suspicionByUser.delete(user.username);
   res.json({ success: true });
+});
+
+// "Send reset link" in Account Management: emails the account a one-time link
+// to set a new password. Nothing changes unless they use it before it expires
+// (ADMIN_RESET_LINK_HOURS); the webmaster never sees or sets the password.
+// Sending again replaces the earlier link.
+app.post("/api/users/:username/send-password-reset", authenticateToken, requireRole("webmaster"), async (req, res) => {
+  const users = loadUsers();
+  const user = users.find((u) => u.username === req.params.username);
+  if (!user) return res.status(404).json({ error: "User not found" });
+  if (user.status === "pending") return res.status(400).json({ error: "This account hasn't been approved yet." });
+  if (!user.email) return res.status(400).json({ error: "This account has no email address." });
+  // Same limit as "Forgot Password?": one reset email per account every 5 minutes
+  if (user.resetRequestedAt && Date.now() - new Date(user.resetRequestedAt).getTime() < 5 * 60 * 1000) {
+    return res.status(429).json({ error: "A reset email was sent to this account in the last 5 minutes. Please wait before sending another." });
+  }
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  try {
+    await sendPasswordResetEmail(user, `${siteOrigin(req)}/?resetToken=${rawToken}`, { byWebmaster: true });
+  } catch (err) {
+    console.error(`Failed to send a password reset email to ${user.email}:`, err.message);
+    return res.status(502).json({ error: "The email could not be sent. Check Email Diagnostics in Website Management." });
+  }
+  // Saved only once the email is on its way, on a fresh copy so a change made
+  // while it was sending isn't lost
+  const fresh = loadUsers();
+  const target = fresh.find((u) => u.username === user.username);
+  if (!target) return res.status(404).json({ error: "User not found" });
+  target.resetRequestedAt = new Date().toISOString();
+  target.resetTokenHash = hashResetToken(rawToken);
+  target.resetTokenExpires = new Date(Date.now() + ADMIN_RESET_LINK_HOURS * 60 * 60 * 1000).toISOString();
+  addDuesLog(target, "Password Reset Link Sent", req.user.username, `Reset link emailed to ${target.email}, valid ${ADMIN_RESET_LINK_HOURS} hours`);
+  saveUsers(fresh, { backup: false });
+  res.json({ success: true, email: target.email, hours: ADMIN_RESET_LINK_HOURS });
 });
 
 app.post("/api/toggle-user-status", authenticateToken, requireRole("webmaster"), express.json(), (req, res) => {

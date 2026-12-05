@@ -12852,6 +12852,7 @@ function displayUsers(users) {
         <button onclick="deleteUser(${jsUsername})" class="btn-danger" style="margin-left: 5px;">Delete</button>
         ${user.restricted ? `<button onclick="liftRestriction(${jsUsername})" class="btn-success" style="margin-top: 5px; display: block;">Lift restriction</button>` : ''}
         `}
+        ${user.email ? `<button onclick="sendPasswordResetLink(${jsUsername}, ${escapeStatsHtml(JSON.stringify(user.email))})" style="margin-top: 5px; display: block;" title="Emails them a one-time link to set a new password">Send reset link</button>` : ''}
       </td>
     `;
     
@@ -12952,6 +12953,20 @@ async function approveSignup(username) {
 async function rejectSignup(username) {
   if (!confirm(`Reject ${username}'s sign-up? Their account is deleted and they would need to sign up again.`)) return;
   await deleteUser(username, { skipConfirm: true, quiet: true });
+}
+
+// Emails the account a one-time link to set a new password. Their password
+// stays the same unless they use the link before it expires.
+async function sendPasswordResetLink(username, email) {
+  if (!confirm(`Email ${username} a link to set a new password?\n\nIt goes to ${email}. Their current password keeps working unless they use the link, which expires in 24 hours.`)) return;
+  try {
+    const response = await fetch(`/api/users/${encodeURIComponent(username)}/send-password-reset`, { method: 'POST' });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) throw new Error(result.error || 'Could not send the email');
+    alert(`Sent. ${username} has ${result.hours} hours to use the link in the email to ${result.email}.`);
+  } catch (error) {
+    alert('Could not send the reset link: ' + error.message);
+  }
 }
 
 async function liftRestriction(username) {
