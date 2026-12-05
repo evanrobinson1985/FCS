@@ -5384,7 +5384,7 @@ describe("bot and scraping prevention", () => {
     assert.equal(res.status, 200, "even a refused crawler can read the rules");
     assert.match(res.headers["content-type"], /text\/plain/);
     assert.match(res.text, /User-agent: GPTBot[\s\S]*?Disallow: \/\n/);
-    assert.match(res.text, /User-agent: \*\nAllow: \/\$\nDisallow: \/\n/);
+    assert.match(res.text, /User-agent: \*\nAllow: \/\$\nAllow: \/fcks-logo\.png\nAllow: \/favicon\.ico\nDisallow: \/\n/);
   });
 
   test("every reply tells search engines not to index or archive it", async () => {
