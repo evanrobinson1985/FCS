@@ -6,9 +6,11 @@
 
   <div class="account-management-controls">
     <!-- Detected attacks, grouped by the address they came from (server.js "Attack detection") -->
-    <div class="control-section" id="security-alerts-section">
-      <h4>Security Alerts <span id="security-alerts-new" class="sa-new" hidden></span></h4>
-      <p style="margin: 0 0 10px; color: #555;">Attacks the site detected: injection attempts, attack tools, probing for hidden files, forged logins and password guessing. Each is listed by the attacker's IP address, with whether it came from a member account or looks like a random attack. Webmasters are also emailed (at most once per address every 6 hours).</p>
+    <!-- Collapsed until opened: the list grows long, and the "new" count
+         beside the heading shows whether there's anything to look at -->
+    <details class="control-section" id="security-alerts-section">
+      <summary style="cursor: pointer;"><h4 style="display: inline;">Security Alerts <span id="security-alerts-new" class="sa-new" hidden></span></h4></summary>
+      <p style="margin: 10px 0; color: #555;">Attacks the site detected: injection attempts, attack tools, probing for hidden files, forged logins and password guessing. Each is listed by the attacker's IP address, with whether it came from a member account or looks like a random attack. Webmasters are also emailed (at most once per address every 6 hours).</p>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
         <button type="button" class="btn-success" onclick="loadSecurityAlerts()">Refresh</button>
         <button type="button" onclick="markSecurityAlertsReviewed()">Mark all as reviewed</button>
@@ -16,7 +18,7 @@
         <span id="security-alerts-status" style="align-self: center; color: #555;"></span>
       </div>
       <div id="security-alerts-list"></div>
-    </div>
+    </details>
 
     <div class="control-section" id="staff-activity-section">
       <h4>Staff Activity</h4>
