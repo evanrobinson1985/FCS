@@ -5429,6 +5429,27 @@ describe("security review, fourth pass", () => {
   });
 });
 
+describe("tip pop-ups", () => {
+  test("each account keeps its own tip setting and the tips it has read", async () => {
+    await seedUser({ username: "tipreader", password: "TipReader123!", role: "member" });
+    const h = { Authorization: `Bearer ${await login("tipreader", "TipReader123!")}` };
+    assert.equal((await request(app).get("/api/tips-preferences")).status, 401);
+    assert.deepEqual((await request(app).get("/api/tips-preferences").set(h)).body, { enabled: true, seen: [] });
+
+    let res = await request(app).post("/api/tips-preferences").set(h).send({ seen: ["welcome", "map-3d"] });
+    assert.deepEqual(res.body, { enabled: true, seen: ["welcome", "map-3d"] });
+    res = await request(app).post("/api/tips-preferences").set(h).send({ seen: ["map-3d"] });
+    assert.deepEqual(res.body.seen, ["welcome", "map-3d"], "no duplicates");
+    assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ seen: ["<script>"] })).status, 400);
+    assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ enabled: "no" })).status, 400);
+
+    res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: false });
+    assert.deepEqual(res.body, { enabled: false, seen: ["welcome", "map-3d"] });
+    res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: true });
+    assert.deepEqual(res.body, { enabled: true, seen: [] }, "turning tips back on shows them all again");
+  });
+});
+
 describe("web server firewall", () => {
   // Plesk's ModSecurity (Comodo rule 243420) refuses any request carrying an
   // empty header, which blocked sign-up. The page sent an empty X-CSRF-Token

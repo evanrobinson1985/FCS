@@ -742,7 +742,7 @@ const MAX_STAFF_LOG = 10000;
 let staffLog = [];
 try { const raw = JSON.parse(fs.readFileSync(STAFF_LOG_FILE, "utf8")); if (Array.isArray(raw)) staffLog = raw; } catch { staffLog = []; }
 // Routine requests that aren't changes worth a line (or are logged elsewhere)
-const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
+const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/tips-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
 // The request fields worth recording - names, ids and choices, never secrets
 const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
 app.use((req, res, next) => {
@@ -8564,6 +8564,38 @@ const KNOWN_STATS_CARD_IDS = new Set([
 // they want hidden and what order they want the rest shown in. Saved on
 // the account itself (not just the browser) so it follows them to any
 // device.
+// Tip pop-ups (js/tips.js): whether this account wants them, and which it has
+// already read, saved on the account so a tip isn't shown again on another
+// device. Turning tips back on shows them all again.
+const TIP_ID = /^[a-z0-9-]{1,40}$/;
+const MAX_SEEN_TIPS = 200;
+function tipsView(user) {
+  const t = user.tipsPreferences || {};
+  return { enabled: t.enabled !== false, seen: Array.isArray(t.seen) ? t.seen : [] };
+}
+app.get("/api/tips-preferences", authenticateToken, (req, res) => {
+  const user = loadUsers().find((u) => u.username === req.user.username);
+  if (!user) return res.status(404).json({ error: "User not found" });
+  res.json(tipsView(user));
+});
+app.post("/api/tips-preferences", authenticateToken, express.json(), (req, res) => {
+  const { enabled, seen } = req.body || {};
+  if (enabled !== undefined && typeof enabled !== "boolean") return res.status(400).json({ error: "enabled must be true or false." });
+  if (seen !== undefined && (!Array.isArray(seen) || seen.length > MAX_SEEN_TIPS || !seen.every((id) => typeof id === "string" && TIP_ID.test(id)))) {
+    return res.status(400).json({ error: "seen must be a list of tip names." });
+  }
+  const users = loadUsers();
+  const user = users.find((u) => u.username === req.user.username);
+  if (!user) return res.status(404).json({ error: "User not found" });
+  const now = tipsView(user);
+  let nextSeen = now.seen;
+  if (seen) nextSeen = [...new Set(now.seen.concat(seen))].slice(-MAX_SEEN_TIPS);
+  if (enabled === true && !now.enabled) nextSeen = []; // turned back on: show them all again
+  user.tipsPreferences = { enabled: enabled === undefined ? now.enabled : enabled, seen: nextSeen };
+  saveUsers(users, { backup: false });
+  res.json(tipsView(user));
+});
+
 app.get("/api/stats-preferences", authenticateToken, (req, res) => {
   const users = loadUsers();
   const user = users.find((u) => u.username === req.user.username);

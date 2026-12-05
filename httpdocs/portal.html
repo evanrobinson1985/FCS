@@ -397,6 +397,7 @@
 <button type="button" id="twofa-toggle-btn" class="settings-menu-item" onclick="handleToggleTwoFactor(); closeSettingsMenu();"></button>
 <button type="button" id="change-username-btn" class="settings-menu-item" onclick="toggleChangeUsernameForm(); closeSettingsMenu();">Change Username</button>
 <button type="button" id="change-password-btn" class="settings-menu-item" onclick="toggleChangePasswordForm(); closeSettingsMenu();">Change Password</button>
+<button type="button" id="tips-toggle-btn" class="settings-menu-item" onclick="if (window.FCSTips) FCSTips.toggleFromMenu(); closeSettingsMenu();">Turn Off Tips</button>
 </div>
 </div>
 <button class="logout-btn" id="logout-btn">Log Out</button>
@@ -1393,6 +1394,8 @@
 <script src="js/sinkhole-scan.js?v=11"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
+<!-- Tip pop-ups that explain each part of the site (can be turned off) -->
+<script src="js/tips.js?v=1"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=10"></script>
 <!-- Cave Profile page -->
@@ -8871,6 +8874,8 @@ window.addEventListener('error', function(e) {
     // "What's new" card: lists site updates this account hasn't seen yet
     // (nothing shows if there are none). See js/site-updates.js.
     if (window.SiteUpdates) SiteUpdates.checkAfterLogin();
+    // Tip pop-ups for each part of the site (js/tips.js); they wait for the card above
+    if (window.FCSTips) FCSTips.startAfterLogin();
     // Membership dues status by "Logged in as" (see js/membership.js)
     if (window.Membership) Membership.afterLogin();
     // "Who's online" notice (webmaster/admin/Treasurer only - see
@@ -9335,6 +9340,7 @@ window.addEventListener('error', function(e) {
         clearPanels();
         stopSecurityLogsPolling();
         if (window.SiteUpdates) { SiteUpdates.hide(); SiteUpdates.stopPolling(); }
+        if (window.FCSTips) FCSTips.stop();
         if (window.Membership) Membership.hide();
         if (window.ActiveSessions) ActiveSessions.stop();
         window.caveDatabase = undefined;
