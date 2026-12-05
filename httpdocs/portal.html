@@ -4225,8 +4225,7 @@ function ensureStatsPreferencesLoaded() {
   if (statsPreferencesLoadingPromise) return statsPreferencesLoadingPromise;
   statsPreferencesLoadingPromise = fetch('/api/stats-preferences', {
     headers: {
-      'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-      'X-CSRF-Token': getCSRFToken()
+      'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
     }
   })
     .then(response => response.ok ? response.json() : { hidden: [], order: [] })
@@ -4337,8 +4336,7 @@ async function saveStatsLayout() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-        'X-CSRF-Token': getCSRFToken()
+        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       },
       body: JSON.stringify({ hidden: statsHiddenCards, order: effectiveStatsOrder() })
     });
@@ -7623,8 +7621,7 @@ window.addEventListener('error', function(e) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-            'X-CSRF-Token': getCSRFToken()
+            'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
           },
           body: JSON.stringify(readMapPreferencesFromControls())
         });
@@ -7655,8 +7652,7 @@ window.addEventListener('error', function(e) {
       try {
         const response = await fetch('/api/map-preferences', {
           headers: {
-            'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-            'X-CSRF-Token': getCSRFToken()
+            'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
           }
         });
         if (!response.ok) return;
@@ -12605,8 +12601,7 @@ async function handleCreateAccount() {
     const response = await fetch('/api/create-account', {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': getCSRFToken()
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         firstName: firstName,
@@ -12653,8 +12648,7 @@ async function handleForgotPassword() {
     const response = await fetch('/api/forgot-password', {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': getCSRFToken()
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         email: email
@@ -12698,8 +12692,7 @@ async function createUserAccount() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-        'X-CSRF-Token': getCSRFToken()
+        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       },
       body: JSON.stringify({ username, email, password, firstName, lastName })
     });
@@ -12735,8 +12728,7 @@ async function loadAccountManagement() {
   try {
     const response = await fetch('/api/users', {
       headers: {
-        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-        'X-CSRF-Token': getCSRFToken()
+        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       }
     });
 
@@ -12874,8 +12866,7 @@ async function changeUserRole(username, newRole) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-        'X-CSRF-Token': getCSRFToken()
+        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       },
       body: JSON.stringify({
         username: username,
@@ -12941,7 +12932,7 @@ async function approveSignup(username) {
   try {
     const response = await fetch('/api/toggle-user-status', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCSRFToken() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, isActive: true })
     });
     const result = await response.json();
@@ -12997,8 +12988,7 @@ async function toggleUserStatus(username, currentStatus) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-        'X-CSRF-Token': getCSRFToken()
+        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       },
       body: JSON.stringify({
         username: username,
@@ -13029,8 +13019,7 @@ async function deleteUser(username, { skipConfirm = false, quiet = false } = {})
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-        'X-CSRF-Token': getCSRFToken()
+        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       },
       body: JSON.stringify({
         username: username
@@ -13054,8 +13043,7 @@ async function loadSecurityLogs() {
   try {
     const response = await fetch('/api/security-logs', {
       headers: {
-        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken'),
-        'X-CSRF-Token': getCSRFToken()
+        'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       }
     });
 
@@ -13124,11 +13112,6 @@ function stopSecurityLogsPolling() {
 }
 
 // Helper functions
-function getCSRFToken() {
-  // Get CSRF token from meta tag or cookie
-  const metaTag = document.querySelector('meta[name="csrf-token"]');
-  return metaTag ? metaTag.getAttribute('content') : '';
-}
 
 </script>
 

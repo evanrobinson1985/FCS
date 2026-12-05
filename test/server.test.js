@@ -5429,6 +5429,16 @@ describe("security review, fourth pass", () => {
   });
 });
 
+describe("web server firewall", () => {
+  // Plesk's ModSecurity (Comodo rule 243420) refuses any request carrying an
+  // empty header, which blocked sign-up. The page sent an empty X-CSRF-Token
+  // that the server never read.
+  test("the page sends no empty X-CSRF-Token header", () => {
+    const page = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    assert.ok(!/X-CSRF-Token|getCSRFToken/.test(page));
+  });
+});
+
 describe("bot and scraping prevention", () => {
   const guard = require("../lib/scrape-guard");
   const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
