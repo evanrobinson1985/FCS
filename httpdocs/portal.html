@@ -12617,7 +12617,9 @@ async function handleCreateAccount() {
       })
     });
 
-    const result = await response.json();
+    // A reply that isn't JSON comes from the web server in front of the app
+    // (an error page), not from the sign-up itself
+    const result = await response.json().catch(() => ({ error: `The site had a problem (error ${response.status}). Please try again in a few minutes.` }));
 
     if (response.ok && result.success) {
       alert(result.message || 'Check your email: your account is created when you open the confirmation link we just sent.');
