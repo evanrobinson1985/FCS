@@ -4305,6 +4305,21 @@ describe("attack detection and Security Alerts", () => {
     assert.ok(lines.some((l) => /Security alert: Script injection/.test(l) && /203\.0\.113\.9/.test(l)), "webmasters are emailed");
   });
 
+  test("counts how often the magic-word screen is shown, by version (not the fun link, not reloads)", async () => {
+    const before = (await alerts()).lockouts;
+    assert.ok(before && before.today && before.total);
+    await request(app).get("/security-lockout?mode=password").set("X-Forwarded-For", "203.0.113.81");
+    await request(app).get("/security-lockout?mode=password").set("X-Forwarded-For", "203.0.113.81"); // a reload
+    await request(app).get("/security-lockout?mode=attack").set("X-Forwarded-For", "203.0.113.81");
+    await request(app).get("/security-lockout?mode=attack").set("X-Forwarded-For", "203.0.113.82");
+    await request(app).get("/security-lockout?play=1").set("X-Forwarded-For", "203.0.113.83"); // just for fun
+    const after = (await alerts()).lockouts;
+    assert.equal(after.today.password - before.today.password, 1);
+    assert.equal(after.today.attack - before.today.attack, 2);
+    assert.equal(after.total.attack - before.total.attack, 2);
+    assert.equal(after.month.password - before.month.password, 1);
+  });
+
   test("a reset email asked for someone's account is listed (where from), without emailing webmasters", async () => {
     const originalLog = console.log;
     const lines = [];

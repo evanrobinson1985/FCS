@@ -5263,7 +5263,26 @@ function loadFcsDatabaseTable() {
       }
     }
 
+    // How often the lockout ("magic word") screen was shown, by version
+    function renderLockoutCounts(l) {
+      const box = document.getElementById('lockout-counts');
+      if (!box || !l) return;
+      const n = (v) => Number(v) || 0;
+      const row = (label, k) => `<tr><th scope="row" style="text-align: left; padding: 4px 10px 4px 0;">${label}</th>` +
+        ['today', 'week', 'month', 'total'].map(p => `<td style="text-align: right; padding: 4px 10px;">${n(l[p] && l[p][k])}</td>`).join('') + '</tr>';
+      box.innerHTML = `
+        <div style="border: 1px solid #ccc; border-radius: 6px; padding: 10px; background: rgba(0,0,0,0.02);">
+          <strong>&#129430; &ldquo;You didn&rsquo;t say the magic word&rdquo; screen shown</strong>
+          <table style="border-collapse: collapse; margin-top: 6px; font-size: 14px;">
+            <thead><tr><th></th><th style="padding: 4px 10px; text-align: right;">Today</th><th style="padding: 4px 10px; text-align: right;">Last 7 days</th><th style="padding: 4px 10px; text-align: right;">Last 30 days</th><th style="padding: 4px 10px; text-align: right;">All time</th></tr></thead>
+            <tbody>${row('Wrong passwords', 'password')}${row('Hacking attempts', 'attack')}</tbody>
+          </table>
+          <div style="color: #666; font-size: 12px; margin-top: 6px;">Counted since ${escapeStatsHtml(new Date(l.since).toLocaleDateString())}. Wrong passwords: 3 wrong in a row, a locked-out account, or a session ended for wrong passwords. Hacking attempts: blocked attacks, restricted accounts and programs caught by the trap link. Opening it from the Magic Word link isn&rsquo;t counted, and a reload within 2 minutes counts once.</div>
+        </div>`;
+    }
+
     function renderSecurityAlerts(data) {
+      renderLockoutCounts(data.lockouts);
       const list = document.getElementById('security-alerts-list');
       const labels = data.categoryLabels || {};
       const reviewedAt = data.reviewedAt ? new Date(data.reviewedAt).getTime() : 0;

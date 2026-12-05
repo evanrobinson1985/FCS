@@ -1052,7 +1052,67 @@ function maybeEmailSecurityEvent(event, eventsFromIpThisHour) {
 // ("attack"). The template is read once; only the mode and the visitor's own
 // address (digits, a-f, ":" and "." only) are put into it.
 const LOCKOUT_TEMPLATE = fs.readFileSync(path.join(__dirname, "views", "security-lockout.html"), "utf8");
+
+// How often the lockout screen was shown, by version, per day (Florida
+// time), for Website Management > Security Alerts. Kept in a file of its
+// own, so clearing the alerts log doesn't reset it. Opening it for fun from
+// the Magic Word link (?play=1) isn't counted, and the same address seeing
+// the same version again within 2 minutes (a reload) counts once.
+const LOCKOUT_STATS_FILE = path.join(DATA_DIR, "lockout-stats.json");
+const LOCKOUT_STATS_DAYS = 400;
+let lockoutStats = (() => {
+  try {
+    if (fs.existsSync(LOCKOUT_STATS_FILE)) {
+      const d = JSON.parse(fs.readFileSync(LOCKOUT_STATS_FILE, "utf8"));
+      if (d && d.days && typeof d.days === "object" && d.total) return d;
+    }
+  } catch (err) {
+    console.error("Error loading lockout counts:", err);
+  }
+  return { since: new Date().toISOString(), total: { password: 0, attack: 0 }, days: {} };
+})();
+let lockoutStatsTimer = null;
+const lockoutSeen = new Map(); // "ip mode" -> time
+const floridaDay = (t = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(t);
+function countLockout(req, mode) {
+  const key = `${req.ip} ${mode}`;
+  const now = Date.now();
+  if (now - (lockoutSeen.get(key) || 0) < 2 * 60 * 1000) return;
+  lockoutSeen.set(key, now);
+  if (lockoutSeen.size > 5000) lockoutSeen.delete(lockoutSeen.keys().next().value);
+  const day = floridaDay();
+  const d = lockoutStats.days[day] || (lockoutStats.days[day] = { password: 0, attack: 0 });
+  d[mode]++;
+  lockoutStats.total[mode] = (lockoutStats.total[mode] || 0) + 1;
+  const days = Object.keys(lockoutStats.days).sort();
+  days.slice(0, Math.max(0, days.length - LOCKOUT_STATS_DAYS)).forEach((k) => delete lockoutStats.days[k]);
+  if (!lockoutStatsTimer) {
+    lockoutStatsTimer = setTimeout(() => {
+      lockoutStatsTimer = null;
+      try {
+        writeFileAtomicSync(LOCKOUT_STATS_FILE, JSON.stringify(lockoutStats));
+      } catch (err) {
+        console.error("Failed to save lockout counts:", err);
+      }
+    }, 1500);
+    if (lockoutStatsTimer.unref) lockoutStatsTimer.unref();
+  }
+}
+// Totals for today, the last 7 and 30 days, and since counting began
+function lockoutSummary() {
+  const sum = (n) => {
+    const out = { password: 0, attack: 0 };
+    for (let i = 0; i < n; i++) {
+      const d = lockoutStats.days[floridaDay(new Date(Date.now() - i * 86400000))];
+      if (d) { out.password += d.password || 0; out.attack += d.attack || 0; }
+    }
+    return out;
+  };
+  return { since: lockoutStats.since, today: sum(1), week: sum(7), month: sum(30), total: { ...lockoutStats.total } };
+}
+
 function sendLockoutPage(req, res, mode, status = 200) {
+  if (req.query.play !== "1") countLockout(req, mode === "attack" ? "attack" : "password");
   const ip = String(req.ip || "unknown").replace(/^::ffff:/, "").replace(/[^0-9A-Fa-f:.]/g, "").slice(0, 45) || "unknown";
   const html = LOCKOUT_TEMPLATE.replace("{{MODE}}", mode === "attack" ? "attack" : "password").replace("{{IP}}", ip);
   res.status(status).set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).send(html);
@@ -7926,6 +7986,7 @@ app.get("/api/security-alerts", authenticateToken, requireRole("webmaster"), (re
     unreviewed: groups.reduce((n, g) => n + g.unreviewed, 0),
     totalEvents: securityLog.events.length,
     categoryLabels: attackDetect.CATEGORY_LABELS,
+    lockouts: lockoutSummary(),
     groups: groups.slice(0, 200),
   });
 });
