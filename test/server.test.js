@@ -4305,6 +4305,25 @@ describe("attack detection and Security Alerts", () => {
     assert.ok(lines.some((l) => /Security alert: Script injection/.test(l) && /203\.0\.113\.9/.test(l)), "webmasters are emailed");
   });
 
+  test("a reset email asked for someone's account is listed (where from), without emailing webmasters", async () => {
+    const originalLog = console.log;
+    const lines = [];
+    console.log = (...args) => { lines.push(args.join(" ")); originalLog(...args); };
+    try {
+      await request(app).post("/api/forgot-password").set("X-Forwarded-For", "203.0.113.77").send({ email: "guessme@example.com" });
+      await request(app).post("/api/forgot-password").set("X-Forwarded-For", "203.0.113.77").send({ email: "nobody-here@example.com" });
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      console.log = originalLog;
+    }
+    const g = await groupFor("203.0.113.77");
+    assert.ok(g, "logged under the requester's address");
+    assert.ok(g.categories.reset);
+    assert.equal(g.severity, "low");
+    assert.match(JSON.stringify(g), /guessme/);
+    assert.ok(!lines.some((l) => /Security alert/.test(l) && /203\.0\.113\.77/.test(l)), "one request alone emails no webmaster");
+  });
+
   test("a member's own login is named, including attacks in a JSON body", async () => {
     const h = { Authorization: `Bearer ${await login("attacker1", "Attacker1Pass!")}` };
     await request(app).post("/api/feedback").set(h).set("X-Forwarded-For", "198.51.100.20")

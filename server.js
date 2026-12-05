@@ -1010,6 +1010,9 @@ function describeAttribution(a) {
 }
 
 function maybeEmailSecurityEvent(event, eventsFromIpThisHour) {
+  // A member asking for their own reset link is normal; only a run of them
+  // from one address (someone working through members' emails) is emailed
+  if (event.categories.every((c) => c === "reset") && eventsFromIpThisHour < 5) return;
   const probeOnly = event.severity === "low";
   const notable =
     event.severity === "high" ||
@@ -8355,6 +8358,10 @@ app.post("/api/forgot-password", authLimiter, express.json(), async (req, res) =
     if (!user) {
       return res.json(genericResponse);
     }
+    // Recorded in Security Alerts (where it came from, which browser, and
+    // whether a member has used that address), so a member who gets a reset
+    // email they didn't ask for can find out who asked for it
+    recordSecurityEvent(req, [{ category: "reset", field: "account", sample: `"${user.username}"` }]);
     // At most one reset email per account every 5 minutes (same reply either
     // way), so the form can't be used to flood a member's inbox - or to burn
     // the site's sending reputation - from many addresses at once
