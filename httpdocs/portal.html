@@ -1388,9 +1388,9 @@
 <script src="/js/vendor/georaster-layer-for-leaflet-3.7.0/georaster-layer-for-leaflet.min.js"></script>
 <script src="/js/vendor/shpjs-4.0.4/shp.min.js"></script>
 <!-- 3D terrain view (Interactive Map "3D" button); needs geotiff.js above -->
-<script src="js/terrain3d.js?v=13"></script>
+<script src="js/terrain3d.js?v=14"></script>
 <!-- "Sink Scan" button on the Interactive Map: finds possible sinkholes in LiDAR elevation (needs terrain3d.js) -->
-<script src="js/sinkhole-scan.js?v=10"></script>
+<script src="js/sinkhole-scan.js?v=11"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
@@ -2301,17 +2301,22 @@
         // 3D terrain view: "3D" button under the zoom control. Shows the
         // whole map view or a box the user drags, with the caves currently
         // shown on the map (after filters) as coloured pins.
+        // (and, while a Sink Scan's results are open, its possible sinkholes too)
+        var sinkScan = null;
+        function caveMarkers3D() {
+          const out = [];
+          if (!cavesLayer) return out;
+          cavesLayer.eachLayer(function(layer) {
+            if (!layer.getLatLng) return;
+            const ll = layer.getLatLng();
+            out.push({ lat: ll.lat, lng: ll.lng, color: layer.options.fillColor, label: layer.caveName || '' });
+          });
+          return out;
+        }
         if (window.Terrain3D) {
           var terrainOptions = {
             getMarkers: function() {
-              const out = [];
-              if (!cavesLayer) return out;
-              cavesLayer.eachLayer(function(layer) {
-                if (!layer.getLatLng) return;
-                const ll = layer.getLatLng();
-                out.push({ lat: ll.lat, lng: ll.lng, color: layer.options.fillColor, label: layer.caveName || '' });
-              });
-              return out;
+              return caveMarkers3D().concat(sinkScan && sinkScan.pins ? sinkScan.pins() : []);
             },
             // Basemaps that can be draped over the 3D terrain
             getBasemaps: function() {
@@ -2327,9 +2332,10 @@
         // Sinkhole scan, for everyone. Every cave in the database counts as "already known" (not just
         // the ones the map's filters are currently showing), so a scan never offers a cave already on record.
         if (window.SinkholeScan) {
-          SinkholeScan.attachControl(map, {
+          sinkScan = SinkholeScan.attachControl(map, {
             // "View in 3D" shows the same cave pins and basemaps as the map's own 3D button
-            getMarkers: function() { return terrainOptions ? terrainOptions.getMarkers() : []; },
+            // (the scan adds its own results)
+            getMarkers: caveMarkers3D,
             getBasemaps: function() { return terrainOptions ? terrainOptions.getBasemaps() : []; },
             getCaves: function() {
               var out = [];

@@ -263,6 +263,7 @@
                 <option value="terrain">Natural terrain colours</option>
               </select></label>
             <label data-names-row style="display:block;"><input data-names type="checkbox" checked> Show cave names</label>
+            <label data-sinks-row style="display:none;"><input data-sinks type="checkbox" checked> Show possible sinkholes (Sink Scan)</label>
             <div data-heat-row>
               <label style="display:block;"><input data-heat-on type="checkbox"> Heatmap</label>
               <label style="display:block;">Heatmap opacity
@@ -357,7 +358,9 @@
           try {
             renderer = startRenderer(overlay, q, grid, markers, opts.basemaps || [], abort.signal);
             // opts.summary: what the pins are, when they aren't all caves (e.g. sinkhole scan results)
-            const what = opts.summary || `Showing ${markers.length} cave(s).`;
+            const sinks = markers.filter(m => m.kind === 'sinkhole').length;
+            const what = opts.summary || `Showing ${markers.length - sinks} cave(s)` +
+              (sinks ? ` and ${sinks} possible sinkhole(s) from your Sink Scan (red, numbered as in the scan list).` : '.');
             status.textContent = plan.res > 10
               ? `${what} This is a large area, so detail is coarse. Zoom in or draw a smaller box for up to 1 m detail.`
               : what;
@@ -561,18 +564,22 @@
     for (const m of markers) {
       const fr = (rb.n - m.lat) / (rb.n - rb.s), fc = (m.lng - rb.w) / (rb.e - rb.w);
       const zi = meshZ[Math.min(gh - 1, Math.round(fr * (gh - 1))) * gw + Math.min(gw - 1, Math.round(fc * (gw - 1)))];
-      const p = { x: fc * sizeX - cx, y: zi >= ND ? zi - minZ : 0, z: fr * sizeZ - cz, label: m.label || '' };
+      // sink: a Sink Scan result (kind 'sinkhole'), which has its own on/off box
+      const sink = m.kind === 'sinkhole';
+      const p = { x: fc * sizeX - cx, y: zi >= ND ? zi - minZ : 0, z: fr * sizeZ - cz, label: m.label || '', sink };
       pins.push(p);
-      const key = (m.color || '#dc2626').toLowerCase();
-      if (!groups.has(key)) groups.set(key, { rgb: hexRGB(key), pins: [] });
+      const color = (m.color || '#dc2626').toLowerCase();
+      const key = (sink ? 'sink:' : '') + color;
+      if (!groups.has(key)) groups.set(key, { rgb: hexRGB(color), sink, pins: [] });
       groups.get(key).pins.push(p);
     }
     const mk = [], mkGroups = [];
     for (const grp of groups.values()) {
-      mkGroups.push({ rgb: grp.rgb, start: mk.length / 6, count: grp.pins.length });
+      mkGroups.push({ rgb: grp.rgb, sink: grp.sink, start: mk.length / 6, count: grp.pins.length });
       for (const p of grp.pins) mk.push(p.x, p.y, p.z, p.x, p.y + stalk, p.z);
     }
     const markerPos = new Float32Array(mk.length ? mk : [0, 0, 0]);
+    const cavePins = pins.filter(p => !p.sink); // the heatmap is of caves only
 
     // ---- Heatmap texture: cave density, draped over the terrain the same
     // way basemap imagery is (same v_uv, same mkTex()). Built once here
@@ -591,7 +598,7 @@
       const canvas = document.createElement('canvas');
       canvas.width = HW; canvas.height = HH;
       const ctx = canvas.getContext('2d');
-      if (!pins.length) return canvas; // blank/transparent - nothing to show
+      if (!cavePins.length) return canvas; // blank/transparent - nothing to show
       const r = Math.max(8, Math.max(HW, HH) * 0.035);
       const blob = document.createElement('canvas');
       blob.width = blob.height = r * 2;
@@ -602,7 +609,7 @@
       bctx.fillStyle = grad;
       bctx.fillRect(0, 0, r * 2, r * 2);
       ctx.globalAlpha = 0.5;
-      for (const p of pins) {
+      for (const p of cavePins) {
         const px = (p.x + cx) / sizeX * HW, py = (p.z + cz) / sizeZ * HH;
         ctx.drawImage(blob, px - r, py - r);
       }
@@ -642,7 +649,9 @@
       labelLayer.appendChild(p.el);
     }
     const namesBox = q('[data-names]');
-    if (!labeled.length) q('[data-names-row]').style.display = 'none';
+    if (!labeled.some(p => !p.sink)) q('[data-names-row]').style.display = 'none';
+    const sinksBox = q('[data-sinks]');
+    if (pins.some(p => p.sink)) q('[data-sinks-row]').style.display = 'block';
 
     // Contour elevation labels - built on demand (contour turned on, or its
     // interval changed), not every frame; only their screen projection is
@@ -787,7 +796,7 @@
     // in the box, same as the "Show cave names" row above.
     const heatOnEl = q('[data-heat-on]'), heatOpacityEl = q('[data-heat-opacity]'), heatOpacityValEl = q('[data-heat-opacity-val]');
     let heatOn = false, heatOpacityVal = parseInt(heatOpacityEl.value, 10) / 100;
-    if (!pins.length) q('[data-heat-row]').style.display = 'none';
+    if (!cavePins.length) q('[data-heat-row]').style.display = 'none';
     heatOnEl.addEventListener('change', () => { heatOn = heatOnEl.checked; });
     heatOpacityEl.addEventListener('input', () => {
       heatOpacityVal = parseInt(heatOpacityEl.value, 10) / 100;
@@ -1097,6 +1106,7 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, bMk);
         gl.uniform1f(uFlat, 1);
         for (const grp of mkGroups) {
+          if (grp.sink && !sinksBox.checked) continue;
           gl.uniform3f(uFlatColor, grp.rgb[0], grp.rgb[1], grp.rgb[2]);
           gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
           gl.uniform1f(uPt, 1);
@@ -1108,14 +1118,14 @@
       }
 
       // Cave names, placed just above each pin's dot
-      const showNames = namesBox.checked;
+      const showNames = namesBox.checked, showSinks = sinksBox.checked;
       for (const p of labeled) {
         const vx = p.x, vy = (p.y + stalk) * zScale, vz = p.z;
         const cxp = mvp[0] * vx + mvp[4] * vy + mvp[8] * vz + mvp[12];
         const cyp = mvp[1] * vx + mvp[5] * vy + mvp[9] * vz + mvp[13];
         const cwp = mvp[3] * vx + mvp[7] * vy + mvp[11] * vz + mvp[15];
         const dist = Math.hypot(vx - eye[0], vy - eye[1], vz - eye[2]);
-        if (!showNames || cwp <= 0 || dist > Math.max(extent * 1.2, cam.dist * 2.5)) { if (p.shown) { p.el.style.display = 'none'; p.shown = false; } continue; }
+        if (!(p.sink ? showSinks : showNames) || cwp <= 0 || dist > Math.max(extent * 1.2, cam.dist * 2.5)) { if (p.shown) { p.el.style.display = 'none'; p.shown = false; } continue; }
         const sx = (cxp / cwp * 0.5 + 0.5) * cssW, sy = (1 - (cyp / cwp * 0.5 + 0.5)) * cssH;
         if (sx < -200 || sx > cssW + 50 || sy < -20 || sy > cssH + 20) { if (p.shown) { p.el.style.display = 'none'; p.shown = false; } continue; }
         if (!p.shown) { p.el.style.display = 'block'; p.shown = true; }

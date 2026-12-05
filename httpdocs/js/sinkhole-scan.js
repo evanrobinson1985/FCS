@@ -35,6 +35,8 @@
  * area only; nothing is sent to this site's server.
  *
  * Usage: SinkholeScan.attachControl(map, { getCaves: () => [{ id, name, lat, lng }, ...] });
+ *   It returns { pins() }: the current results as 3D-view pins (kind: 'sinkhole'),
+ *   which portal.html adds to the map's own 3D button while a scan is open.
  */
 (function () {
   'use strict';
@@ -941,17 +943,24 @@
     }
 
     // The scanned area in the 3D view, with the results shown as pins (plus the caves the map is showing)
+    // The results the list is showing (after its filters), as 3D-view pins: the
+    // deepest MAX_3D_PINS. The map's own 3D button shows them too (pins()).
+    const MAX_3D_PINS = 250;
+    function pins() {
+      if (!results) return [];
+      return results.shown.slice(0, MAX_3D_PINS).map((f) => ({ lat: f.lat, lng: f.lng, color: '#dc2626', label: `#${f.n} · ${ft(f.depthM)} ft deep`, kind: 'sinkhole' }));
+    }
     function open3D() {
       if (!results || !Terrain3D.open) return;
-      const pins = results.shown.slice(0, 250).map((f) => ({ lat: f.lat, lng: f.lng, color: '#dc2626', label: `#${f.n} · ${ft(f.depthM)} ft deep` }));
+      const pins3d = pins();
       let markers = [];
       try { markers = getMarkers() || []; } catch (_) { markers = []; }
       const b = results.bounds;
       markers = markers.filter((m) => m.lat <= b.n && m.lat >= b.s && m.lng <= b.e && m.lng >= b.w);
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-      Terrain3D.open({ bounds: b, markers: pins.concat(markers), basemaps: getBasemaps(),
-        summary: `Showing ${plural(pins.length, 'possible sinkhole', 'possible sinkholes')} (red, numbered as in the scan list) and ${plural(markers.length, 'cave', 'caves')}.` +
-          (results.shown.length > pins.length ? ` Only the ${pins.length} deepest are pinned.` : '') });
+      Terrain3D.open({ bounds: b, markers: pins3d.concat(markers), basemaps: getBasemaps(),
+        summary: `Showing ${plural(pins3d.length, 'possible sinkhole', 'possible sinkholes')} (red, numbered as in the scan list) and ${plural(markers.length, 'cave', 'caves')}.` +
+          (results.shown.length > pins3d.length ? ` Only the ${pins3d.length} deepest are pinned.` : '') });
     }
 
     function describe(f) {
@@ -1014,7 +1023,7 @@
     const control = new Control();
     map.addControl(control);
     map.on('click', hideMenu);
-    return { control, clear: clearResults, results: () => results };
+    return { control, clear: clearResults, results: () => results, pins };
   }
 
   window.SinkholeScan = { attachControl, analyze, SCAN_FLOOR, isDitch, hasStraightSide, alongRoad, roadIndex, alongRoadShare };
