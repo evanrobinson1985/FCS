@@ -652,7 +652,7 @@ app.use(
         // Census road map (Sink Scan), place search (OpenStreetMap Nominatim,
         // Map Georeferencer), OCR language data (Map Georeferencer), and the
         // Esri/USGS map services' own metadata requests:
-        connectSrc: ["'self'", ...MAP_TILE_HOSTS, "https://tigerweb.geo.census.gov", "https://nominatim.openstreetmap.org", "https://tessdata.projectnaptha.com", ...FILE_SERVER_ORIGINS],
+        connectSrc: ["'self'", "blob:", ...MAP_TILE_HOSTS, "https://tigerweb.geo.census.gov", "https://nominatim.openstreetmap.org", "https://tessdata.projectnaptha.com", ...FILE_SERVER_ORIGINS],
         // Scanned cave maps that are PDFs open in a frame; with a file
         // server they come from there
         frameSrc: ["'self'", ...FILE_SERVER_ORIGINS],
