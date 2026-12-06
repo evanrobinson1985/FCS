@@ -108,7 +108,9 @@ body { background: var(--crt-bg); color: var(--phosphor); margin: 0; overflow: h
 }
 .ticker-track { animation: scroll-up 3.2s linear infinite; }
 @keyframes scroll-up { from { transform: translateY(0); } to { transform: translateY(-50%); } }
-.win-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.win-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
+.countdown { margin-right: auto; font: 12px var(--ui); color: #333; }
+.countdown[hidden] { display: none; }
 .btn {
   min-width: 78px; padding: 4px 12px; font: 13px var(--ui); color: #000; background: var(--win-face); cursor: pointer;
   border: 2px solid; border-color: var(--win-light) var(--win-dark) var(--win-dark) var(--win-light);
@@ -236,6 +238,7 @@ body { background: var(--crt-bg); color: var(--phosphor); margin: 0; overflow: h
       <div class="ip-line" id="ipLine" hidden></div>
       <div class="ticker" aria-hidden="true"><div class="ticker-track" id="ticker"></div></div>
       <div class="win-foot">
+        <span class="countdown" id="countdown" aria-live="polite" hidden></span>
         <button class="btn" type="button" id="muteBtn">Mute</button>
         <button class="btn" type="button" id="closeBtn">Close</button>
       </div>
@@ -380,13 +383,35 @@ function openLockout() {
   backdrop.hidden = false;
   document.getElementById("closeBtn").focus();
   startSound();
+  // A wrong password: back to the login page by itself after a while
+  if (!PLAY && !EMBEDDED && mode === "password") startCountdown(AUTO_RETURN_SECONDS);
   // the terminal behind fills up with the same line, over and over
   floodTimer = setInterval(() => {
     print(MAGIC_LINE);
     if (out.children.length > 400) out.removeChild(out.firstChild);
   }, 140);
 }
+// ---- going back to the login page by itself (wrong-password version) --------
+const AUTO_RETURN_SECONDS = 20;
+let countdownTimer = null;
+function startCountdown(seconds) {
+  const el = document.getElementById("countdown");
+  document.getElementById("closeBtn").textContent = "Back to Login";
+  let left = seconds;
+  const show = () => { el.textContent = "Back to the login page in " + left + "s"; };
+  el.hidden = false;
+  show();
+  clearInterval(countdownTimer);
+  countdownTimer = setInterval(() => {
+    left -= 1;
+    if (left <= 0) { clearInterval(countdownTimer); countdownTimer = null; closeLockout(); return; }
+    show();
+  }, 1000);
+}
+
 function closeLockout() {
+  clearInterval(countdownTimer); countdownTimer = null;
+  document.getElementById("countdown").hidden = true;
   backdrop.hidden = true;
   stopSound();
   clearInterval(floodTimer); floodTimer = null;

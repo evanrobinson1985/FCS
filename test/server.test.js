@@ -187,6 +187,37 @@ describe("login", () => {
     assert.equal(correctButLocked.status, 429);
   });
 
+  test("the 5th wrong password warns, the 6th locks out (with the magic-word screen) - the same for a name that doesn't exist", async () => {
+    await seedUser({ username: "warn-target", password: "CorrectPass123!", role: "member" });
+    const run = async (username, ip) => {
+      const replies = [];
+      for (let i = 0; i < 6; i++) {
+        const r = await request(app).post("/api/login").set("X-Forwarded-For", ip).send({ username, password: "wrong" + i });
+        replies.push({ status: r.status, body: r.body });
+      }
+      return replies;
+    };
+    const real = await run("warn-target", "198.51.100.140");
+    assert.deepEqual(real.slice(0, 4).map((r) => r.status), [401, 401, 401, 401]);
+    assert.equal(real[3].body.attemptsLeft, undefined, "no warning before the 5th");
+    assert.equal(real[4].status, 401);
+    assert.equal(real[4].body.attemptsLeft, 1);
+    assert.match(real[4].body.error, /One more wrong try and you'll be locked out for 15 minutes/);
+    assert.equal(real[5].status, 429);
+    assert.equal(real[5].body.lockout, "password");
+    const fake = await run("no-such-warn-target", "198.51.100.141");
+    assert.deepEqual(fake, real, "a made-up username gets exactly the same replies");
+    const page = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    assert.match(page, /response\.status === 429\) \{\s*window\.location\.href = '\/security-lockout\?mode=password'/);
+    assert.ok(!/failedLogins/.test(page), "the page no longer counts on its own");
+  });
+
+  test("the wrong-password screen goes back to the login page by itself", () => {
+    const html = fs.readFileSync(path.join(__dirname, "..", "views", "security-lockout.html"), "utf8");
+    assert.match(html, /mode === "password"\) startCountdown\(AUTO_RETURN_SECONDS\)/);
+    assert.match(html, /const RETURN_TO = "\/portal"/);
+  });
+
   test("a username that doesn't exist locks out the same way (so lockout can't reveal real names)", async () => {
     for (let i = 0; i < 5; i++) {
       const res = await request(app).post("/api/login").send({ username: "no-such-caver", password: "wrong" });

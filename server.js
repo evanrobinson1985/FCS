@@ -1328,7 +1328,7 @@ const DEFAULT_SITE_CONFIG = {
   paypalAccount: dues.DEFAULT_PAYPAL_ACCOUNT,
   // Per-account login lockout policy (see /api/login) - was previously
   // hardcoded; exposed here so a webmaster can tune it without a deploy.
-  loginLockoutThreshold: 5,
+  loginLockoutThreshold: 6,
   loginLockoutMinutes: 15,
   // Automatic restriction of logged-in accounts that act maliciously (see
   // "Suspicious activity" below)
@@ -3110,7 +3110,7 @@ function getAllowedStatesForUser(user) {
 const unknownLoginFailures = new Map(); // username -> { count, last }
 const MAX_TRACKED_UNKNOWN_LOGINS = 5000;
 // Lockouts are per account AND address: the configured number of wrong
-// passwords (5 by default) locks that address out of that account, not the
+// passwords (6 by default) locks that address out of that account, not the
 // account for everyone - otherwise anyone who knew a webmaster's username could
 // keep them locked out of their own site just by typing wrong passwords. The
 // whole account is locked only after many more failures (a guessing attack
@@ -3131,6 +3131,29 @@ function recordAddressLoginFailure(username, ip) {
   ipLoginFailures.set(k, { count: fresh ? 1 : f.count + 1, last: Date.now() });
   while (ipLoginFailures.size > MAX_TRACKED_UNKNOWN_LOGINS) ipLoginFailures.delete(ipLoginFailures.keys().next().value);
 }
+// The reply to a wrong password. The last try before the lockout carries a
+// warning, and the try that reaches the limit gets the lockout reply (the
+// page shows the "magic word" screen). Counted per username and address
+// whether or not the account exists, so the warning gives nothing away.
+function wrongPasswordReply(req, res, username) {
+  const f = ipLoginFailures.get(ipFailureKey(username, clientAddress(req)));
+  const left = siteConfig.loginLockoutThreshold - (f ? f.count : 0);
+  const minutes = siteConfig.loginLockoutMinutes;
+  if (left <= 0) {
+    return res.status(429).json({
+      error: `Too many failed login attempts. Please try again in ${minutes} minutes.`,
+      lockout: "password",
+    });
+  }
+  if (left === 1) {
+    return res.status(401).json({
+      error: `Invalid username or password. One more wrong try and you'll be locked out for ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+      attemptsLeft: 1,
+    });
+  }
+  return res.status(401).json({ error: "Invalid username or password" });
+}
+
 function isUnknownLoginLockedOut(username) {
   const f = unknownLoginFailures.get(username);
   return !!f && f.count >= accountWideLockoutThreshold() &&
@@ -3188,12 +3211,12 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       }
       recordUnknownLoginFailure(username);
       recordAddressLoginFailure(username, clientAddress(req));
-      return res.status(401).json({ error: "Invalid username or password" });
+      return wrongPasswordReply(req, res, username);
     }
 
     // Lockout after repeated failed attempts, on top of the IP-based rate
     // limiter: this address is locked out of this account after the
-    // webmaster-set number of tries (Website Management, 5 by default), and the
+    // webmaster-set number of tries (Website Management, 6 by default), and the
     // whole account only after many more (see isAddressLockedOut above).
     const lockoutMs = siteConfig.loginLockoutMinutes * 60 * 1000;
     const accountLocked =
@@ -3222,7 +3245,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       user.lastFailedLogin = new Date().toISOString();
       saveUsers(users, { backup: false });
       recordAddressLoginFailure(user.username, clientAddress(req));
-      return res.status(401).json({ error: "Invalid username or password" });
+      return wrongPasswordReply(req, res, user.username);
     }
     ipLoginFailures.delete(ipFailureKey(user.username, clientAddress(req)));
 

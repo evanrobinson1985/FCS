@@ -5751,7 +5751,7 @@ function loadFcsDatabaseTable() {
 
       const lockoutThresholdInput = document.getElementById('login-lockout-threshold-input');
       const lockoutMinutesInput = document.getElementById('login-lockout-minutes-input');
-      if (lockoutThresholdInput) lockoutThresholdInput.value = status.loginLockoutThreshold ?? 5;
+      if (lockoutThresholdInput) lockoutThresholdInput.value = status.loginLockoutThreshold ?? 6;
       if (lockoutMinutesInput) lockoutMinutesInput.value = status.loginLockoutMinutes ?? 15;
       const autoRestrictEnabledInput = document.getElementById('auto-restrict-enabled-input');
       const autoRestrictMinutesInput = document.getElementById('auto-restrict-minutes-input');
@@ -9352,23 +9352,17 @@ window.addEventListener('error', function(e) {
         const result = await parseJsonResponse(response);
 
         // The "access denied" lockout screen (GET /security-lockout): the
-        // wagging-finger version after 3 wrong passwords in a row in this tab
-        // or once the account is locked out; the attack version for an
-        // account restricted for misuse
+        // wagging-finger version once the server locks this computer out of
+        // the account (6 wrong passwords in a row by default - the server
+        // counts them, and the 5th reply carries a warning); the attack
+        // version for an account restricted for misuse
         if (result && result.restricted) {
           window.location.href = '/security-lockout?mode=attack';
           return;
         }
-        if (response.status === 401 || response.status === 429) {
-          let fails = 0;
-          try { fails = (parseInt(sessionStorage.getItem('failedLogins'), 10) || 0) + 1; sessionStorage.setItem('failedLogins', String(fails)); } catch (e) { /* storage blocked */ }
-          if (fails >= 3 || response.status === 429) {
-            try { sessionStorage.removeItem('failedLogins'); } catch (e) { /* storage blocked */ }
-            window.location.href = '/security-lockout?mode=password';
-            return;
-          }
-        } else if (response.ok) {
-          try { sessionStorage.removeItem('failedLogins'); } catch (e) { /* storage blocked */ }
+        if (response.status === 429) {
+          window.location.href = '/security-lockout?mode=password';
+          return;
         }
 
         if (response.ok && result.twoFactorRequired) {
