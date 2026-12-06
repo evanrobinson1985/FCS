@@ -13,13 +13,17 @@
  *      breach and are kept. What's left is filled to the level water would
  *      spill out of it (Priority-Flood, Barnes et al. 2014).
  *   2. Flow direction: each cell drains to the neighbour the flood reached it
- *      from (D8 - one of its 8 neighbours, downhill, and across flats towards
- *      their outlet).
+ *      from (D8 - one of its 8 neighbours, downhill; inside a filled
+ *      depression the flood follows its floor, so a creek through a chain of
+ *      pools stays in its channel instead of cutting straight across).
  *   3. Flow accumulation: how many cells - how much land - drain through each
  *      cell.
- *   4. Streams: cells whose catchment is bigger than the chosen threshold, cut
- *      where a stream runs into a closed depression (in Florida's karst, a
- *      stream that sinks underground) or into open water. Each stream is one
+ *   4. Streams: cells whose catchment is bigger than the chosen threshold.
+ *      A stream ends in a closed depression only if it's a real sink - deep
+ *      enough and big enough to hold a big storm's runoff from everything
+ *      draining into it (in Florida's karst, a stream that sinks underground).
+ *      Pools and ponds along a creek fill and overflow, so it carries on.
+ *      Streams also end where they run into open water. Each stream is one
  *      line from its source to where it joins a bigger one, ranked by Strahler
  *      stream order and smoothed.
  *   5. Open water: USGS LiDAR DEMs are "hydro-flattened" - every lake, pond and
@@ -230,25 +234,29 @@
     const parent = new Int32Array(N).fill(-2);    // -2: no data, -1: drains off the edge
     const order = new Int32Array(N); let nOrd = 0;
     let hsize = 0;
-    const hidx = new Int32Array(N), hkey = new Float32Array(N);
+    // Ordered by filled level, then by the ground itself: inside a filled depression (where
+    // the level is all the same) the flood follows its floor, so flow paths run down the
+    // channel bottom instead of straight across the water's surface.
+    const hidx = new Int32Array(N), hkey = new Float32Array(N), hgnd = new Float32Array(N);
+    const before = (k1, g1, k2, g2) => k1 < k2 || (k1 === k2 && g1 < g2);
     function hpush(i, k) {
+      const gk = bdem[i];
       let p = hsize++;
-      while (p > 0) { const q = (p - 1) >> 1; if (hkey[q] <= k) break; hidx[p] = hidx[q]; hkey[p] = hkey[q]; p = q; }
-      hidx[p] = i; hkey[p] = k;
+      while (p > 0) { const q = (p - 1) >> 1; if (!before(k, gk, hkey[q], hgnd[q])) break; hidx[p] = hidx[q]; hkey[p] = hkey[q]; hgnd[p] = hgnd[q]; p = q; }
+      hidx[p] = i; hkey[p] = k; hgnd[p] = gk;
     }
     function hpop() {
-      const top = hidx[0], li = hidx[--hsize], lk = hkey[hsize];
+      const top = hidx[0], li = hidx[--hsize], lk = hkey[hsize], lg = hgnd[hsize];
       let p = 0;
       for (;;) {
         let c = 2 * p + 1; if (c >= hsize) break;
-        if (c + 1 < hsize && hkey[c + 1] < hkey[c]) c++;
-        if (hkey[c] >= lk) break;
-        hidx[p] = hidx[c]; hkey[p] = hkey[c]; p = c;
+        if (c + 1 < hsize && before(hkey[c + 1], hgnd[c + 1], hkey[c], hgnd[c])) c++;
+        if (!before(hkey[c], hgnd[c], lk, lg)) break;
+        hidx[p] = hidx[c]; hkey[p] = hkey[c]; hgnd[p] = hgnd[c]; p = c;
       }
-      hidx[p] = li; hkey[p] = lk;
+      hidx[p] = li; hkey[p] = lk; hgnd[p] = lg;
       return top;
     }
-    const pit = stack; let ph = 0, pt = 0;   // (the patch stack is free again)
     for (let i = 0; i < N; i++) if (!valid(i)) closed[i] = 1;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x; if (closed[i]) continue;
@@ -256,8 +264,8 @@
       if (!edge) edge = !valid(i - 1) || !valid(i + 1) || !valid(i - W) || !valid(i + W);
       if (edge) { closed[i] = 1; parent[i] = -1; hpush(i, filled[i]); }
     }
-    while (hsize > 0 || ph < pt) {
-      const c = ph < pt ? pit[ph++] : hpop();
+    while (hsize > 0) {
+      const c = hpop();
       order[nOrd++] = c;
       const cx = c % W, cy = (c / W) | 0, cv = filled[c];
       for (let k = 0; k < 8; k++) {
@@ -265,47 +273,69 @@
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const n = ny * W + nx; if (closed[n]) continue;
         closed[n] = 1; parent[n] = c;
-        if (filled[n] <= cv) { filled[n] = cv; pit[pt++] = n; } else hpush(n, filled[n]);
+        if (filled[n] < cv) filled[n] = cv;
+        hpush(n, filled[n]);
       }
-      if (ph === pt) { ph = 0; pt = 0; }
     }
 
-    // ---- 3: flow accumulation (every cell drains after the cells that drain into it) ----
-    const acc = new Float32Array(N);
-    for (let k = nOrd - 1; k >= 0; k--) {
-      const c = order[k];
-      acc[c] += 1;
-      const p = parent[c];
-      if (p >= 0) acc[p] += acc[c];
-    }
-
-    // ---- 4: streams ----
-    // Closed depressions: the filled DEM sits above the ground there. Most are tiny - LiDAR
-    // noise, a log, a road fill over a culvert - and water flows on through them, so the
-    // stream carries on. Only a real sink (at least SINK_DEPTH deep and SINK_AREA in size)
-    // ends a stream: water collects there (in Florida's karst, the stream sinks underground).
-    const sinkCell = new Uint8Array(N);
+    // ---- 3 + 4: depressions, then flow accumulation ----
+    // A closed depression (the filled DEM sits above the ground) only ends a stream if it's a
+    // real sink: deep and big enough (SINK_DEPTH, SINK_AREA), AND able to hold the runoff of
+    // a big storm from everything draining into it (RUNOFF_M of water over its catchment).
+    // A sinkhole in a field easily holds its own small catchment's runoff and swallows the
+    // water. A pool, a cave-stream sink in a ravine or a pond behind a road along a creek
+    // fills and overflows, so the creek carries on through it, as one line.
+    const RUNOFF_M = opts.runoffM != null ? opts.runoffM : 0.05;
+    const depId = new Int32Array(N);      // 0: not in a depression
+    const deps = [null];                  // [id] = { volume, deepest, cells }
     {
-      const seen = new Uint8Array(N), q = new Int32Array(N), members = [];
+      const q = stack;
       for (let s = 0; s < N; s++) {
-        if (seen[s] || parent[s] === -2 || filled[s] - bdem[s] <= 0.02) continue;
-        let qh = 0, qt = 0, deepest = 0;
-        q[qt++] = s; seen[s] = 1; members.length = 0;
+        if (depId[s] || parent[s] === -2 || filled[s] - bdem[s] <= 0.02) continue;
+        const id = deps.length;
+        let qh = 0, qt = 0, deepest = 0, volume = 0;
+        q[qt++] = s; depId[s] = id;
         while (qh < qt) {
           const c = q[qh++], cx = c % W, cy = (c / W) | 0;
-          members.push(c);
-          const dep = filled[c] - bdem[c]; if (dep > deepest) deepest = dep;
+          const dep = filled[c] - bdem[c]; volume += dep; if (dep > deepest) deepest = dep;
           for (let k = 0; k < 8; k++) {
             const nx = cx + dx[k], ny = cy + dy[k];
             if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
             const n = ny * W + nx;
-            if (seen[n] || parent[n] === -2 || filled[n] - bdem[n] <= 0.02) continue;
-            seen[n] = 1; q[qt++] = n;
+            if (depId[n] || parent[n] === -2 || filled[n] - bdem[n] <= 0.02) continue;
+            depId[n] = id; q[qt++] = n;
           }
         }
-        if (deepest >= SINK_DEPTH && members.length * cellArea >= SINK_AREA) for (const c of members) sinkCell[c] = 1;
+        deps.push({ volume: volume * cellArea, deepest, cells: qt, sink: false });
       }
     }
+    // every cell drains after the cells that drain into it (reverse flood order)
+    const acc = new Float32Array(N);
+    function accumulate(stopAtSinks) {
+      acc.fill(0);
+      for (let k = nOrd - 1; k >= 0; k--) {
+        const c = order[k];
+        acc[c] += 1;
+        const p = parent[c];
+        if (p < 0) continue;
+        const d = depId[c];
+        if (stopAtSinks && d && depId[p] !== d && deps[d].sink) continue;   // swallowed
+        acc[p] += acc[c];
+      }
+    }
+    accumulate(false);
+    const inflowCells = new Float64Array(deps.length);
+    for (let c = 0; c < N; c++) { const d = depId[c]; if (d && parent[c] >= 0 && depId[parent[c]] !== d) inflowCells[d] += acc[c]; }
+    let nSinks = 0;
+    for (let d = 1; d < deps.length; d++) {
+      const x = deps[d];
+      x.sink = x.deepest >= SINK_DEPTH && x.cells * cellArea >= SINK_AREA && x.volume >= inflowCells[d] * cellArea * RUNOFF_M;
+      if (x.sink) nSinks++;
+    }
+    if (nSinks) accumulate(true);
+    const sinkCell = new Uint8Array(N);
+    for (let c = 0; c < N; c++) if (depId[c] && deps[depId[c]].sink) sinkCell[c] = 1;
+
     // A stream cell: a big enough catchment, not in open water, not in a real sink.
     const chan = new Uint8Array(N);
     for (let i = 0; i < N; i++) {
@@ -882,7 +912,7 @@
       }
       ui.body.appendChild(actions);
       ui.body.appendChild(el('div', 'font-size:11px;color:#64748b;margin-bottom:6px;',
-        'Streams are where water would flow on the bare ground. Each stream is one line from its source to where it joins a bigger stream, enters open water, or ends in a sink (a closed depression at least 3 ft deep). Lines near the edge of the scan only count the land inside it.'));
+        'Streams are where water would flow on the bare ground. Each stream is one line from its source to where it joins a bigger stream, enters open water, or ends in a sink (a closed depression at least 3 ft deep and big enough to swallow the runoff of a big storm - smaller pools along a creek overflow and it carries on). Lines near the edge of the scan only count the land inside it.'));
       // the biggest water bodies, then the biggest streams
       const list = el('div');
       const bigAreas = areas.slice().sort((a, b) => b.areaM2 - a.areaM2).slice(0, MAX_LISTED);
@@ -936,7 +966,8 @@
         'water_streams (PolyLine): least-cost breaching (Lindsay 2016; cuts up to 60 m long, 6 m deep - road fills',
         `  over culverts), then fill (Priority-Flood), D8 flow direction, flow accumulation (${results.breaches} breaches),`,
         '  streams where the catchment passes the threshold. One line per stream, from its source to where it',
-        '  joins a bigger stream (ENDS), enters open water, or ends in a sink (a closed depression 1 m+ deep).',
+        '  joins a bigger stream (ENDS), enters open water, or ends in a sink (a closed depression 1 m+ deep',
+        '  that can hold 5 cm of runoff from all the land draining into it).',
         '  ORDER = Strahler stream order; CATCH = land draining to the line (inside the scan area only).',
         'water_bodies (Polygon): the level, zero-slope water surfaces of the hydro-flattened DEM.',
         '  WATER_EL = water surface elevation (NAVD 88).',
