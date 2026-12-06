@@ -3147,7 +3147,8 @@ function wrongPasswordReply(req, res, username) {
   }
   if (left === 1) {
     return res.status(401).json({
-      error: `Invalid username or password. One more wrong try and you'll be locked out for ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+      error: `Invalid username or password. One more wrong try and you'll be locked out for ${minutes} minute${minutes === 1 ? "" : "s"}. ` +
+        "Warning: the lockout screen plays a loud sound, so turn your volume down if you're not sure of your password.",
       attemptsLeft: 1,
     });
   }

@@ -203,6 +203,7 @@ describe("login", () => {
     assert.equal(real[4].status, 401);
     assert.equal(real[4].body.attemptsLeft, 1);
     assert.match(real[4].body.error, /One more wrong try and you'll be locked out for 15 minutes/);
+    assert.match(real[4].body.error, /loud sound/);
     assert.equal(real[5].status, 429);
     assert.equal(real[5].body.lockout, "password");
     const fake = await run("no-such-warn-target", "198.51.100.141");
