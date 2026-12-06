@@ -1407,7 +1407,6 @@
 
 <!-- Charting / spreadsheet export -->
 <script src="/js/vendor/chartjs-3.7.1/chart.min.js"></script>
-<script src="/js/vendor/xlsx-0.18.5/xlsx.full.min.js"></script>
 <!-- Consolidated Custom JS -->
 <script>
 // ===== Consolidated JavaScript =====
@@ -4863,7 +4862,24 @@ function loadFcsDatabaseTable() {
     }
 
     // Update the Excel export function
+    // The Excel library (880 KB) is only needed here, so it's loaded the
+    // first time someone exports rather than on every visit to the site.
+    let xlsxLoading = null;
+    function loadXlsx() {
+      if (window.XLSX) return Promise.resolve();
+      if (!xlsxLoading) {
+        xlsxLoading = new Promise(function(resolve, reject) {
+          const sc = document.createElement('script');
+          sc.src = '/js/vendor/xlsx-0.18.5/xlsx.full.min.js';
+          sc.onload = function() { resolve(); };
+          sc.onerror = function() { xlsxLoading = null; reject(new Error('Could not load the Excel library. Check your connection and try again.')); };
+          document.head.appendChild(sc);
+        });
+      }
+      return xlsxLoading;
+    }
     async function exportToExcel() {
+      try { await loadXlsx(); } catch (err) { alert(err.message); return; }
       const wm = await startExport('excel', caveDataStore.length);
       if (!wm) return;
       // Use the complete set of headers

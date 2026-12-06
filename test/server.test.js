@@ -5676,3 +5676,33 @@ describe("bot and scraping prevention", () => {
     if (log.status === 200) assert.match(JSON.stringify(log.body), /scraper/);
   });
 });
+
+describe("speed: cached accounts and browser caching", () => {
+  test("a change made to users.json outside the server is seen on the next request", async () => {
+    await login("member1", MEMBER_PASSWORD);   // the accounts are now cached
+    await seedUser({ username: "cachecheck1", password: MEMBER_PASSWORD, role: "member" });
+    const token = await login("cachecheck1", MEMBER_PASSWORD);
+    assert.ok(token);
+  });
+
+  test("changing what loadUsers returned doesn't change the cached accounts", async () => {
+    const before = readUserList().find((u) => u.username === "member1");
+    await request(app).post("/api/login").send({ username: "member1", password: "wrong-password-xyz" });
+    await login("member1", MEMBER_PASSWORD);
+    const after = readUserList().find((u) => u.username === "member1");
+    assert.equal(after.loginAttempts, 0);
+    assert.equal(after.passwordHash, before.passwordHash);
+  });
+
+  test("versioned scripts are cached for a year; pages and unversioned files are not", async () => {
+    const v = await request(app).get("/js/water-scan.js?v=4");
+    assert.equal(v.status, 200);
+    assert.match(v.headers["cache-control"] || "", /max-age=31536000/);
+    const vendor = await request(app).get("/js/vendor/leaflet-1.9.4/leaflet.js");
+    assert.match(vendor.headers["cache-control"] || "", /immutable/);
+    const plain = await request(app).get("/js/water-scan.js");
+    assert.doesNotMatch(plain.headers["cache-control"] || "", /max-age=31536000/);
+    const page = await request(app).get("/");
+    assert.doesNotMatch(page.headers["cache-control"] || "", /max-age=31536000/);
+  });
+});

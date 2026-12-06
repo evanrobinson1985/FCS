@@ -226,6 +226,13 @@ let mailTransporter = null;
 const SMTP_IS_LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1)$/i.test(String(process.env.SMTP_HOST || "").trim());
 if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
   mailTransporter = nodemailer.createTransport({
+    // Keep the signed-in connection to the mail server open and reuse it:
+    // connecting, encrypting (STARTTLS) and logging in to Gmail took a second
+    // or more on every email, and a login waits for its 2FA code to be sent.
+    // An idle connection that Gmail closes is simply reopened on the next email.
+    pool: true,
+    maxConnections: 2,
+    maxMessages: 100,
     host: process.env.SMTP_HOST,
     port: parseInt(process.env.SMTP_PORT || "587", 10),
     secure: process.env.SMTP_SECURE === "true",
@@ -277,7 +284,16 @@ if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
       return Promise.reject(new Error("The site's email sending limit has been reached. Please try again later."));
     }
     outgoingMailSent.push(Date.now());
-    return realSend(message);
+    // A kept-open connection the mail server has since dropped fails the next
+    // email straight away: try once more on a fresh connection - but only
+    // when the failure came before the message itself was handed over, so
+    // nobody gets the same email twice.
+    return realSend(message).catch((err) => {
+      const connectionTrouble = ["ECONNECTION", "ESOCKET", "ETIMEDOUT", "ECONNRESET"].includes(err && err.code);
+      const beforeData = !err || !/^DATA/.test(String(err.command || ""));
+      if (!connectionTrouble || !beforeData) throw err;
+      return realSend(message);
+    });
   };
   console.log("✅ SMTP configured - password reset emails will be sent for real");
 } else {
@@ -395,12 +411,32 @@ async function sendTwoFactorCode(user, code) {
     return;
   }
 
+  const started = Date.now();
   await mailTransporter.sendMail({
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
     to: user.email,
     subject,
     text,
   });
+  const ms = Date.now() - started;
+  if (ms > 3000) console.warn(`Two-factor code email took ${(ms / 1000).toFixed(1)} s to hand to the mail server`);
+}
+
+// A login waits for its code to be handed to the mail server, so that a
+// failure (the server refusing, the sending limit) can be reported on the
+// spot. A slow mail server shouldn't hold the login page for ages, though:
+// after TWO_FACTOR_SEND_WAIT_MS the login goes ahead ("on its way") and the
+// send carries on; if it fails after all, that's logged and "Resend code" is
+// there for the member.
+const TWO_FACTOR_SEND_WAIT_MS = 4000;
+function sendTwoFactorCodeQuickly(user, code) {
+  const sending = sendTwoFactorCode(user, code);
+  let slow = false;
+  sending.catch((err) => { if (slow) console.error("Two-factor code email failed after the login went ahead:", err); });
+  return Promise.race([
+    sending,
+    new Promise((resolve) => { const t = setTimeout(() => { slow = true; resolve(); }, TWO_FACTOR_SEND_WAIT_MS); if (t.unref) t.unref(); }),
+  ]);
 }
 
 // --- Admin/webmaster email notifications (new submissions, new accounts) ---
@@ -3313,7 +3349,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       saveUsers(users, { backup: false });
 
       try {
-        await sendTwoFactorCode(user, code);
+        await sendTwoFactorCodeQuickly(user, code);
       } catch (mailErr) {
         console.error("Failed to send two-factor code:", mailErr);
         return res.status(500).json({ error: "Could not send verification code. Please try again." });
@@ -3509,7 +3545,7 @@ app.post("/api/resend-2fa", authLimiter, express.json(), async (req, res) => {
     user.twoFactorAttempts = 0;
     saveUsers(users, { backup: false });
 
-    await sendTwoFactorCode(user, code);
+    await sendTwoFactorCodeQuickly(user, code);
     res.json({ message: "A new verification code has been sent." });
   } catch (error) {
     console.error("Resend 2FA error:", error);
@@ -3592,9 +3628,25 @@ app.post("/api/toggle-2fa", authenticateToken, express.json(), async (req, res) 
 // next sign-up or login, wiping every account.
 let usersFileUnreadable = false;
 
+// The decrypted accounts, kept in memory: reading and decrypting users.json
+// (every account's encrypted fields) on each request - several times per
+// request, counting the sign-in check - was most of the time a page spent on
+// the server. The cache is tied to the file's size, change time and inode, so
+// a change made outside this process (scripts/create-user.js, a restore) is
+// still picked up on the next read. Each caller gets its own copy, so changing
+// what loadUsers() returned still changes nothing until saveUsers().
+let usersCache = null; // { stamp, users }
+const fileStamp = (st) => `${st.ino}:${st.size}:${st.mtimeMs}`;
+
 function loadUsers() {
   try {
-    if (fs.existsSync(USERS_FILE)) {
+    let st = null;
+    try { st = fs.statSync(USERS_FILE); } catch (_) { st = null; }
+    if (st && usersCache && usersCache.stamp === fileStamp(st)) {
+      usersFileUnreadable = false;
+      return structuredClone(usersCache.users);
+    }
+    if (st) {
       const data = JSON.parse(fs.readFileSync(USERS_FILE, "utf-8"));
       if (!Array.isArray(data)) throw new Error("users.json does not hold a list");
       let plain;
@@ -3604,11 +3656,14 @@ function loadUsers() {
         throw new Error("users.json couldn't be decrypted - is DATA_ENCRYPTION_KEY the key it was saved with?");
       }
       usersFileUnreadable = false;
+      usersCache = { stamp: fileStamp(st), users: structuredClone(plain) };
       return plain;
     }
+    usersCache = null;
     usersFileUnreadable = false;
     return [];
   } catch (err) {
+    usersCache = null;
     usersFileUnreadable = true;
     console.error("Error loading users:", err);
     return [];
@@ -3629,8 +3684,12 @@ function saveUsers(users, { backup = true } = {}) {
   }
   try {
     if (backup) backupDataFile(USERS_FILE);
+    usersCache = null;
     writeFileAtomicSync(USERS_FILE, JSON.stringify(dataCrypto.encryptRecords(DATA_KEY, users), null, 2));
+    // what was just written is what the next read would decrypt
+    usersCache = { stamp: fileStamp(fs.statSync(USERS_FILE)), users: structuredClone(users) };
   } catch (err) {
+    usersCache = null;
     console.error("Error saving users:", err);
   }
 }
@@ -4193,7 +4252,22 @@ app.use(
 // database and user list live in the private data/ directory instead (see
 // above), and cave-pictures/ is intercepted by the authenticated mount above
 // before requests ever reach here.
-app.use(express.static(path.join(__dirname, "httpdocs")));
+// Files whose address carries their version - "?v=12" on the site's own
+// scripts and styles, or a vendor library's version-numbered folder - never
+// change at that address, so browsers may keep them for a year instead of
+// asking the server about each of the ~50 files on every visit. Changing
+// such a file means bumping its ?v= (as is already done). Everything else
+// (pages, images, unversioned files) is still checked each time.
+const VERSIONED_VENDOR_PATH = /^\/js\/vendor\/[a-z0-9-]+-\d+(\.\d+)+\//i;
+app.use(express.static(path.join(__dirname, "httpdocs"), {
+  setHeaders(res, filePath) {
+    const req = res.req;
+    if (!req || /\.html?$/i.test(filePath)) return;
+    if (VERSIONED_VENDOR_PATH.test(req.path) || /^\d[\w.-]*$/.test(String((req.query && req.query.v) || ""))) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    }
+  },
+}));
 
 // Add better-sqlite3 import (optional - only if you want SQLite support)
 let Database;
