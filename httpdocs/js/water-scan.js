@@ -6,8 +6,12 @@
  * elevation (the same download as the 3D view and Sink Scan), with the
  * standard GIS terrain-analysis steps:
  *
- *   1. Fill: the DEM's sinks are filled to the level water would spill out of
- *      them (Priority-Flood, Barnes et al. 2014).
+ *   1. Breach, then fill: LiDAR sees a road over a culvert as a dam, so
+ *      first each such blockage gets a narrow channel cut through it - the
+ *      cheapest cut to lower ground, within a set length and depth
+ *      (least-cost breaching, Lindsay 2016). Real sinks are too long a cut to
+ *      breach and are kept. What's left is filled to the level water would
+ *      spill out of it (Priority-Flood, Barnes et al. 2014).
  *   2. Flow direction: each cell drains to the neighbour the flood reached it
  *      from (D8 - one of its 8 neighbours, downhill, and across flats towards
  *      their outlet).
@@ -15,8 +19,9 @@
  *      cell.
  *   4. Streams: cells whose catchment is bigger than the chosen threshold, cut
  *      where a stream runs into a closed depression (in Florida's karst, a
- *      stream that sinks underground) or into open water. They are traced into
- *      lines between junctions, ranked by Strahler stream order and smoothed.
+ *      stream that sinks underground) or into open water. Each stream is one
+ *      line from its source to where it joins a bigger one, ranked by Strahler
+ *      stream order and smoothed.
  *   5. Open water: USGS LiDAR DEMs are "hydro-flattened" - every lake, pond and
  *      wide river is a perfectly level surface - so the cells whose slope is
  *      zero (Horn's method), in level patches big enough to matter, are open
@@ -114,8 +119,113 @@
       if (areas.length < opts.maxAreas) areas.push({ id: nLab, cells: grown, level });
     }
 
-    // ---- 1 + 2: fill and flow direction (Priority-Flood, recording where each cell was reached from) ----
-    const filled = new Float32Array(dem);
+    // ---- 1a: least-cost breaching (Lindsay 2016) ----
+    // A pit (a cell with no lower neighbour) is joined to the nearest lower ground by the path
+    // that needs the least cutting (the sum of how far each cell sits above the pit), lowered
+    // to fall steadily from the pit. A road embankment over a culvert is a short cut; a real
+    // sinkhole isn't (ground lower than its bottom is far away), so the cut length and depth
+    // are capped and sinks stay sinks.
+    const bdem = new Float32Array(dem);
+    let breaches = 0;
+    {
+      const S = Math.max(2, Math.min(80, Math.ceil((opts.breachLenM != null ? opts.breachLenM : 60) / res)));
+      const MAXD = opts.breachDepthM != null ? opts.breachDepthM : 6;
+      const isEdge = (i) => {
+        const x = i % W, y = (i / W) | 0;
+        if (x === 0 || y === 0 || x === W - 1 || y === H - 1) return true;
+        return !valid(i - 1) || !valid(i + 1) || !valid(i - W) || !valid(i + W) || !valid(i - W - 1) || !valid(i - W + 1) || !valid(i + W - 1) || !valid(i + W + 1);
+      };
+      const lowestNb = (i) => {
+        const x = i % W, y = (i / W) | 0; let m = Infinity;
+        for (let k = 0; k < 8; k++) { const n = (y + dy[k]) * W + x + dx[k]; if (bdem[n] < m) m = bdem[n]; }
+        return m;
+      };
+      // 1-cell pits (LiDAR noise) whose lowest neighbour drains on: just raise them to it
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        if (!valid(i) || isEdge(i)) continue;
+        let m = Infinity, mn = -1;
+        for (let k = 0; k < 8; k++) { const n = i + dy[k] * W + dx[k]; if (bdem[n] < m) { m = bdem[n]; mn = n; } }
+        if (m <= bdem[i] || isEdge(mn)) continue;
+        if (lowestNb(mn) < m) bdem[i] = m;
+      }
+      // the depressions left: groups of level cells with nowhere lower to go
+      const R = Math.ceil(1.5 * S), W2 = 2 * R + 1, M = W2 * W2;
+      const seen = new Uint8Array(N), groups = [];
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const s0 = y * W + x;
+        if (seen[s0] || !valid(s0) || water[s0] || isEdge(s0) || lowestNb(s0) < bdem[s0]) continue;
+        const z = bdem[s0], cells = [s0];
+        seen[s0] = 1;
+        let ok = true;
+        for (let q = 0; q < cells.length; q++) {
+          const c = cells[q], cx = c % W, cy = (c / W) | 0;
+          if (isEdge(c) || water[c]) { ok = false; }
+          for (let k = 0; k < 8; k++) {
+            const nx = cx + dx[k], ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (bdem[n] < z && valid(n)) ok = false;
+            if (seen[n] || bdem[n] !== z) continue;
+            seen[n] = 1; cells.push(n);
+          }
+          if (cells.length > M) ok = false;
+        }
+        if (!ok) continue;
+        // a wide level bottom (more than half the search reach across) is left to the fill
+        const cx0 = s0 % W, cy0 = (s0 / W) | 0;
+        if (cells.some((c) => Math.abs(c % W - cx0) > S / 2 || Math.abs(((c / W) | 0) - cy0) > S / 2)) continue;
+        groups.push({ cells, z, c0: s0 });
+      }
+      // lowest first, so a higher depression can cut into one already drained
+      groups.sort((a, b) => a.z - b.z);
+      const gen = new Int32Array(M), cost = new Float32Array(M), prev = new Int32Array(M), steps = new Uint16Array(M), mine = new Int32Array(M);
+      const hI = new Int32Array(M * 8), hK = new Float32Array(M * 8);
+      let g = 0;
+      for (const grp of groups) {
+        if (grp.cells.some((c) => lowestNb(c) < bdem[c])) continue;   // an earlier cut drained it
+        g++;
+        const px = grp.c0 % W, py = (grp.c0 / W) | 0, zp = grp.z;
+        const loc = (i) => ((((i / W) | 0) - py + R) * W2 + (i % W) - px + R);
+        const inWin = (i) => Math.abs(i % W - px) <= R && Math.abs(((i / W) | 0) - py) <= R;
+        let hs = 0;
+        const push = (i, k) => { let q = hs++; while (q > 0) { const r = (q - 1) >> 1; if (hK[r] <= k) break; hI[q] = hI[r]; hK[q] = hK[r]; q = r; } hI[q] = i; hK[q] = k; };
+        const pop = () => { const top = hI[0], li = hI[--hs], lk = hK[hs]; let q = 0; for (;;) { let c = 2 * q + 1; if (c >= hs) break; if (c + 1 < hs && hK[c + 1] < hK[c]) c++; if (hK[c] >= lk) break; hI[q] = hI[c]; hK[q] = hK[c]; q = c; } hI[q] = li; hK[q] = lk; return top; };
+        for (const c of grp.cells) { const lc = loc(c); gen[lc] = g; mine[lc] = g; cost[lc] = 0; prev[lc] = -1; steps[lc] = 0; push(c, 0); }
+        let found = -1;
+        while (hs > 0) {
+          const c = pop(), lc = loc(c);
+          if (mine[lc] !== g && (bdem[c] < zp || isEdge(c))) { found = c; break; }
+          if (steps[lc] >= S || hs > hI.length - 9) continue;
+          const cx = c % W, cy = (c / W) | 0;
+          for (let k = 0; k < 8; k++) {
+            const nx = cx + dx[k], ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (!valid(n) || !inWin(n)) continue;
+            const above = bdem[n] - zp;
+            if (above > MAXD) continue;
+            const ln = loc(n);
+            const nc = cost[lc] + Math.max(0, above) * (dx[k] && dy[k] ? 1.4142 : 1);
+            if (gen[ln] === g && cost[ln] <= nc) continue;
+            gen[ln] = g; cost[ln] = nc; prev[ln] = c; steps[ln] = steps[lc] + 1;
+            push(n, nc);
+          }
+        }
+        if (found < 0) continue;                      // too long or deep a cut: a real sink
+        const path = [];
+        for (let c = found; c !== -1; c = prev[loc(c)]) path.push(c);
+        path.reverse();                               // the depression's floor ... lower ground
+        const L = path.length - 1;
+        const zEnd = bdem[found] < zp ? bdem[found] : zp - 0.001 * (L + 1);
+        const step = Math.min(0.001, (zp - zEnd) / (L + 1));
+        for (let i = 1; i <= L; i++) { const z = zp - step * i; if (bdem[path[i]] > z) bdem[path[i]] = z; }
+        breaches++;
+      }
+    }
+
+    // ---- 1b + 2: fill and flow direction (Priority-Flood, recording where each cell was reached from) ----
+    const filled = new Float32Array(bdem);
     const closed = new Uint8Array(N);
     const parent = new Int32Array(N).fill(-2);    // -2: no data, -1: drains off the edge
     const order = new Int32Array(N); let nOrd = 0;
@@ -178,18 +288,18 @@
     {
       const seen = new Uint8Array(N), q = new Int32Array(N), members = [];
       for (let s = 0; s < N; s++) {
-        if (seen[s] || parent[s] === -2 || filled[s] - dem[s] <= 0.02) continue;
+        if (seen[s] || parent[s] === -2 || filled[s] - bdem[s] <= 0.02) continue;
         let qh = 0, qt = 0, deepest = 0;
         q[qt++] = s; seen[s] = 1; members.length = 0;
         while (qh < qt) {
           const c = q[qh++], cx = c % W, cy = (c / W) | 0;
           members.push(c);
-          const dep = filled[c] - dem[c]; if (dep > deepest) deepest = dep;
+          const dep = filled[c] - bdem[c]; if (dep > deepest) deepest = dep;
           for (let k = 0; k < 8; k++) {
             const nx = cx + dx[k], ny = cy + dy[k];
             if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
             const n = ny * W + nx;
-            if (seen[n] || parent[n] === -2 || filled[n] - dem[n] <= 0.02) continue;
+            if (seen[n] || parent[n] === -2 || filled[n] - bdem[n] <= 0.02) continue;
             seen[n] = 1; q[qt++] = n;
           }
         }
@@ -324,7 +434,7 @@
         elong, circularity, cx: mx, cy: my,
       });
     }
-    return { lines: outLines, areas: outAreas, streamCells: chan.reduce((s, v) => s + v, 0) };
+    return { lines: outLines, areas: outAreas, streamCells: chan.reduce((s, v) => s + v, 0), breaches };
   }
 
   let workerUrl = null;
@@ -584,7 +694,7 @@
         const bBox = el('button', null, 'Select an area to scan'); bBox.type = 'button'; bBox.className = 'ws-opt';
         menu.appendChild(bView); menu.appendChild(bBox);
         menu.appendChild(el('div', 'font-size:11px;color:#64748b;line-height:1.35;margin-top:4px;',
-          'A GIS terrain analysis of USGS LiDAR elevation (US only): the DEM is filled, flow direction and flow accumulation are worked out, and cells draining more than the size above become stream lines. Lakes, ponds and wide rivers are the level (zero-slope) water surfaces in the LiDAR, outlined as polygons. Download both as Shapefiles. Areas up to about 15 × 15 km; a smaller area gives finer detail.'));
+          'A GIS terrain analysis of USGS LiDAR elevation (US only): road fills over culverts are breached and the remaining depressions filled, flow direction and flow accumulation are worked out, and cells draining more than the size above become stream lines. Lakes, ponds and wide rivers are the level (zero-slope) water surfaces in the LiDAR, outlined as polygons. Download both as Shapefiles. Areas up to about 15 × 15 km; a smaller area gives finer detail.'));
         L.DomEvent.disableClickPropagation(wrap);
         L.DomEvent.disableScrollPropagation(wrap);
         L.DomEvent.on(btn, 'click', (e) => {
@@ -701,7 +811,7 @@
         id: i + 1, kind: areaKind(a), areaM2: a.areaM2, perimM: a.perimM, levelM: a.levelM,
         latlngs: a.ring.map(([x, y]) => toLL(x, y)), center: toLL(a.cx, a.cy),
       }));
-      results = { lines, areas, bounds: b, res: grid.res, size: sizeOpt, at: new Date() };
+      results = { lines, areas, bounds: b, res: grid.res, size: sizeOpt, at: new Date(), breaches: r.breaches || 0 };
       draw();
       showResults(ui);
     }
@@ -743,6 +853,7 @@
       const count = (k) => areas.filter((a) => a.kind === k).length;
       ui.body.appendChild(el('div', 'margin-bottom:6px;',
         `${fmtLen(totalLen)} of streams (smallest: ${results.size.label.replace(/ \(.*/, '').toLowerCase()}). ` +
+        `${results.breaches.toLocaleString()} blockage${results.breaches === 1 ? '' : 's'} (road fills, culverts, LiDAR pits) breached. ` +
         `${count('lake')} lake${count('lake') === 1 ? '' : 's'}, ${count('pond')} pond${count('pond') === 1 ? '' : 's'}, ${count('river/canal')} wide river or canal section${count('river/canal') === 1 ? '' : 's'}.`));
       if (lines.length >= MAX_LINES || areas.length >= MAX_AREAS) {
         ui.body.appendChild(el('div', 'color:#b45309;font-size:12px;margin-bottom:6px;', 'There were more than can be shown: choose a bigger "smallest stream", or scan a smaller area.'));
@@ -796,7 +907,8 @@
         `Elevation: USGS 3DEP bare-earth LiDAR DEM at ${results.res.toFixed(2)} m`,
         `Smallest stream: ${results.size.label}`,
         '',
-        'water_streams (PolyLine): fill (Priority-Flood), D8 flow direction, flow accumulation,',
+        'water_streams (PolyLine): least-cost breaching (Lindsay 2016; cuts up to 60 m long, 6 m deep - road fills',
+        `  over culverts), then fill (Priority-Flood), D8 flow direction, flow accumulation (${results.breaches} breaches),`,
         '  streams where the catchment passes the threshold. One line per stream, from its source to where it',
         '  joins a bigger stream (ENDS), enters open water, or ends in a sink (a closed depression 1 m+ deep).',
         '  ORDER = Strahler stream order; CATCH = land draining to the line (inside the scan area only).',
