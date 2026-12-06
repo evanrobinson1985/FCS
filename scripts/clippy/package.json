@@ -1,0 +1,12 @@
+{
+  "name": "fcks-clippy-build",
+  "private": true,
+  "description": "Builds httpdocs/js/clippy.bundle.js (the animated tip helper) from clippy.mjs and three.js. Run: npm install && npm run build",
+  "scripts": {
+    "build": "esbuild clippy.mjs --bundle --minify --format=iife --target=es2019 --legal-comments=eof --outfile=../../httpdocs/js/clippy.bundle.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "three": "0.170.0"
+  }
+}

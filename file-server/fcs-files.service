@@ -1,0 +1,35 @@
+# systemd service for the FCS file server.
+# Install:  sudo cp fcs-files.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now fcs-files
+[Unit]
+Description=FCS file server (cave photos and maps)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=fcsfiles
+Group=fcsfiles
+EnvironmentFile=/etc/fcs-files.env
+ExecStart=/usr/bin/node /opt/fcs-file-server/server.js
+Restart=always
+RestartSec=5
+
+# Lock it down: it can only write to the storage folder
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/srv/fcs-files
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
