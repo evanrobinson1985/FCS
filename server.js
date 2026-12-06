@@ -3764,6 +3764,20 @@ function carryOverAuthoredContent(oldUsername, newUsername) {
     console.error("Error carrying narratives over to a new username:", err);
   }
   try {
+    // their submissions, so they can still correct or withdraw them
+    const submissions = JSON.parse(fs.readFileSync(submissionsFile, "utf8"));
+    let changed = false;
+    if (Array.isArray(submissions)) submissions.forEach((item) => {
+      if (item && item.submittedBy === oldUsername) {
+        item.submittedBy = newUsername;
+        changed = true;
+      }
+    });
+    if (changed) writeFileAtomicSync(submissionsFile, JSON.stringify(submissions, null, 2));
+  } catch (err) {
+    console.error("Error carrying submissions over to a new username:", err);
+  }
+  try {
     const feedback = loadFeedback();
     let changed = false;
     feedback.forEach((item) => {
@@ -5169,46 +5183,36 @@ app.get("/api/approved-submissions", authenticateToken, (req, res) => {
 // or an edit to an existing one; identity and timestamp are always derived
 // from the authenticated session, never trusted from the request body, so a
 // member can't submit a proposal under someone else's name.
-app.post("/api/pending-submissions", authenticateToken, requireNotReadOnly, submissionLimiter, (req, res) => {
-  const { type, caveId, caveName, state, county } = req.body || {};
-
-  if (!type || !["new_cave", "edit_cave"].includes(type)) {
-    return res
-      .status(400)
-      .json({ error: "type must be 'new_cave' or 'edit_cave'." });
-  }
-  if (!caveId) {
-    return res.status(400).json({ error: "Missing required field: caveId" });
-  }
-  if (!isSafeRecordId(caveId)) {
-    return res.status(400).json({ error: "Invalid caveId." });
-  }
+// The checks a member's proposal must pass - the same for a new submission
+// and for the member's later edit of it (PUT /api/my-submissions/:id).
+// Reads proposedData, caveName, state and county from req.body. Returns
+// { status, error } or { proposedData, targetCave, submissionState, submittedCounty }.
+function checkProposal(req, type, caveId) {
+  const { caveName, state, county } = req.body || {};
   if (!req.body.proposedData || typeof req.body.proposedData !== "object") {
-    return res
-      .status(400)
-      .json({ error: "Missing required field: proposedData" });
+    return { status: 400, error: "Missing required field: proposedData" };
   }
   // Only known cave fields, each of the right type, are kept - see
   // sanitizeProposedCave().
   const cleaned = sanitizeProposedCave(req.body.proposedData);
   if (cleaned.error) {
-    return res.status(400).json({ error: cleaned.error });
+    return { status: 400, error: cleaned.error };
   }
   const proposedData = cleaned.data;
   if (caveName !== undefined && caveName !== null && (typeof caveName !== "string" || caveName.length > 200)) {
-    return res.status(400).json({ error: "Invalid caveName." });
+    return { status: 400, error: "Invalid caveName." };
   }
   if (state !== undefined && state !== null && state !== "" && (typeof state !== "string" || !/^[A-Z]{2}$/.test(state))) {
-    return res.status(400).json({ error: "Invalid state." });
+    return { status: 400, error: "Invalid state." };
   }
   if (county !== undefined && county !== null && typeof county !== "string") {
-    return res.status(400).json({ error: "Invalid county." });
+    return { status: 400, error: "Invalid county." };
   }
   let targetCave = null;
   if (type === "edit_cave") {
     targetCave = caveDatabase.find((cave) => cave.id === caveId);
     if (!targetCave) {
-      return res.status(404).json({ error: `Cave with ID ${caveId} not found.` });
+      return { status: 404, error: `Cave with ID ${caveId} not found.` };
     }
   }
 
@@ -5230,7 +5234,7 @@ app.post("/api/pending-submissions", authenticateToken, requireNotReadOnly, subm
   const submittingUser = loadUsers().find((u) => u.username === req.user.username);
   const allowedStates = getAllowedStatesForUser(submittingUser);
   if (allowedStates !== null && !allowedStates.includes(submissionState)) {
-    return res.status(403).json({ error: `You do not have access to submit for ${submissionState}.` });
+    return { status: 403, error: `You do not have access to submit for ${submissionState}.` };
   }
 
   // Once a webmaster approves a new_cave submission, this county gets baked
@@ -5246,13 +5250,32 @@ app.post("/api/pending-submissions", authenticateToken, requireNotReadOnly, subm
     const stateConfigForCounty = statesConfig.find((s) => s.code === submissionState);
     const validCountyCodes = new Set(stateConfigForCounty ? stateConfigForCounty.counties.map((c) => c.code) : []);
     if (!validCountyCodes.has(submittedCounty)) {
-      return res.status(400).json({
-        error: `"${submittedCounty}" is not a valid county code for ${submissionState}.`,
-      });
+      return { status: 400, error: `"${submittedCounty}" is not a valid county code for ${submissionState}.` };
     }
   } else if (type === "new_cave") {
-    return res.status(400).json({ error: "Missing required field: county" });
+    return { status: 400, error: "Missing required field: county" };
   }
+
+  return { proposedData, targetCave, submissionState, submittedCounty };
+}
+
+app.post("/api/pending-submissions", authenticateToken, requireNotReadOnly, submissionLimiter, (req, res) => {
+  const { type, caveId, caveName, state, county } = req.body || {};
+
+  if (!type || !["new_cave", "edit_cave"].includes(type)) {
+    return res
+      .status(400)
+      .json({ error: "type must be 'new_cave' or 'edit_cave'." });
+  }
+  if (!caveId) {
+    return res.status(400).json({ error: "Missing required field: caveId" });
+  }
+  if (!isSafeRecordId(caveId)) {
+    return res.status(400).json({ error: "Invalid caveId." });
+  }
+  const checked = checkProposal(req, type, caveId);
+  if (checked.error) return res.status(checked.status).json({ error: checked.error });
+  const { proposedData, targetCave, submissionState, submittedCounty } = checked;
 
   const submission = {
     submissionId: crypto.randomUUID(),
@@ -5355,6 +5378,15 @@ app.patch(
         .status(409)
         .json({ error: `Submission has already been ${submission.status}.` });
     }
+    // The member corrected it after this reviewer opened it: they'd be
+    // approving (or rejecting) details they haven't seen
+    const seenRevision = req.body && req.body.revision;
+    if (seenRevision !== undefined && seenRevision !== null && Number(seenRevision) !== (submission.revision || 0)) {
+      return res.status(409).json({
+        error: "The member changed this submission after you opened it. Reload the list to see their latest version.",
+        changedByMember: true,
+      });
+    }
 
     if (status === "approved") {
       const caves = loadCaveDatabaseFromDisk();
@@ -5451,6 +5483,109 @@ app.delete(
       }
     );
   });
+});
+
+// ---- A member's own submissions ------------------------------------------
+// Whoever sent a submission can see it, correct it or withdraw it while it
+// is still waiting for review - and only they can (not other members, and
+// not by guessing an ID: every check is against the signed-in username).
+// Once a reviewer has approved or rejected it, it can no longer be changed.
+// Read and written synchronously, so a reviewer's decision and the member's
+// change can't interleave half-way.
+function readSubmissionsSync() {
+  const list = JSON.parse(fs.readFileSync(submissionsFile, "utf8"));
+  if (!Array.isArray(list)) throw new Error("submissions file does not hold a list");
+  return list;
+}
+const MY_SUBMISSIONS_RECENT_DAYS = 30;
+function ownSubmission(req, res) {
+  let submissions;
+  try { submissions = readSubmissionsSync(); } catch (err) {
+    console.error("Failed to read submissions:", err);
+    res.status(500).json({ error: "Could not load submissions." });
+    return null;
+  }
+  const id = req.params.id;
+  const index = typeof id === "string" ? submissions.findIndex((s) => s && s.submissionId === id) : -1;
+  // Someone else's submission answers exactly like one that doesn't exist
+  if (index === -1 || submissions[index].submittedBy !== req.user.username) {
+    res.status(404).json({ error: "Submission not found." });
+    return null;
+  }
+  if (submissions[index].status && submissions[index].status !== "pending") {
+    res.status(409).json({ error: `This submission has already been ${submissions[index].status}, so it can no longer be changed.` });
+    return null;
+  }
+  return { submissions, index, submission: submissions[index] };
+}
+
+// Your submissions: those waiting for review, plus the ones decided in the
+// last 30 days (so you can see what happened to them)
+app.get("/api/my-submissions", authenticateToken, (req, res) => {
+  let submissions;
+  try { submissions = readSubmissionsSync(); } catch (err) {
+    console.error("Failed to read submissions:", err);
+    return res.status(500).json({ error: "Could not load submissions." });
+  }
+  const since = Date.now() - MY_SUBMISSIONS_RECENT_DAYS * 24 * 60 * 60 * 1000;
+  const mine = submissions.filter((s) => {
+    if (!s || s.submittedBy !== req.user.username) return false;
+    if (!s.status || s.status === "pending") return true;
+    const decided = Date.parse(s.approvedDate || s.rejectedDate || "");
+    return Number.isFinite(decided) && decided >= since;
+  }).map((s) => ({
+    submissionId: s.submissionId, type: s.type, caveId: s.caveId, caveName: s.caveName,
+    state: s.state, county: s.county, proposedData: s.proposedData, isMove: !!s.isMove,
+    submittedAt: s.submittedAt, editedAt: s.editedAt || null, status: s.status || "pending",
+    approvedDate: s.approvedDate || null, rejectedDate: s.rejectedDate || null,
+    rejectionReason: s.rejectionReason || null, assignedCaveId: s.assignedCaveId || null,
+  }));
+  mine.sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)));
+  res.json(mine);
+});
+
+// Correct your own submission before it's reviewed. It stays the same kind
+// of submission for the same cave; the new details pass exactly the same
+// checks as a new submission.
+app.put("/api/my-submissions/:id", authenticateToken, requireNotReadOnly, submissionLimiter, (req, res) => {
+  const found = ownSubmission(req, res);
+  if (!found) return;
+  const { submissions, submission } = found;
+  const checked = checkProposal(req, submission.type, submission.caveId);
+  if (checked.error) return res.status(checked.status).json({ error: checked.error });
+  const { caveName } = req.body || {};
+  submission.proposedData = checked.proposedData;
+  submission.caveName = caveName || checked.proposedData.name || submission.caveName || "";
+  submission.state = checked.submissionState;
+  submission.county = checked.submittedCounty;
+  // Edited in the full form now, not a map "Click to Move" any more
+  delete submission.isMove;
+  submission.editedAt = new Date().toISOString();
+  submission.revision = (Number.isInteger(submission.revision) ? submission.revision : 0) + 1;
+  try {
+    writeFileAtomicSync(submissionsFile, JSON.stringify(submissions, null, 2));
+  } catch (err) {
+    console.error("Failed to save submissions:", err);
+    return res.status(500).json({ error: "Could not save your changes." });
+  }
+  console.log(`Submission ${submission.submissionId} edited by its submitter ${req.user.username}`);
+  res.json({ message: "Your submission has been updated.", submission });
+});
+
+// Withdraw your own submission before it's reviewed
+app.delete("/api/my-submissions/:id", authenticateToken, requireNotReadOnly, (req, res) => {
+  const found = ownSubmission(req, res);
+  if (!found) return;
+  const { submissions, index, submission } = found;
+  submissions.splice(index, 1);
+  try {
+    writeFileAtomicSync(submissionsFile, JSON.stringify(submissions, null, 2));
+  } catch (err) {
+    console.error("Failed to save submissions:", err);
+    return res.status(500).json({ error: "Could not delete your submission." });
+  }
+  console.log(`Submission ${submission.submissionId} withdrawn by its submitter ${req.user.username}`);
+  res.json({ message: "Your submission has been deleted." });
 });
 
 // Cave Maps API Endpoints

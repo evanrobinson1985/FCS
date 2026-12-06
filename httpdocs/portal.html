@@ -28,7 +28,7 @@
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
 <link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
- <link rel="stylesheet" href="styles.css?v=13">
+ <link rel="stylesheet" href="styles.css?v=14">
 <!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
@@ -966,6 +966,11 @@
 <div class="tab-content" id="cave-profile" aria-label="Cave profile"></div>
 <div class="tab-content" id="edit-cave-tab">
 <h3>Edit Cave Data</h3>
+<div id="my-submissions-section" class="my-submissions" hidden>
+<h4 id="my-submissions-title">Your submissions</h4>
+<p class="my-sub-help">New caves and changes you send wait here until a webmaster or admin reviews them. Until then you can correct one (Edit) or take it back (Delete) - only you can. Nothing in the cave database changes until it's approved.</p>
+<div id="my-submissions-list"></div>
+</div>
 
 <!-- Add search bar here -->
 <div style="margin-bottom: 10px;">
@@ -979,6 +984,7 @@
 <option value="">-- Select a cave --</option>
 </select>
 <div id="edit-cave-form-container"></div>
+<div id="editing-submission-banner" class="editing-submission-banner" role="status" hidden></div>
 <form id="edit-cave-form">
 <div class="form-row">
 <div class="form-column">
@@ -1397,7 +1403,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=8"></script>
+<script src="js/tips.js?v=9"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=10"></script>
 <!-- Cave Profile page -->
@@ -6740,6 +6746,7 @@ function loadFcsDatabaseTable() {
         <div class="submission-meta">
           <p><strong>Submitted by:</strong> ${escapeStatsHtml(submission.submittedBy || 'Unknown')}</p>
           <p><strong>Date:</strong> ${escapeStatsHtml(formatDate(submission.submittedAt))}</p>
+          ${submission.editedAt ? `<p><strong>Corrected by the member:</strong> ${escapeStatsHtml(formatDate(submission.editedAt))}</p>` : ''}
           ${submission.type === 'edit_cave' ? `<p><strong>Cave ID:</strong> ${escapeStatsHtml(submission.caveId)}</p>` : ''}
           ${submission.assignedCaveId ? `<p><strong>Assigned Cave ID:</strong> ${escapeStatsHtml(submission.assignedCaveId)}</p>` : ''}
           ${submission.approvedBy ? `<p><strong>Approved by:</strong> ${escapeStatsHtml(submission.approvedBy)} on ${formatDate(submission.approvedDate)}</p>` : ''}
@@ -6763,7 +6770,7 @@ function loadFcsDatabaseTable() {
           approveSubmission(submission.submissionId, submission);
         });
         card.querySelector('.reject-btn').addEventListener('click', () => {
-          rejectSubmission(submission.submissionId);
+          rejectSubmission(submission.submissionId, submission);
         });
       }
 
@@ -6788,9 +6795,14 @@ function loadFcsDatabaseTable() {
         const response = await fetch(`/api/pending-submissions/${encodeURIComponent(submissionId)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'approved' })
+          body: JSON.stringify({ status: 'approved', revision: submission.revision || 0 })
         });
         const data = await response.json();
+        if (!response.ok && data.changedByMember) {
+          alert('⚠️ ' + data.error);
+          await loadSubmissions();
+          return;
+        }
         if (!response.ok) throw new Error(data.error || 'Approval failed');
 
         alert(`Submission approved.${data.submission?.assignedCaveId ? ` Assigned Cave ID: ${data.submission.assignedCaveId}` : ''}`);
@@ -6812,7 +6824,7 @@ function loadFcsDatabaseTable() {
     }
 
     // Reject a submission
-    async function rejectSubmission(submissionId) {
+    async function rejectSubmission(submissionId, submission) {
       const reason = prompt('Please provide a reason for rejection:');
       if (reason === null) return; // User canceled
 
@@ -6820,9 +6832,14 @@ function loadFcsDatabaseTable() {
         const response = await fetch(`/api/pending-submissions/${encodeURIComponent(submissionId)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'rejected', rejectionReason: reason })
+          body: JSON.stringify({ status: 'rejected', rejectionReason: reason, revision: (submission && submission.revision) || 0 })
         });
         const data = await response.json();
+        if (!response.ok && data.changedByMember) {
+          alert('⚠️ ' + data.error);
+          await loadSubmissions();
+          return;
+        }
         if (!response.ok) throw new Error(data.error || 'Rejection failed');
 
         alert(`Submission has been rejected.`);
@@ -6905,7 +6922,12 @@ function loadFcsDatabaseTable() {
         console.error(`Cave with ID ${selectedId} not found in database`);
         return;
       }
+      fillEditCaveForm(cave);
+    });
 
+    // Fills the Edit Cave Data form from a cave record (also used to reopen
+    // a member's own pending submission for correcting - see My Submissions)
+    function fillEditCaveForm(cave) {
       console.log("Loading cave data:", cave);
 
       // Basic information
@@ -7170,7 +7192,8 @@ function loadFcsDatabaseTable() {
       }
       
       console.log("Form population complete for cave:", cave.id);
-    });
+    }
+    window.fillEditCaveForm = fillEditCaveForm;
 
     // Helper function to set a select dropdown by value
     function setSelectValue(selectId, value) {
@@ -9491,6 +9514,7 @@ window.addEventListener('error', function(e) {
         if (tabContentId === 'edit-cave-tab') {
           console.log("Edit Cave Data tab clicked, refreshing dropdown");
           populateEditCaveDropdown();
+          if (typeof window.loadMySubmissions === 'function') window.loadMySubmissions();
           
           // Make sure the form container is visible
           const formContainer = document.getElementById('edit-cave-form-container');
@@ -9963,6 +9987,7 @@ window.addEventListener('error', function(e) {
 
   // Initialize the form for a new cave
   function initNewCaveForm() {
+    stopEditingSubmission(false);
     window.__editReturnToMap = null;
     // Reset the form
     document.getElementById('edit-cave-form').reset();
@@ -10043,6 +10068,7 @@ window.addEventListener('error', function(e) {
           : "✅ Your proposed changes have been submitted for webmaster review.");
         if (!isNewCave) setTimeout(returnToMapAfterEdit, 0);
         document.getElementById('edit-cave-form').classList.remove('new-cave-mode');
+        loadMySubmissions();
       })
       .catch(error => {
         console.error("❌ Error submitting proposal:", error);
@@ -10053,6 +10079,174 @@ window.addEventListener('error', function(e) {
           saveBtn.textContent = "Save Changes";
           saveBtn.disabled = false;
         }
+      });
+  }
+
+  // ---- My Submissions: a member's own submissions waiting for review ----
+  // Listed at the top of Edit Cave Data. While one is pending its sender
+  // can correct it (it reopens in this same form, and Save updates the
+  // submission instead of sending a new one) or delete it. The server only
+  // ever lets the person who sent it do either (/api/my-submissions).
+  let editingSubmission = null;   // the submission open in the form, if any
+
+  function mySubTitle(sub) {
+    const name = sub.caveName || (sub.proposedData && sub.proposedData.name) || sub.caveId;
+    if (sub.type === 'new_cave') return 'New cave: ' + name;
+    return (sub.isMove ? 'Move: ' : 'Changes to ') + name + ' (' + sub.caveId + ')';
+  }
+
+  async function loadMySubmissions() {
+    const section = document.getElementById('my-submissions-section');
+    const list = document.getElementById('my-submissions-list');
+    if (!section || !list) return;
+    let subs = [];
+    try {
+      const r = await fetch('/api/my-submissions');
+      if (!r.ok) return;
+      subs = await r.json();
+    } catch (_) { return; }
+    list.textContent = '';
+    if (!Array.isArray(subs) || !subs.length) { section.hidden = true; return; }
+    section.hidden = false;
+    const pending = subs.filter(s => s.status === 'pending').length;
+    document.getElementById('my-submissions-title').textContent =
+      pending ? `Your submissions (${pending} waiting for review)` : 'Your recent submissions';
+    for (const sub of subs) list.appendChild(mySubmissionCard(sub));
+  }
+  window.loadMySubmissions = loadMySubmissions;
+
+  function mySubmissionCard(sub) {
+    const card = document.createElement('div');
+    card.className = 'my-sub-card';
+    card.dataset.submissionId = sub.submissionId;
+    const head = document.createElement('div'); head.className = 'my-sub-head';
+    const title = document.createElement('span'); title.className = 'my-sub-title'; title.textContent = mySubTitle(sub);
+    const badge = document.createElement('span');
+    badge.className = 'my-sub-badge' + (sub.status === 'approved' ? ' approved' : sub.status === 'rejected' ? ' rejected' : '');
+    badge.textContent = sub.status === 'approved' ? 'Approved' : sub.status === 'rejected' ? 'Not approved' : 'Waiting for review';
+    head.appendChild(title); head.appendChild(badge);
+    card.appendChild(head);
+    const meta = document.createElement('div'); meta.className = 'my-sub-meta';
+    let m = 'Sent ' + formatDate(sub.submittedAt);
+    if (sub.editedAt) m += ' · last corrected ' + formatDate(sub.editedAt);
+    if (sub.status === 'approved') m += ' · approved ' + formatDate(sub.approvedDate) + (sub.assignedCaveId ? ' as ' + sub.assignedCaveId : '');
+    if (sub.status === 'rejected') m += ' · reviewed ' + formatDate(sub.rejectedDate);
+    meta.textContent = m;
+    card.appendChild(meta);
+    if (sub.status === 'rejected' && sub.rejectionReason) {
+      const why = document.createElement('div'); why.className = 'my-sub-meta';
+      why.textContent = 'Reviewer\'s note: ' + sub.rejectionReason;
+      card.appendChild(why);
+    }
+    // what it would change (the same summary the reviewers see)
+    const details = document.createElement('details');
+    const sum = document.createElement('summary'); sum.textContent = 'What you sent';
+    details.appendChild(sum);
+    const body = document.createElement('div');
+    const current = sub.type === 'edit_cave' ? (caveDataStore || []).find(c => c.id === sub.caveId) : null;
+    body.innerHTML = summarizeProposedSubmissionChanges({ ...sub, currentCaveData: current || {} });
+    details.appendChild(body);
+    card.appendChild(details);
+    if (sub.status === 'pending') {
+      const actions = document.createElement('div'); actions.className = 'my-sub-actions';
+      const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'btn-success'; edit.textContent = 'Edit';
+      edit.title = 'Open it in the form below to correct it';
+      edit.addEventListener('click', () => startEditingSubmission(sub));
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'btn-danger'; del.textContent = 'Delete';
+      del.title = 'Take this submission back before it is reviewed';
+      del.addEventListener('click', () => deleteMySubmission(sub));
+      actions.appendChild(edit); actions.appendChild(del);
+      card.appendChild(actions);
+    }
+    return card;
+  }
+
+  async function deleteMySubmission(sub) {
+    if (!confirm(`Delete your submission "${mySubTitle(sub)}"?\n\nIt will be taken out of the review queue. This can't be undone, but you can always send it again.`)) return;
+    try {
+      const r = await fetch(`/api/my-submissions/${encodeURIComponent(sub.submissionId)}`, { method: 'DELETE' });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || 'Could not delete it');
+      if (editingSubmission && editingSubmission.submissionId === sub.submissionId) stopEditingSubmission(true);
+      alert('Your submission has been deleted.');
+    } catch (err) {
+      alert('⚠️ ' + err.message);
+    }
+    loadMySubmissions();
+  }
+
+  function startEditingSubmission(sub) {
+    const form = document.getElementById('edit-cave-form');
+    form.classList.remove('new-cave-mode');
+    if (typeof leaveNewCaveIdMode === 'function') leaveNewCaveIdMode();
+    let record;
+    if (sub.type === 'edit_cave') {
+      const cave = (caveDataStore || []).find(c => c.id === sub.caveId);
+      if (!cave) { alert('That cave is not in the database you have loaded. Reload the page and try again.'); return; }
+      // the cave as it is, with your proposed changes on top
+      record = { ...cave, ...sub.proposedData, id: cave.id };
+      if (sub.proposedData && sub.proposedData.latitude !== undefined) record.lat = sub.proposedData.latitude;
+      if (sub.proposedData && sub.proposedData.longitude !== undefined) record.lng = sub.proposedData.longitude;
+    } else {
+      record = { ...sub.proposedData, id: sub.caveId, county: sub.county, state: sub.state };
+    }
+    editingSubmission = sub;
+    window.fillEditCaveForm(record);
+    const select = document.getElementById('edit-cave-select');
+    if (select) select.value = sub.type === 'edit_cave' ? sub.caveId : '';
+    const banner = document.getElementById('editing-submission-banner');
+    banner.textContent = '';
+    const strong = document.createElement('strong'); strong.textContent = 'Editing your submission: ' + mySubTitle(sub) + '. ';
+    banner.appendChild(strong);
+    banner.appendChild(document.createTextNode('Make your corrections below, then tap Update Submission. It still goes to a webmaster or admin for review.'));
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn-warning'; cancel.textContent = 'Cancel editing';
+    cancel.addEventListener('click', () => stopEditingSubmission(true));
+    banner.appendChild(cancel);
+    banner.hidden = false;
+    const saveBtn = document.querySelector('#edit-actions-container button[type="submit"]');
+    if (saveBtn) saveBtn.textContent = 'Update Submission';
+    const editActions = document.getElementById('edit-actions-container');
+    if (editActions) editActions.style.display = 'block';
+    banner.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function stopEditingSubmission(clearForm) {
+    if (!editingSubmission) return;
+    editingSubmission = null;
+    const banner = document.getElementById('editing-submission-banner');
+    if (banner) { banner.hidden = true; banner.textContent = ''; }
+    const saveBtn = document.querySelector('#edit-actions-container button[type="submit"]');
+    if (saveBtn) saveBtn.textContent = 'Save Changes';
+    if (clearForm) {
+      const form = document.getElementById('edit-cave-form');
+      if (form) form.reset();
+      const select = document.getElementById('edit-cave-select');
+      if (select) select.value = '';
+    }
+  }
+  window.stopEditingSubmission = stopEditingSubmission;
+  window.isEditingSubmission = () => !!editingSubmission;
+
+  // Save Changes while one of your submissions is open: update it
+  function updateMySubmission(updatedCave, countyCode) {
+    const sub = editingSubmission;
+    const saveBtn = document.querySelector('#edit-actions-container button[type="submit"]');
+    if (saveBtn) { saveBtn.textContent = 'Updating...'; saveBtn.disabled = true; }
+    fetch(`/api/my-submissions/${encodeURIComponent(sub.submissionId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ caveName: updatedCave.name, state: sub.state || 'FL', county: countyCode, proposedData: updatedCave })
+    })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'Could not update your submission.');
+        alert('✅ Your submission has been updated. It is still waiting for review.');
+        stopEditingSubmission(true);
+        loadMySubmissions();
+      })
+      .catch((err) => { alert('⚠️ ' + err.message); })
+      .finally(() => {
+        if (saveBtn) { saveBtn.disabled = false; if (!editingSubmission) saveBtn.textContent = 'Save Changes'; else saveBtn.textContent = 'Update Submission'; }
       });
   }
 
@@ -10225,6 +10419,10 @@ window.addEventListener('error', function(e) {
     // edits and new-cave proposals go into the review queue instead, for a
     // webmaster to approve or reject on the Pending Submissions tab. Admins
     // and webmasters keep the existing direct-save behavior below.
+    if (editingSubmission) {
+      updateMySubmission(updatedCave, countyCode);
+      return;
+    }
     const currentRole = FCSRole.get();
     if (currentRole === 'member') {
       submitCaveProposalForReview(updatedCave, isNewCave, caveId, stateCode, countyCode);
@@ -10379,6 +10577,7 @@ window.addEventListener('error', function(e) {
   // Enhance the existing select change handler
   const originalDropdownHandler = document.getElementById('edit-cave-select').onchange;
   document.getElementById('edit-cave-select').addEventListener('change', function() {
+    stopEditingSubmission(false);
     if (!window.__editOpeningFromMap) window.__editReturnToMap = null;
     // Remove new cave mode if active
     document.getElementById('edit-cave-form').classList.remove('new-cave-mode');

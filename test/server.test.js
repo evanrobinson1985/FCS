@@ -5706,3 +5706,106 @@ describe("speed: cached accounts and browser caching", () => {
     assert.doesNotMatch(page.headers["cache-control"] || "", /max-age=31536000/);
   });
 });
+
+describe("members can correct or withdraw their own pending submissions", () => {
+  const auth = (t) => ({ Authorization: `Bearer ${t}` });
+  async function submitNewCave(token, name) {
+    const res = await request(app).post("/api/pending-submissions").set(auth(token)).send({
+      type: "new_cave", caveId: "F01MINE", county: "AL",
+      proposedData: { name, county: "AL", type: "Land Cave", lat: 29.1, lng: -82.1 },
+    });
+    assert.equal(res.status, 200);
+    return res.body.submission;
+  }
+  before(async () => {
+    await seedUser({ username: "ownsubs2", password: MEMBER_PASSWORD, role: "member", allowedStates: ["FL"] });
+  });
+
+  test("the submitter sees it in their own list; nobody else does", async () => {
+    const m1 = await login("member1", MEMBER_PASSWORD);
+    const m2 = await login("ownsubs2", MEMBER_PASSWORD);
+    const sub = await submitNewCave(m1, "Mine To See Cave");
+    const mine = await request(app).get("/api/my-submissions").set(auth(m1));
+    assert.equal(mine.status, 200);
+    assert.ok(mine.body.some((s) => s.submissionId === sub.submissionId && s.status === "pending"));
+    const theirs = await request(app).get("/api/my-submissions").set(auth(m2));
+    assert.ok(!theirs.body.some((s) => s.submissionId === sub.submissionId));
+  });
+
+  test("only the submitter can edit or delete it - not another member, not even a webmaster", async () => {
+    const m1 = await login("member1", MEMBER_PASSWORD);
+    const m2 = await login("ownsubs2", MEMBER_PASSWORD);
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const sub = await submitNewCave(m1, "Not Yours Cave");
+    const body = { county: "AL", caveName: "Hijacked", proposedData: { name: "Hijacked", county: "AL", type: "Land Cave", lat: 29.2, lng: -82.2 } };
+    for (const t of [m2, wm]) {
+      assert.equal((await request(app).put(`/api/my-submissions/${sub.submissionId}`).set(auth(t)).send(body)).status, 404);
+      assert.equal((await request(app).delete(`/api/my-submissions/${sub.submissionId}`).set(auth(t))).status, 404);
+    }
+    const stored = JSON.parse(fs.readFileSync(process.env.SUBMISSIONS_FILE, "utf8")).find((s) => s.submissionId === sub.submissionId);
+    assert.equal(stored.proposedData.name, "Not Yours Cave");
+    assert.equal((await request(app).put(`/api/my-submissions/${sub.submissionId}`).send(body)).status, 401);
+  });
+
+  test("the submitter can correct it; the correction is checked like a new submission", async () => {
+    const m1 = await login("member1", MEMBER_PASSWORD);
+    const sub = await submitNewCave(m1, "Typo Cavv");
+    const bad = await request(app).put(`/api/my-submissions/${sub.submissionId}`).set(auth(m1))
+      .send({ county: "ZZ", proposedData: { name: "Typo Cave", county: "ZZ", lat: 29.1, lng: -82.1 } });
+    assert.equal(bad.status, 400);
+    const res = await request(app).put(`/api/my-submissions/${sub.submissionId}`).set(auth(m1))
+      .send({ county: "AL", caveName: "Typo Cave", proposedData: { name: "Typo Cave", county: "AL", type: "Land Cave", lat: 29.15, lng: -82.15, notAField: "dropped" } });
+    assert.equal(res.status, 200);
+    const stored = JSON.parse(fs.readFileSync(process.env.SUBMISSIONS_FILE, "utf8")).find((s) => s.submissionId === sub.submissionId);
+    assert.equal(stored.proposedData.name, "Typo Cave");
+    assert.equal(stored.caveName, "Typo Cave");
+    assert.equal(stored.proposedData.notAField, undefined);
+    assert.equal(stored.status, "pending");
+    assert.equal(stored.submittedBy, "member1");
+    assert.equal(stored.revision, 1);
+    assert.ok(stored.editedAt);
+  });
+
+  test("the submitter can delete it before review", async () => {
+    const m1 = await login("member1", MEMBER_PASSWORD);
+    const sub = await submitNewCave(m1, "Changed My Mind Cave");
+    const res = await request(app).delete(`/api/my-submissions/${sub.submissionId}`).set(auth(m1));
+    assert.equal(res.status, 200);
+    const all = JSON.parse(fs.readFileSync(process.env.SUBMISSIONS_FILE, "utf8"));
+    assert.ok(!all.some((s) => s.submissionId === sub.submissionId));
+    assert.equal((await request(app).delete(`/api/my-submissions/${sub.submissionId}`).set(auth(m1))).status, 404);
+  });
+
+  test("once reviewed it can't be changed or deleted any more", async () => {
+    const m1 = await login("member1", MEMBER_PASSWORD);
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const sub = await submitNewCave(m1, "Already Decided Cave");
+    const rej = await request(app).patch(`/api/pending-submissions/${sub.submissionId}`).set(auth(wm)).send({ status: "rejected", rejectionReason: "duplicate" });
+    assert.equal(rej.status, 200);
+    const body = { county: "AL", proposedData: { name: "Sneaky", county: "AL", lat: 29.1, lng: -82.1 } };
+    assert.equal((await request(app).put(`/api/my-submissions/${sub.submissionId}`).set(auth(m1)).send(body)).status, 409);
+    assert.equal((await request(app).delete(`/api/my-submissions/${sub.submissionId}`).set(auth(m1))).status, 409);
+    const mine = await request(app).get("/api/my-submissions").set(auth(m1));
+    const listed = mine.body.find((s) => s.submissionId === sub.submissionId);
+    assert.equal(listed.status, "rejected");
+    assert.equal(listed.rejectionReason, "duplicate");
+  });
+
+  test("a reviewer can't approve a version the member changed after they opened it", async () => {
+    const m1 = await login("member1", MEMBER_PASSWORD);
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const sub = await submitNewCave(m1, "Moving Target Cave");
+    // the reviewer opened it at revision 0; then the member corrects it
+    const put = await request(app).put(`/api/my-submissions/${sub.submissionId}`).set(auth(m1))
+      .send({ county: "AL", proposedData: { name: "Moving Target Cave Fixed", county: "AL", type: "Land Cave", lat: 29.3, lng: -82.3 } });
+    assert.equal(put.status, 200);
+    const stale = await request(app).patch(`/api/pending-submissions/${sub.submissionId}`).set(auth(wm)).send({ status: "approved", revision: 0 });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.changedByMember, true);
+    const fresh = await request(app).patch(`/api/pending-submissions/${sub.submissionId}`).set(auth(wm)).send({ status: "approved", revision: 1 });
+    assert.equal(fresh.status, 200);
+    const caves = await request(app).get("/api/cave-database").set(auth(wm));
+    const list = Array.isArray(caves.body) ? caves.body : caves.body.caves || [];
+    assert.ok(list.some((c) => c.name === "Moving Target Cave Fixed"), "the corrected version is what got approved");
+  });
+});

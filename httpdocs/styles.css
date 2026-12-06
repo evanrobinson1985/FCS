@@ -1477,3 +1477,25 @@ html[data-theme="dark"] .leaflet-container { background: #1d2328; }
 /* Cave Profile hidden in Website Management (not for webmasters) */
 body.cave-profile-hidden .cp-entry { display: none !important; }
 body.cave-profile-hidden a.cp-name-link { pointer-events: none; color: inherit; text-decoration: none; }
+
+/* ---- Edit Cave Data: a member's own submissions ---- */
+.my-submissions { border: 1px solid #c7d7e6; background: #f5f9fc; border-radius: 8px; padding: 10px 14px; margin: 0 0 14px; }
+.my-submissions h4 { margin: 0 0 4px; }
+.my-submissions .my-sub-help { margin: 0 0 8px; font-size: 13px; color: #475569; }
+.my-sub-card { border: 1px solid #d6dee6; background: #fff; border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; }
+.my-sub-card .my-sub-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.my-sub-card .my-sub-title { font-weight: 700; flex: 1 1 220px; }
+.my-sub-card .my-sub-meta { font-size: 12px; color: #64748b; margin: 2px 0 4px; }
+.my-sub-card .my-sub-badge { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #fef3c7; color: #92400e; }
+.my-sub-card .my-sub-badge.approved { background: #dcfce7; color: #166534; }
+.my-sub-card .my-sub-badge.rejected { background: #fee2e2; color: #991b1b; }
+.my-sub-card .my-sub-actions { display: flex; gap: 8px; margin-top: 6px; }
+.my-sub-card .my-sub-actions button { padding: 5px 12px; }
+.my-sub-card details summary { cursor: pointer; font-size: 13px; }
+.my-sub-card ul.submission-diff { margin: 4px 0 0; font-size: 13px; }
+.editing-submission-banner { border: 2px solid #f59e0b; background: #fffbeb; color: #78350f; border-radius: 8px; padding: 10px 14px; margin: 8px 0 12px; }
+.editing-submission-banner button { margin-left: 8px; padding: 4px 10px; }
+html[data-theme="dark"] .my-submissions { background: #17212b; border-color: #2c3e50; }
+html[data-theme="dark"] .my-submissions .my-sub-help, html[data-theme="dark"] .my-sub-card .my-sub-meta { color: #a3b3c2; }
+html[data-theme="dark"] .my-sub-card { background: #1c2833; border-color: #2c3e50; }
+html[data-theme="dark"] .editing-submission-banner { background: #3a2a06; color: #fde68a; border-color: #b45309; }

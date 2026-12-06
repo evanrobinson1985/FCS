@@ -35,7 +35,7 @@
     // ---- General ----
     // First of the general tips, so it's one of the very first a member sees
     { id: 'gen-accuracy', tab: 'any', target: '.tab[data-tab="edit-cave-tab"]', title: 'Accurate data matters',
-      text: 'The survey is only as good as its data, so give the most accurate location and details you can, and say how you know (GPS, survey, old notes). Spotted something wrong or out of date? Send a correction in Edit Cave Data: every member\'s checks build on the last, so working together makes the data more accurate over time. Don\'t worry if you send something wrong by mistake: a webmaster or admin reviews every submission first, and nothing in the database changes until it\'s approved.' },
+      text: 'The survey is only as good as its data, so give the most accurate location and details you can, and say how you know (GPS, survey, old notes). Spotted something wrong or out of date? Send a correction in Edit Cave Data: every member\'s checks build on the last, so working together makes the data more accurate over time. Don\'t worry if you send something wrong by mistake: a webmaster or admin reviews every submission first, and nothing in the database changes until it\'s approved. Until then you can still fix or delete it yourself in Edit Cave Data.' },
     { id: 'gen-settings', tab: 'any', target: '#settings-menu-btn', title: 'Your settings',
       text: 'The ⚙️ menu has your account settings: two-step login (2FA), changing your username or password, and turning these tips on or off. "Ask Clippy" is in there too.' },
     { id: 'gen-2fa', tab: 'any', target: '#twofa-status', title: 'Two-step login',
@@ -116,6 +116,8 @@
       text: 'These cards sum up the whole database: counties, cave types, hazards, geology, the discovery timeline, top contributors and more.' },
 
     // ---- Edit Cave Data ----
+    { id: 'edit-mine', tab: 'edit-cave-tab', target: '#my-submissions-section', needsTarget: true, title: 'Your submissions',
+      text: 'Everything you\'ve sent that\'s waiting for review is listed here. Made a mistake? Tap Edit to reopen it in the form, fix it and tap Update Submission, or tap Delete to take it back. Only you can do this, and only until a webmaster or admin reviews it.' },
     { id: 'edit-proposals', tab: 'edit-cave-tab', target: '#edit-cave-select',
       title: 'Suggesting changes',
       text: 'Choose a cave to correct its details, or tap New Cave to add one. Use "Select location on Interactive Map" to place it exactly. Changes are sent to the webmasters for review before they appear.' },
@@ -576,7 +578,7 @@
     let target = null;
     try { target = tip.target ? document.querySelector(tip.target) : null; } catch (err) { target = null; } // (an older browser without :has())
     if (!visible(target)) target = null;
-    if (!target && tip.needsTarget) { showing = null; markSeen(tip); showNext(); return; }
+    if (!target && tip.needsTarget) { showing = null; showNext(); return; }   // left unread for later
     if (target) {
       // Bring it on screen if it's above or below what's showing
       const r = target.getBoundingClientRect();
@@ -623,7 +625,15 @@
   }
 
   function tipsFor(tab) {
-    return TIPS.filter(t => t.tab === tab && (!t.staff || isStaff()));
+    return TIPS.filter(t => t.tab === tab && (!t.staff || isStaff()) && (!t.needsTarget || targetShown(t)));
+  }
+  // A needsTarget tip is only offered while what it's about is on the page
+  // (the Donate button, a member's own submissions...), and stays unread
+  // until then, so it isn't used up before it can be shown.
+  function targetShown(tip) {
+    let node = null;
+    try { node = tip.target ? document.querySelector(tip.target) : null; } catch (err) { node = null; }
+    return visible(node);
   }
 
   const unread = (list) => list.filter(t => !prefs.seen.includes(t.id));
