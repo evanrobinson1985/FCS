@@ -17,8 +17,11 @@
  *     // optional: map layers the user can drape over the terrain
  *     getBasemaps: () => [{ label, url: 'https://…/{z}/{y}/{x}', options: { maxNativeZoom }, active }]
  *   });
+ *     // optional: Water Scan results to drape over the terrain
+ *     getWater: () => ({ lines: [{ latlngs: [[lat, lng], ...], order }], areas: [{ latlngs }] })
+ *   });
  *   // or directly:
- *   Terrain3D.open({ bounds: { n, s, e, w }, markers: [...] });
+ *   Terrain3D.open({ bounds: { n, s, e, w }, markers: [...], water: {...} });
  */
 (function () {
   'use strict';
@@ -264,6 +267,7 @@
               </select></label>
             <label data-names-row style="display:block;"><input data-names type="checkbox" checked> Show cave names</label>
             <label data-sinks-row style="display:none;"><input data-sinks type="checkbox" checked> Show possible sinkholes (Sink Scan)</label>
+            <label data-water-row style="display:none;"><input data-water type="checkbox" checked> Show streams, lakes and ponds (Water Scan)</label>
             <div data-heat-row>
               <label style="display:block;"><input data-heat-on type="checkbox"> Heatmap</label>
               <label style="display:block;">Heatmap opacity
@@ -356,11 +360,13 @@
         setTimeout(() => {
           if (closed) return;
           try {
-            renderer = startRenderer(overlay, q, grid, markers, opts.basemaps || [], abort.signal);
+            renderer = startRenderer(overlay, q, grid, markers, opts.basemaps || [], abort.signal, opts.water);
             // opts.summary: what the pins are, when they aren't all caves (e.g. sinkhole scan results)
             const sinks = markers.filter(m => m.kind === 'sinkhole').length;
-            const what = opts.summary || `Showing ${markers.length - sinks} cave(s)` +
-              (sinks ? ` and ${sinks} possible sinkhole(s) from your Sink Scan (red, numbered as in the scan list).` : '.');
+            const nWater = opts.water ? (opts.water.lines || []).length + (opts.water.areas || []).length : 0;
+            const what = (opts.summary || `Showing ${markers.length - sinks} cave(s)` +
+              (sinks ? ` and ${sinks} possible sinkhole(s) from your Sink Scan (red, numbered as in the scan list).` : '.')) +
+              (nWater ? ' Water Scan streams, lakes and ponds are drawn in blue.' : '');
             status.textContent = plan.res > 10
               ? `${what} This is a large area, so detail is coarse. Zoom in or draw a smaller box for up to 1 m detail.`
               : what;
@@ -379,7 +385,7 @@
   }
 
   // Builds the mesh, textures and markers and runs the render loop.
-  function startRenderer(overlay, q, g, markers, basemaps, signal) {
+  function startRenderer(overlay, q, g, markers, basemaps, signal, water) {
     const canvas = q('canvas');
     const gl = canvas.getContext('webgl', { antialias: true });
     if (!gl) throw new Error('WebGL is not available in this browser (or too many 3D views are open)');
@@ -641,6 +647,47 @@
     }
     const texHeat = mkTex(buildHeatCanvas());
 
+    // ---- Water Scan results: stream lines and water polygons drawn into a
+    // texture draped over the terrain (like the heatmap), so they follow the
+    // ground exactly at any exaggeration. Transparent where there's no water.
+    const waterLines = (water && water.lines) || [], waterAreas = (water && water.areas) || [];
+    const hasWater = waterLines.length + waterAreas.length > 0;
+    function buildWaterCanvas() {
+      const long = Math.min(2048, maxTex);
+      const WW = sizeX >= sizeZ ? pot(long) : pot(long * sizeX / sizeZ);
+      const WH = sizeX >= sizeZ ? pot(long * sizeZ / sizeX) : pot(long);
+      const canvas = document.createElement('canvas');
+      canvas.width = WW; canvas.height = WH;
+      if (!hasWater) return canvas;
+      const ctx = canvas.getContext('2d');
+      const px = (ll) => [(ll[1] - rb.w) / (rb.e - rb.w) * WW, (rb.n - ll[0]) / (rb.n - rb.s) * WH];
+      const trace = (lls, close) => {
+        ctx.beginPath();
+        lls.forEach((ll, i) => { const [x, y] = px(ll); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+        if (close) ctx.closePath();
+      };
+      const k = Math.max(WW, WH) / 1024;
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      for (const a of waterAreas) {
+        if (!a.latlngs || a.latlngs.length < 3) continue;
+        trace(a.latlngs, true);
+        ctx.fillStyle = 'rgba(56,189,248,0.8)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(3,105,161,1)'; ctx.lineWidth = 1.5 * k; ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(29,78,216,1)';
+      for (const l of waterLines.slice().sort((a, b2) => (a.order || 1) - (b2.order || 1))) {
+        if (!l.latlngs || l.latlngs.length < 2) continue;
+        trace(l.latlngs, false);
+        ctx.lineWidth = Math.min(7, 1.2 + 0.9 * ((l.order || 1) - 1)) * k;
+        ctx.stroke();
+      }
+      return canvas;
+    }
+    // premultiplied, so the mipmaps don't darken the edges of the lines (the shader divides it back out)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    const texWater = mkTex(buildWaterCanvas());
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+
     // Cave-name labels (the MAX_LABELS pins nearest the middle of the box)
     const labelLayer = q('[data-labels]');
     const labeled = pins.filter(p => p.label).sort((a, b2) => Math.hypot(a.x, a.z) - Math.hypot(b2.x, b2.z)).slice(0, MAX_LABELS);
@@ -652,6 +699,8 @@
     if (!labeled.some(p => !p.sink)) q('[data-names-row]').style.display = 'none';
     const sinksBox = q('[data-sinks]');
     if (pins.some(p => p.sink)) q('[data-sinks-row]').style.display = 'block';
+    const waterBox = q('[data-water]');
+    if (hasWater) q('[data-water-row]').style.display = 'block';
 
     // Contour elevation labels - built on demand (contour turned on, or its
     // interval changed), not every frame; only their screen projection is
@@ -691,10 +740,10 @@
       }`;
     const fs = `${derivExt ? '#extension GL_OES_standard_derivatives : enable\n' : ''}precision mediump float;
       varying vec2 v_uv; varying float v_dist; varying float v_elevFt;
-      uniform sampler2D u_nrm; uniform sampler2D u_alb; uniform sampler2D u_heat;
+      uniform sampler2D u_nrm; uniform sampler2D u_alb; uniform sampler2D u_heat; uniform sampler2D u_water;
       uniform vec3 u_sun; uniform float u_nScale; uniform float u_flat; uniform vec3 u_flatColor; uniform float u_fogFar; uniform float u_img;
       uniform float u_contourOn; uniform float u_contourInterval; uniform vec3 u_contourColor;
-      uniform float u_heatOn; uniform float u_heatOpacity;
+      uniform float u_heatOn; uniform float u_heatOpacity; uniform float u_waterOn;
       void main() {
         if (u_flat > 0.5) { gl_FragColor = vec4(u_flatColor, 1.0); return; }
         vec3 n = texture2D(u_nrm, v_uv).xyz * 2.0 - 1.0;
@@ -713,6 +762,10 @@
         if (u_heatOn > 0.5) {
           vec4 heat = texture2D(u_heat, v_uv);
           c = mix(c, heat.rgb, heat.a * u_heatOpacity);
+        }
+        if (u_waterOn > 0.5) {
+          vec4 wtr = texture2D(u_water, v_uv);
+          c = mix(c, wtr.rgb / max(wtr.a, 0.001), wtr.a);
         }
         if (u_contourOn > 0.5) {
           float m = mod(v_elevFt, u_contourInterval);
@@ -738,8 +791,8 @@
     const uMvp = uni('u_mvp'), uZ = uni('u_zScale'), uNScale = uni('u_nScale'), uEye = uni('u_eye'), uSun = uni('u_sun'),
       uFlat = uni('u_flat'), uFlatColor = uni('u_flatColor'), uFog = uni('u_fogFar'), uPt = uni('u_pointSize'), uImg = uni('u_img'),
       uMinZ = uni('u_minZ'), uContourOn = uni('u_contourOn'), uContourInterval = uni('u_contourInterval'), uContourColor = uni('u_contourColor'),
-      uHeatOn = uni('u_heatOn'), uHeatOpacity = uni('u_heatOpacity');
-    gl.uniform1i(uni('u_nrm'), 0); gl.uniform1i(uni('u_alb'), 1); gl.uniform1i(uni('u_heat'), 2);
+      uHeatOn = uni('u_heatOn'), uHeatOpacity = uni('u_heatOpacity'), uWaterOn = uni('u_waterOn');
+    gl.uniform1i(uni('u_nrm'), 0); gl.uniform1i(uni('u_alb'), 1); gl.uniform1i(uni('u_heat'), 2); gl.uniform1i(uni('u_water'), 3);
     gl.uniform1f(uMinZ, minZ);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0.55, 0.62, 0.72, 1); // hazy sky, matching the fog
@@ -1088,12 +1141,14 @@
       gl.uniform3fv(uContourColor, CONTOUR_COLOR);
       gl.uniform1f(uHeatOn, heatOn ? 1 : 0);
       gl.uniform1f(uHeatOpacity, heatOpacityVal);
+      gl.uniform1f(uWaterOn, hasWater && waterBox.checked ? 1 : 0);
 
       // Terrain
       gl.uniform1f(uFlat, 0); gl.uniform1f(uPt, 1);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texNrm);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, useImg && texImg ? texImg : texAlb);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texHeat);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texWater);
       gl.uniform1f(uImg, useImg && texImg ? 1 : 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, bPos); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, bUv); gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
@@ -1167,6 +1222,7 @@
     if (typeof L === 'undefined' || !map) return null;
     const getMarkers = (options && options.getMarkers) || (() => []);
     const getBasemaps = (options && options.getBasemaps) || (() => []);
+    const getWater = (options && options.getWater) || (() => null);
     let menu = null, drawing = null, boxLayer = null;
 
     function boundsOf(llb) {
@@ -1175,7 +1231,9 @@
     function clearBox() { if (boxLayer) { map.removeLayer(boxLayer); boxLayer = null; } }
     function launch(llb) {
       hideMenu();
-      open({ bounds: boundsOf(llb), markers: getMarkers(), basemaps: getBasemaps(), onClose: clearBox });
+      let water = null;
+      try { water = getWater(); } catch (_) { water = null; }
+      open({ bounds: boundsOf(llb), markers: getMarkers(), basemaps: getBasemaps(), water, onClose: clearBox });
     }
 
     // The site stylesheet styles every <button> (white text etc.), so the

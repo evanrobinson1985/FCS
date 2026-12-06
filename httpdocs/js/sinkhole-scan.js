@@ -508,6 +508,7 @@
     const getCaves = (options && options.getCaves) || (() => []);
     const getMarkers = (options && options.getMarkers) || (() => []);   // what the map shows, for the 3D view
     const getBasemaps = (options && options.getBasemaps) || (() => []);
+    const getWater = (options && options.getWater) || (() => null);   // Water Scan results, for the 3D view
     // the results filter; kept between scans (and in this browser) so it's set the way you like it
     // (min/max in feet; Infinity = no upper limit, saved as null)
     let filter = { depthMin: 2, depthMax: Infinity, widthMin: 15, widthMax: Infinity, skipDitches: true, skipStraight: true, skipRoads: true };
@@ -958,7 +959,9 @@
       const b = results.bounds;
       markers = markers.filter((m) => m.lat <= b.n && m.lat >= b.s && m.lng <= b.e && m.lng >= b.w);
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-      Terrain3D.open({ bounds: b, markers: pins3d.concat(markers), basemaps: getBasemaps(),
+      let water = null;
+      try { water = getWater(); } catch (_) { water = null; }
+      Terrain3D.open({ bounds: b, markers: pins3d.concat(markers), basemaps: getBasemaps(), water,
         summary: `Showing ${plural(pins3d.length, 'possible sinkhole', 'possible sinkholes')} (red, numbered as in the scan list) and ${plural(markers.length, 'cave', 'caves')}.` +
           (results.shown.length > pins3d.length ? ` Only the ${pins3d.length} deepest are pinned.` : '') });
     }

@@ -639,8 +639,11 @@
   const lineWeight = (order) => Math.min(7, 1.2 + 0.9 * (order - 1));
 
   // ---------- the map control ----------
-  function attachControl(map) {
+  // options (all optional): getMarkers() - pins for the 3D view (caves, Sink Scan results); getBasemaps()
+  function attachControl(map, options) {
     if (typeof L === 'undefined' || !map || !window.Terrain3D || !Terrain3D.elevation) return null;
+    const getMarkers = (options && options.getMarkers) || (() => []);
+    const getBasemaps = (options && options.getBasemaps) || (() => []);
     const E = Terrain3D.elevation;
     let size = DEFAULT_SIZE;
     try { const s = localStorage.getItem('waterscan-size'); if (STREAM_SIZES.some((z) => z.key === s)) size = s; } catch (_) { /* ignore */ }
@@ -871,6 +874,12 @@
       bShp.addEventListener('click', exportShapefiles);
       bGeo.addEventListener('click', exportGeoJson);
       actions.appendChild(bShp); actions.appendChild(bGeo);
+      if (Terrain3D.open) {
+        const b3d = el('button', null, 'View in 3D'); b3d.type = 'button'; b3d.className = 'ws-btn';
+        b3d.title = 'Open the scanned area in the 3D view, with the streams and water drawn on the terrain';
+        b3d.addEventListener('click', view3D);
+        actions.appendChild(b3d);
+      }
       ui.body.appendChild(actions);
       ui.body.appendChild(el('div', 'font-size:11px;color:#64748b;margin-bottom:6px;',
         'Streams are where water would flow on the bare ground. Each stream is one line from its source to where it joins a bigger stream, enters open water, or ends in a sink (a closed depression at least 3 ft deep). Lines near the edge of the scan only count the land inside it.'));
@@ -895,6 +904,23 @@
         list.appendChild(row);
       }
       ui.body.appendChild(list);
+    }
+
+    // The results for the 3D view (Terrain3D draws them on the terrain)
+    function water3D() {
+      if (!results) return null;
+      return {
+        lines: results.lines.map((l) => ({ latlngs: l.latlngs, order: l.order })),
+        areas: results.areas.map((a) => ({ latlngs: a.latlngs })),
+      };
+    }
+    function view3D() {
+      if (!results) return;
+      const b = results.bounds;
+      let markers = [];
+      try { markers = getMarkers() || []; } catch (_) { markers = []; }
+      markers = markers.filter((m) => m.lat <= b.n && m.lat >= b.s && m.lng <= b.e && m.lng >= b.w);
+      Terrain3D.open({ bounds: b, markers, basemaps: getBasemaps(), water: water3D() });
     }
 
     function stamp() { return new Date().toISOString().slice(0, 10); }
@@ -936,7 +962,7 @@
     const control = new Control();
     map.addControl(control);
     map.on('click', hideMenu);
-    return { control, clear: clearResults, results: () => results };
+    return { control, clear: clearResults, results: () => results, water3D };
   }
 
   window.WaterScan = { attachControl, analyze: analyzeWater, shapefileZip, writeShp, writeDbf, zip, crc32, shapefileRing, STREAM_SIZES };

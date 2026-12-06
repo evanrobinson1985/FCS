@@ -1390,10 +1390,10 @@
 <script src="/js/vendor/georaster-layer-for-leaflet-3.7.0/georaster-layer-for-leaflet.min.js"></script>
 <script src="/js/vendor/shpjs-4.0.4/shp.min.js"></script>
 <!-- 3D terrain view (Interactive Map "3D" button); needs geotiff.js above -->
-<script src="js/terrain3d.js?v=14"></script>
+<script src="js/terrain3d.js?v=15"></script>
 <!-- "Sink Scan" button on the Interactive Map: finds possible sinkholes in LiDAR elevation (needs terrain3d.js) -->
-<script src="js/sinkhole-scan.js?v=11"></script>
-<script src="js/water-scan.js?v=3"></script>
+<script src="js/sinkhole-scan.js?v=12"></script>
+<script src="js/water-scan.js?v=4"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
@@ -2307,7 +2307,8 @@
         // whole map view or a box the user drags, with the caves currently
         // shown on the map (after filters) as coloured pins.
         // (and, while a Sink Scan's results are open, its possible sinkholes too)
-        var sinkScan = null;
+        var sinkScan = null, waterScan = null;
+        function water3D() { return waterScan && waterScan.water3D ? waterScan.water3D() : null; }
         function caveMarkers3D() {
           const out = [];
           if (!cavesLayer) return out;
@@ -2323,6 +2324,8 @@
             getMarkers: function() {
               return caveMarkers3D().concat(sinkScan && sinkScan.pins ? sinkScan.pins() : []);
             },
+            // Water Scan's streams, lakes and ponds, drawn on the terrain
+            getWater: water3D,
             // Basemaps that can be draped over the 3D terrain
             getBasemaps: function() {
               return [['Satellite Imagery', satelliteLayer], ['USGS Topo Map', topoLayer], ['USGS DEM Hillshade', hillshadeLayer], ['Street Map', osmLayer]]
@@ -2341,6 +2344,7 @@
             // "View in 3D" shows the same cave pins and basemaps as the map's own 3D button
             // (the scan adds its own results)
             getMarkers: caveMarkers3D,
+            getWater: water3D,
             getBasemaps: function() { return terrainOptions ? terrainOptions.getBasemaps() : []; },
             getCaves: function() {
               var out = [];
@@ -2357,7 +2361,11 @@
         }
         // Water scan (streams, rivers, lakes, ponds from the LiDAR DEM). Added right after Sink Scan,
         // so its button sits directly under the Sink Scan button.
-        if (window.WaterScan) WaterScan.attachControl(map);
+        // Its "View in 3D" shows the caves and any Sink Scan results too.
+        if (window.WaterScan) waterScan = WaterScan.attachControl(map, {
+          getMarkers: function() { return terrainOptions ? terrainOptions.getMarkers() : caveMarkers3D(); },
+          getBasemaps: function() { return terrainOptions ? terrainOptions.getBasemaps() : []; }
+        });
 
         // Create a custom location control
         const locationControl = L.Control.extend({
