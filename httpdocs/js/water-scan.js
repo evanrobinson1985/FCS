@@ -55,7 +55,8 @@
     const minCatchCells = Math.max(4, opts.minCatchM2 / cellArea);
     const minWaterCells = Math.max(6, (opts.minWaterM2 || 150) / cellArea);
     const FLAT_SLOPE = opts.flatSlope != null ? opts.flatSlope : 0.0005;   // rise/run: 0.05 %
-    const SINK_DEPTH = opts.sinkDepthM != null ? opts.sinkDepthM : 0.3;     // deeper than this: a closed depression
+    const SINK_DEPTH = opts.sinkDepthM != null ? opts.sinkDepthM : 1.0;     // a real sink: at least this deep (m)...
+    const SINK_AREA = opts.sinkAreaM2 != null ? opts.sinkAreaM2 : 100;     // ...and this big (m2)
     const dx = [-1, 0, 1, -1, 1, -1, 0, 1], dy = [-1, -1, -1, 0, 0, 1, 1, 1];
     const valid = (i) => dem[i] >= ND;
 
@@ -169,17 +170,43 @@
     }
 
     // ---- 4: streams ----
-    // A stream cell: a big enough catchment, not in open water, and not ponded in a closed
-    // depression (water there would collect, not flow - in karst, the stream has sunk).
+    // Closed depressions: the filled DEM sits above the ground there. Most are tiny - LiDAR
+    // noise, a log, a road fill over a culvert - and water flows on through them, so the
+    // stream carries on. Only a real sink (at least SINK_DEPTH deep and SINK_AREA in size)
+    // ends a stream: water collects there (in Florida's karst, the stream sinks underground).
+    const sinkCell = new Uint8Array(N);
+    {
+      const seen = new Uint8Array(N), q = new Int32Array(N), members = [];
+      for (let s = 0; s < N; s++) {
+        if (seen[s] || parent[s] === -2 || filled[s] - dem[s] <= 0.02) continue;
+        let qh = 0, qt = 0, deepest = 0;
+        q[qt++] = s; seen[s] = 1; members.length = 0;
+        while (qh < qt) {
+          const c = q[qh++], cx = c % W, cy = (c / W) | 0;
+          members.push(c);
+          const dep = filled[c] - dem[c]; if (dep > deepest) deepest = dep;
+          for (let k = 0; k < 8; k++) {
+            const nx = cx + dx[k], ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (seen[n] || parent[n] === -2 || filled[n] - dem[n] <= 0.02) continue;
+            seen[n] = 1; q[qt++] = n;
+          }
+        }
+        if (deepest >= SINK_DEPTH && members.length * cellArea >= SINK_AREA) for (const c of members) sinkCell[c] = 1;
+      }
+    }
+    // A stream cell: a big enough catchment, not in open water, not in a real sink.
     const chan = new Uint8Array(N);
     for (let i = 0; i < N; i++) {
-      if (parent[i] === -2 || water[i] || acc[i] < minCatchCells) continue;
-      if (filled[i] - dem[i] > SINK_DEPTH) continue;
+      if (parent[i] === -2 || water[i] || sinkCell[i] || acc[i] < minCatchCells) continue;
       chan[i] = 1;
     }
-    // how many stream cells flow into each, and the Strahler order (upstream first)
+    // how many stream cells flow into each, the Strahler order (upstream first), and each
+    // cell's main upstream branch (the one draining the most land)
     const inflow = new Uint8Array(N);
     const strahler = new Uint8Array(N), maxIn = new Uint8Array(N), nMax = new Uint8Array(N);
+    const mainUp = new Int32Array(N).fill(-1);
     for (let k = nOrd - 1; k >= 0; k--) {
       const c = order[k];
       if (!chan[c]) continue;
@@ -189,25 +216,28 @@
       if (p >= 0 && chan[p]) {
         if (inflow[p] < 255) inflow[p]++;
         if (s > maxIn[p]) { maxIn[p] = s; nMax[p] = 1; } else if (s === maxIn[p] && nMax[p] < 255) nMax[p]++;
+        if (mainUp[p] < 0 || acc[c] > acc[mainUp[p]]) mainUp[p] = c;
       }
     }
-    // lines from each source or junction down to the next junction (or where the stream ends)
+    // One line per stream, from its source down to where it joins a bigger stream (it is not
+    // that stream's main branch), or ends in a lake, a sink, or at the scan's edge. Each
+    // stream cell belongs to exactly one line, so a creek is one feature, not many pieces.
     const lines = [];
     for (let k = 0; k < nOrd && lines.length < opts.maxLines; k++) {
       const s = order[k];
-      if (!chan[s] || inflow[s] === 1) continue;
+      if (!chan[s] || inflow[s] !== 0) continue;
       const pts = [s];
-      let c = s, last = s;
+      let c = s, last = s, ends = 'edge';
       for (;;) {
         const p = parent[c];
         if (p < 0) break;
-        if (!chan[p]) { pts.push(p); break; }      // into a lake, a sink, or the scan's edge
-        pts.push(p); last = p;
-        if (inflow[p] !== 1) break;                // a junction: the next line starts here
-        c = p;
+        if (!chan[p]) { pts.push(p); ends = water[p] ? 'water' : sinkCell[p] ? 'sink' : 'edge'; break; }
+        pts.push(p);
+        if (mainUp[p] !== c) { ends = 'joins'; break; }   // a tributary: it ends where it joins
+        last = p; c = p;
       }
       if (pts.length < 2) continue;
-      lines.push({ cells: pts, order: strahler[s], catchCells: acc[last], head: inflow[s] === 0 });
+      lines.push({ cells: pts, order: strahler[last], catchCells: acc[last], head: true, ends });
     }
 
     // ---- outlines and shapes ----
@@ -273,7 +303,7 @@
       for (let i = 1; i < raw.length; i++) len += Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]);
       const lengthM = len * res;
       if (ln.head && lengthM < 3 * res) continue;   // a stub where the threshold is only just reached
-      outLines.push({ pts: simplify(smooth(raw), 0.45), order: ln.order, catchM2: ln.catchCells * cellArea, lengthM });
+      outLines.push({ pts: simplify(smooth(raw), 0.45), order: ln.order, catchM2: ln.catchCells * cellArea, lengthM, ends: ln.ends });
     }
 
     const outAreas = [];
@@ -447,6 +477,7 @@
     { name: 'ID', type: 'N', len: 8 }, { name: 'KIND', type: 'C', len: 12 }, { name: 'ORDER', type: 'N', len: 3 },
     { name: 'CATCH_KM2', type: 'N', len: 12, dec: 3 }, { name: 'CATCH_AC', type: 'N', len: 12, dec: 1 },
     { name: 'LENGTH_M', type: 'N', len: 10, dec: 1 }, { name: 'LENGTH_FT', type: 'N', len: 10, dec: 0 },
+    { name: 'ENDS', type: 'C', len: 16 },
     { name: 'SOURCE', type: 'C', len: 40 },
   ];
   const AREA_FIELDS = [
@@ -455,9 +486,10 @@
     { name: 'PERIM_M', type: 'N', len: 12, dec: 1 }, { name: 'WATER_EL_M', type: 'N', len: 9, dec: 2 },
     { name: 'WATER_EL_F', type: 'N', len: 9, dec: 1 }, { name: 'SOURCE', type: 'C', len: 40 },
   ];
+  const ENDS_TEXT = { joins: 'joins stream', water: 'enters water', sink: 'sinks', edge: 'leaves scan' };
   const SOURCE = 'USGS 3DEP LiDAR DEM - FCKS Water Scan';
   function lineRow(l) {
-    return [l.id, l.kind, l.order, l.catchM2 / 1e6, l.catchM2 / 4046.86, l.lengthM, l.lengthM * FT, SOURCE];
+    return [l.id, l.kind, l.order, l.catchM2 / 1e6, l.catchM2 / 4046.86, l.lengthM, l.lengthM * FT, ENDS_TEXT[l.ends] || '', SOURCE];
   }
   function areaRow(a) {
     return [a.id, a.kind, a.areaM2, a.areaM2 / 4046.86, a.perimM, a.levelM, a.levelM * FT, SOURCE];
@@ -664,7 +696,7 @@
       abort = null;
       const gb = grid.bounds, W = grid.w, H = grid.h;
       const toLL = (x, y) => [gb.n - (y + 0.5) * (gb.n - gb.s) / H, gb.w + (x + 0.5) * (gb.e - gb.w) / W];
-      const lines = r.lines.map((l, i) => ({ id: i + 1, kind: lineKind(l.catchM2), order: l.order, catchM2: l.catchM2, lengthM: l.lengthM, latlngs: l.pts.map(([x, y]) => toLL(x, y)) }));
+      const lines = r.lines.map((l, i) => ({ id: i + 1, kind: lineKind(l.catchM2), order: l.order, catchM2: l.catchM2, lengthM: l.lengthM, ends: l.ends, latlngs: l.pts.map(([x, y]) => toLL(x, y)) }));
       const areas = r.areas.map((a, i) => ({
         id: i + 1, kind: areaKind(a), areaM2: a.areaM2, perimM: a.perimM, levelM: a.levelM,
         latlngs: a.ring.map(([x, y]) => toLL(x, y)), center: toLL(a.cx, a.cy),
@@ -697,7 +729,7 @@
       box.appendChild(el('div', 'font-weight:700;margin-bottom:3px;', `${kind} #${f.id}`));
       const rows = isArea
         ? [['Area', fmtArea(f.areaM2)], ['Shoreline', fmtLen(f.perimM)], ['Water level', `${(f.levelM * FT).toFixed(1)} ft (${f.levelM.toFixed(2)} m)`]]
-        : [['Length', fmtLen(f.lengthM)], ['Stream order', `${f.order} (Strahler)`], ['Drains', fmtArea(f.catchM2) + ' upstream (in the scan)']];
+        : [['Length', fmtLen(f.lengthM)], ['Stream order', `${f.order} (Strahler)`], ['Drains', fmtArea(f.catchM2) + ' upstream (in the scan)'], ['Ends', { joins: 'joins a bigger stream', water: 'flows into a lake, pond or river', sink: 'in a closed depression (a sink)', edge: 'at the edge of the scan' }[f.ends] || '-']];
       for (const [k, v] of rows) box.appendChild(el('div', null, `${k}: ${v}`));
       box.appendChild(el('div', 'font-size:11px;color:#64748b;margin-top:4px;', 'Found by Water Scan in USGS LiDAR. Check on the ground or the imagery.'));
       return box;
@@ -730,7 +762,7 @@
       actions.appendChild(bShp); actions.appendChild(bGeo);
       ui.body.appendChild(actions);
       ui.body.appendChild(el('div', 'font-size:11px;color:#64748b;margin-bottom:6px;',
-        'Streams are where water would flow on the bare ground; a stream that ends at a closed depression is one that sinks (or ponds). Lines near the edge of the scan only count the land inside it.'));
+        'Streams are where water would flow on the bare ground. Each stream is one line from its source to where it joins a bigger stream, enters open water, or ends in a sink (a closed depression at least 3 ft deep). Lines near the edge of the scan only count the land inside it.'));
       // the biggest water bodies, then the biggest streams
       const list = el('div');
       const bigAreas = areas.slice().sort((a, b) => b.areaM2 - a.areaM2).slice(0, MAX_LISTED);
@@ -765,7 +797,8 @@
         `Smallest stream: ${results.size.label}`,
         '',
         'water_streams (PolyLine): fill (Priority-Flood), D8 flow direction, flow accumulation,',
-        '  streams where the catchment passes the threshold, ending at open water or closed depressions.',
+        '  streams where the catchment passes the threshold. One line per stream, from its source to where it',
+        '  joins a bigger stream (ENDS), enters open water, or ends in a sink (a closed depression 1 m+ deep).',
         '  ORDER = Strahler stream order; CATCH = land draining to the line (inside the scan area only).',
         'water_bodies (Polygon): the level, zero-slope water surfaces of the hydro-flattened DEM.',
         '  WATER_EL = water surface elevation (NAVD 88).',
