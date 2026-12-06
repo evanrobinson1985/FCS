@@ -265,7 +265,7 @@
      this site, and so the page's CSP form-action rule doesn't apply. -->
 <div class="donate-container">
 <button type="button" class="donate-btn theme-toggle-btn" data-theme-toggle aria-pressed="false">&#127769; Dark</button>
-<a class="donate-btn" id="donate-link" style="display: none;" href="https://www.paypal.com/donate/?business=Floridacavesurvey%40gmail.com&amp;item_name=Donation+to+the+Florida+Cave+and+Karst+Survey&amp;currency_code=USD" target="_blank" rel="noopener noreferrer" title="Donate to the Florida Cave and Karst Survey with PayPal (opens in a new tab)">&#10084; Donate</a>
+<a class="donate-btn" id="donate-link" style="display: none;" href="#" target="_blank" rel="noopener noreferrer" title="Donate to the Florida Cave and Karst Survey with PayPal (opens in a new tab)">&#10084; Donate</a>
 </div>
 </div>
 </div>
@@ -5174,11 +5174,32 @@ function loadFcsDatabaseTable() {
       }
     }
 
-    // The Donate button starts hidden and is shown unless a webmaster has
-    // turned it off (Website Management > Donate Button)
+    // The Donate button starts hidden and is shown, with the PayPal link set
+    // in Website Management, unless a webmaster has turned it off
     function applyDonateVisibility(status) {
       const link = document.getElementById('donate-link');
-      if (link && status) link.style.display = status.donateHidden ? 'none' : '';
+      if (!link || !status) return;
+      const url = /^https:\/\/(www\.)?paypal\.(com|me)\//.test(status.donateUrl || '') ? status.donateUrl : null;
+      if (url) link.href = url;
+      link.style.display = status.donateHidden || !url ? 'none' : '';
+    }
+
+    // Website Management: the links the PayPal setting makes, to try them
+    function renderPaypalPreview(cfg) {
+      const box = document.getElementById('paypal-preview');
+      if (!box || !cfg) return;
+      box.textContent = '';
+      const add = (label, url) => {
+        if (!/^https:\/\/(www\.)?paypal\.(com|me)\//.test(url || '')) return;
+        const a = document.createElement('a');
+        a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.textContent = label;
+        box.appendChild(a);
+        box.appendChild(document.createTextNode('  '));
+      };
+      box.appendChild(document.createTextNode('Try them: '));
+      add('Donate link \u2197', cfg.donateUrl);
+      add('A dues payment link \u2197', cfg.duesExampleUrl);
     }
 
     // Fetches the current site status. Always renders the top banner;
@@ -5719,6 +5740,9 @@ function loadFcsDatabaseTable() {
 
       const donateToggle = document.getElementById('donate-hidden-toggle');
       if (donateToggle) donateToggle.checked = !!status.donateHidden;
+      const paypalInput = document.getElementById('paypal-account-input');
+      if (paypalInput && typeof status.paypalAccount === 'string') paypalInput.value = status.paypalAccount;
+      renderPaypalPreview(status);
 
       const largeFilesToggle = document.getElementById('large-files-disabled-toggle');
       const largeFilesMessageInput = document.getElementById('large-files-message-input');
@@ -5809,17 +5833,21 @@ function loadFcsDatabaseTable() {
     async function saveDonateSettings() {
       const statusEl = document.getElementById('donate-save-status');
       const donateHidden = document.getElementById('donate-hidden-toggle').checked;
+      const paypalAccount = document.getElementById('paypal-account-input').value.trim();
       try {
         const response = await fetch('/api/site-config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ donateHidden }),
+          body: JSON.stringify({ donateHidden, paypalAccount }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Save failed');
         applyDonateVisibility(result);
+        renderPaypalPreview(result);
+        document.getElementById('paypal-account-input').value = result.paypalAccount || paypalAccount;
         if (statusEl) {
-          statusEl.textContent = donateHidden ? 'Saved. The Donate button is now hidden for everyone.' : 'Saved. The Donate button is showing again.';
+          statusEl.textContent = 'Saved. Donations and dues now go to ' + (result.paypalAccount || paypalAccount) +
+            (donateHidden ? ', and the Donate button is hidden.' : '.');
           statusEl.style.color = 'green';
         }
       } catch (error) {

@@ -66,6 +66,25 @@ describe("dues rules", () => {
     assert.match(url.searchParams.get("item_name"), /caver1/);
   });
 
+  test("the PayPal account can be an email, a paypal.me page or a paypal.com link - nothing else", () => {
+    const byEmail = new URL(dues.paypalDuesLink(15, "caver1", "treasurer@example.org"));
+    assert.equal(byEmail.searchParams.get("business"), "treasurer@example.org");
+    assert.equal(new URL(dues.paypalDonateLink("treasurer@example.org")).searchParams.get("business"), "treasurer@example.org");
+    assert.equal(dues.paypalDuesLink(15, "caver1", "https://paypal.me/FloridaCaves"), "https://paypal.me/FloridaCaves/15.00");
+    assert.equal(dues.paypalDonateLink("https://paypal.me/FloridaCaves"), "https://paypal.me/FloridaCaves");
+    const hosted = "https://www.paypal.com/donate/?hosted_button_id=ABC123";
+    assert.equal(dues.paypalDuesLink(15, "caver1", hosted), hosted);
+    assert.equal(dues.paypalDonateLink(hosted), hosted);
+    // the dues reminder emails use it too
+    const status = { expires: "2026-12-31", daysLeft: 10 };
+    assert.match(dues.reminderEmail({ username: "caver1" }, status, 15, "https://x", "treasurer@example.org").text, /business=treasurer%40example\.org/);
+    assert.match(dues.overdueEmail({ username: "caver1" }, status, 15, "https://x", "https://paypal.me/FloridaCaves").text, /paypal\.me\/FloridaCaves\/15\.00/);
+    for (const bad of ["", "not an email", "http://paypal.me/x", "https://evil.example/paypal.com", "https://paypal.com.evil.example/",
+      "javascript:alert(1)", "https://user:pw@www.paypal.com/", "https://www.paypal.com:8443/donate"]) {
+      assert.ok(dues.checkPaypalAccount(bad).error, bad);
+    }
+  });
+
   test("rejects impossible dates", () => {
     assert.equal(dues.isValidDate("2026-02-30"), false);
     assert.equal(dues.isValidDate("2026-13-01"), false);

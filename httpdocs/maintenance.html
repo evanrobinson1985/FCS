@@ -41,7 +41,7 @@
     <div class="donate-section" id="donate-section" style="margin-top: 25px; text-align: center; display: none;">
       <h2 style="margin-bottom: 8px;">Support the Florida Cave and Karst Survey</h2>
       <p style="margin: 0 0 14px;">Your donation helps us document, study and protect Florida's caves.</p>
-      <a href="https://www.paypal.com/donate/?business=Floridacavesurvey%40gmail.com&amp;item_name=Donation+to+the+Florida+Cave+and+Karst+Survey&amp;currency_code=USD" target="_blank" rel="noopener noreferrer"
+      <a id="donate-link" href="#" target="_blank" rel="noopener noreferrer"
          style="display: inline-block; color: var(--secondary-color, #4b86b4); font-weight: 600; font-size: 0.9rem; padding: 6px 16px; border: 1px solid currentColor; border-radius: 16px; text-decoration: none;">&#10084; Donate with PayPal</a>
     </div>
 
@@ -138,7 +138,11 @@
     .then(function (res) { return res.json(); })
     .then(function (status) {
       // The Donate section shows unless a webmaster has hidden the button
-      if (status && !status.donateHidden) document.getElementById('donate-section').style.display = '';
+      // (with the PayPal link set in Website Management)
+      if (status && !status.donateHidden && /^https:\/\/(www\.)?paypal\.(com|me)\//.test(status.donateUrl || '')) {
+        document.getElementById('donate-link').href = status.donateUrl;
+        document.getElementById('donate-section').style.display = '';
+      }
       if (status && status.maintenanceMessage) {
         var el = document.getElementById('maintenance-message');
         el.innerHTML = '';

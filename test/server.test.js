@@ -4294,6 +4294,25 @@ describe("Donate button switch", () => {
     }
     assert.equal((await request(app).get("/api/site-status")).body.donateHidden, false);
   });
+  test("a webmaster can change the PayPal account: the Donate link and members' dues links follow", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    assert.match((await request(app).get("/api/site-status")).body.donateUrl, /business=Floridacavesurvey%40gmail\.com/, "the old account by default");
+    assert.equal((await request(app).post("/api/site-config").set(wm).send({ paypalAccount: "https://evil.example/paypal" })).status, 400);
+    assert.equal((await request(app).post("/api/site-config").set(wm).send({ paypalAccount: "" })).status, 400);
+    try {
+      const saved = await request(app).post("/api/site-config").set(wm).send({ paypalAccount: " treasurer@example.org " });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.body.paypalAccount, "treasurer@example.org");
+      assert.match(saved.body.duesExampleUrl, /business=treasurer%40example\.org/);
+      assert.match((await request(app).get("/api/site-status")).body.donateUrl, /business=treasurer%40example\.org/);
+      await seedUser({ username: "paypalmember", password: "PaypalMember123!", role: "member" });
+      const m = { Authorization: `Bearer ${await login("paypalmember", "PaypalMember123!")}` };
+      const mine = await request(app).get("/api/my-membership").set(m);
+      assert.match(mine.body.payLink, /business=treasurer%40example\.org/);
+    } finally {
+      await request(app).post("/api/site-config").set(wm).send({ paypalAccount: "Floridacavesurvey@gmail.com" });
+    }
+  });
   test("the page and the maintenance page start with the Donate button hidden until the setting says so", () => {
     const portal = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
     assert.match(portal, /<a class="donate-btn" id="donate-link" style="display: none;"/);

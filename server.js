@@ -744,7 +744,7 @@ try { const raw = JSON.parse(fs.readFileSync(STAFF_LOG_FILE, "utf8")); if (Array
 // Routine requests that aren't changes worth a line (or are logged elsewhere)
 const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/tips-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
 // The request fields worth recording - names, ids and choices, never secrets
-const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
+const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "paypalAccount", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
 app.use((req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
   res.on("finish", () => { try {
@@ -1323,6 +1323,9 @@ const DEFAULT_SITE_CONFIG = {
   // Hides the PayPal Donate button everywhere (the header and the
   // maintenance page), e.g. while the PayPal account is being changed
   donateHidden: false,
+  // The PayPal account the Donate button and the dues payment links go to:
+  // its email address, or a paypal.com / paypal.me link (lib/dues.js)
+  paypalAccount: dues.DEFAULT_PAYPAL_ACCOUNT,
   // Per-account login lockout policy (see /api/login) - was previously
   // hardcoded; exposed here so a webmaster can tune it without a deploy.
   loginLockoutThreshold: 5,
@@ -1529,15 +1532,24 @@ app.get("/api/site-status", (req, res) => {
     disableLargeFiles: siteConfig.disableLargeFiles,
     disableLargeFilesMessage: siteConfig.disableLargeFilesMessage,
     donateHidden: !!siteConfig.donateHidden,
+    donateUrl: dues.paypalDonateLink(siteConfig.paypalAccount),
     hiddenTabs: siteConfig.hiddenTabs,
     hiddenMapTools: siteConfig.hiddenMapTools,
   });
 });
 
+// The links the PayPal setting makes, for the webmaster to try
+function paypalPreview() {
+  return {
+    donateUrl: dues.paypalDonateLink(siteConfig.paypalAccount),
+    duesExampleUrl: dues.paypalDuesLink(siteConfig.duesAmount, "example-member", siteConfig.paypalAccount),
+  };
+}
+
 // Webmaster-only full view of the config, including the login lockout
 // policy - used to populate the Website Management tab itself.
 app.get("/api/site-config", authenticateToken, requireRole("webmaster"), (req, res) => {
-  res.json({ ...siteConfig, maintenanceActive: isMaintenanceActive(), bannerHtml: bannerMessageToHtml(siteConfig.bannerMessage) });
+  res.json({ ...siteConfig, maintenanceActive: isMaintenanceActive(), bannerHtml: bannerMessageToHtml(siteConfig.bannerMessage), ...paypalPreview() });
 });
 
 app.post(
@@ -1559,6 +1571,7 @@ app.post(
       disableLargeFiles,
       disableLargeFilesMessage,
       donateHidden,
+      paypalAccount,
       loginLockoutThreshold,
       loginLockoutMinutes,
       autoRestrictEnabled,
@@ -1618,6 +1631,11 @@ app.post(
     if (donateHidden !== undefined && typeof donateHidden !== "boolean") {
       return res.status(400).json({ error: "donateHidden must be true or false." });
     }
+    let paypalChecked = null;
+    if (paypalAccount !== undefined) {
+      paypalChecked = dues.checkPaypalAccount(paypalAccount);
+      if (paypalChecked.error) return res.status(400).json({ error: paypalChecked.error });
+    }
     if (autoRestrictEnabled !== undefined && typeof autoRestrictEnabled !== "boolean") {
       return res.status(400).json({ error: "autoRestrictEnabled must be true or false." });
     }
@@ -1641,6 +1659,7 @@ app.post(
     if (typeof disableLargeFiles === "boolean") updated.disableLargeFiles = disableLargeFiles;
     if (typeof disableLargeFilesMessage === "string") updated.disableLargeFilesMessage = disableLargeFilesMessage.slice(0, 2000);
     if (donateHidden !== undefined) updated.donateHidden = donateHidden;
+    if (paypalChecked) updated.paypalAccount = paypalChecked.value;
     if (loginLockoutThreshold !== undefined) updated.loginLockoutThreshold = loginLockoutThreshold;
     if (loginLockoutMinutes !== undefined) updated.loginLockoutMinutes = loginLockoutMinutes;
     if (autoRestrictEnabled !== undefined) updated.autoRestrictEnabled = autoRestrictEnabled;
@@ -1654,7 +1673,7 @@ app.post(
     console.log(
       `Site config updated by ${req.user.username}: maintenanceMode=${siteConfig.maintenanceMode}, bannerEnabled=${siteConfig.bannerEnabled}, readOnlyMode=${siteConfig.readOnlyMode}, disableLargeFiles=${siteConfig.disableLargeFiles}`
     );
-    res.json({ ...siteConfig, maintenanceActive: isMaintenanceActive(), bannerHtml: bannerMessageToHtml(siteConfig.bannerMessage) });
+    res.json({ ...siteConfig, maintenanceActive: isMaintenanceActive(), bannerHtml: bannerMessageToHtml(siteConfig.bannerMessage), ...paypalPreview() });
   }
 );
 
@@ -2394,7 +2413,7 @@ app.get("/api/my-membership", authenticateToken, (req, res) => {
     duesAmount: siteConfig.duesAmount,
     enforcement: siteConfig.duesEnforcement,
     isTreasurer: isTreasurerAccount(user),
-    payLink: status.state === "exempt" ? null : dues.paypalDuesLink(siteConfig.duesAmount, user.username),
+    payLink: status.state === "exempt" ? null : dues.paypalDuesLink(siteConfig.duesAmount, user.username, siteConfig.paypalAccount),
   });
 });
 
@@ -2468,7 +2487,7 @@ app.post("/api/users/:username/dues/notice", authenticateToken, requireDuesManag
   }
   if (!user.email) return res.status(400).json({ error: "This account has no email address." });
   try {
-    await sendUserEmail(user, dues.overdueEmail(user, status, siteConfig.duesAmount, siteOrigin(req)));
+    await sendUserEmail(user, dues.overdueEmail(user, status, siteConfig.duesAmount, siteOrigin(req), siteConfig.paypalAccount));
   } catch (err) {
     console.error(`Failed to send dues notice to ${user.email}:`, err.message);
     return res.status(502).json({ error: "The email could not be sent: " + err.message });
@@ -2499,7 +2518,7 @@ async function runDuesReminders(siteUrl) {
     for (const user of due) {
       const status = dues.duesStatus(user, opts);
       try {
-        await sendUserEmail(user, dues.reminderEmail(user, status, siteConfig.duesAmount, siteUrl));
+        await sendUserEmail(user, dues.reminderEmail(user, status, siteConfig.duesAmount, siteUrl, siteConfig.paypalAccount));
       } catch (err) {
         failed++;
         console.error(`Failed to send dues reminder to ${user.email}:`, err.message);

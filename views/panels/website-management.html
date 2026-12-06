@@ -129,14 +129,18 @@
     </div>
 
     <div class="control-section" id="donate-settings-section">
-      <h4>Donate Button</h4>
-      <p style="margin-bottom: 10px;">The &#10084; Donate button in the page header (and on the maintenance page) opens PayPal's donation page for Floridacavesurvey@gmail.com. Hide it while that PayPal account isn't the right one; it disappears for everyone, logged in or not.</p>
+      <h4>PayPal &amp; Donate Button</h4>
+      <p style="margin-bottom: 10px;">Where donations and membership dues are paid: the &#10084; Donate button (in the page header and on the maintenance page), the "Pay dues with PayPal" button members see, and the link in dues reminder emails all go to this PayPal account.</p>
+      <label for="paypal-account-input" style="display: block; margin-bottom: 5px;"><strong>PayPal account</strong></label>
+      <input type="text" id="paypal-account-input" maxlength="500" autocomplete="off" spellcheck="false" style="width: 100%; max-width: 600px; padding: 8px;" placeholder="e.g. treasurer@example.org, or https://paypal.me/YourName">
+      <p style="margin: 6px 0 10px; font-size: 0.9em; color: #555;">Best: the PayPal account's <strong>email address</strong>. Then the dues amount and the member's username are filled in on PayPal for them, so payments are easy to match. A <strong>paypal.me</strong> link also works (the amount is filled in, but not the username), and so does a <strong>paypal.com</strong> donate-button link (used exactly as it is).</p>
+      <div id="paypal-preview" style="margin-bottom: 12px; font-size: 0.9em;"></div>
       <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
         <input type="checkbox" id="donate-hidden-toggle" style="width: 18px; height: 18px;">
-        <strong>Hide the Donate button</strong>
+        <strong>Hide the Donate button</strong> <span style="color: #555; font-size: 0.9em;">(dues payment links still work)</span>
       </label>
       <div>
-        <button type="button" class="btn-success" onclick="saveDonateSettings()">Save Donate Setting</button>
+        <button type="button" class="btn-success" onclick="saveDonateSettings()">Save PayPal Settings</button>
         <span id="donate-save-status" style="margin-left: 10px;"></span>
       </div>
     </div>
