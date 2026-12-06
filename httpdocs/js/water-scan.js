@@ -10,8 +10,12 @@
  *      first each such blockage gets a narrow channel cut through it - the
  *      cheapest cut to lower ground, within a set length and depth
  *      (least-cost breaching, Lindsay 2016). Real sinks are too long a cut to
- *      breach and are kept. What's left is filled to the level water would
- *      spill out of it (Priority-Flood, Barnes et al. 2014).
+ *      breach and are kept. Then each closed hollow left gets one more look
+ *      for a short cut, under a road, to ground that drains lower than the
+ *      hollow fills to (in karst a creek often runs under a road from one
+ *      closed hollow into another, with no lower ground right across). What's
+ *      left is filled to the level water would spill out of it
+ *      (Priority-Flood, Barnes et al. 2014).
  *   2. Flow direction: each cell drains to the neighbour the flood reached it
  *      from (D8 - one of its 8 neighbours, downhill; inside a filled
  *      depression the flood follows its floor, so a creek through a chain of
@@ -260,6 +264,8 @@
       hidx[p] = li; hkey[p] = lk; hgnd[p] = lg;
       return top;
     }
+    function flood() {
+    filled.set(bdem); closed.fill(0); parent.fill(-2); nOrd = 0; hsize = 0;
     for (let i = 0; i < N; i++) if (!valid(i)) closed[i] = 1;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x; if (closed[i]) continue;
@@ -279,6 +285,99 @@
         if (filled[n] < cv) filled[n] = cv;
         hpush(n, filled[n]);
       }
+    }
+    }
+    flood();
+
+    // ---- 1c: culverts into closed basins ----
+    // The cuts above only run to ground lower than a pit's floor. Where a creek runs under a
+    // road from one closed hollow into another (common in karst), there may be none: the
+    // pool on one side can be scoured deeper than the bed on the other. So each hollow left
+    // gets one more search from its floor for a short cut (same limits) to ground that
+    // drains to a clearly lower level than the hollow fills to. If it finds one, the cut is
+    // made down to that ground and the flood is run again: the hollow now overflows through
+    // the culvert, not the long way round. Its floor stays a hollow, so a real sink is still
+    // judged as one below.
+    let culverts = 0;
+    {
+      const S = Math.max(2, Math.min(80, Math.ceil((opts.breachLenM != null ? opts.breachLenM : 60) / res)));
+      const MAXD = opts.breachDepthM != null ? opts.breachDepthM : 6;
+      const LOWER = 0.3;
+      const R = Math.ceil(1.5 * S), W2 = 2 * R + 1, M = W2 * W2;
+      const gen = new Int32Array(M), cost = new Float32Array(M), prev = new Int32Array(M), steps = new Uint16Array(M), zref = new Float32Array(M);
+      const MAX_VISITS = 2 * M;   // a big hollow's floor is wide: let the search cover its window
+      const hI = new Int32Array(M * 8), hK = new Float32Array(M * 8);
+      const hid = new Int32Array(N), q = stack, members = [];
+      const cuts = [];
+      let g = 0;
+      for (let s0 = 0; s0 < N; s0++) {
+        if (hid[s0] || parent[s0] === -2 || filled[s0] - bdem[s0] <= 0.02) continue;
+        // one hollow: its cells, floor and level
+        const id = ++g;
+        let qh = 0, qt = 0, low = s0;
+        q[qt++] = s0; hid[s0] = id; members.length = 0;
+        while (qh < qt) {
+          const c = q[qh++], cx = c % W, cy = (c / W) | 0;
+          members.push(c);
+          if (bdem[c] < bdem[low]) low = c;
+          for (let k = 0; k < 8; k++) {
+            const nx = cx + dx[k], ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (hid[n] || parent[n] === -2 || filled[n] - bdem[n] <= 0.02) continue;
+            hid[n] = id; q[qt++] = n;
+          }
+        }
+        const level = filled[low], floor = bdem[low];
+        if (level - floor < 0.5 || members.length * cellArea < 50) continue;
+        // search from its floor (everything within 0.5 m of the lowest point, near it)
+        const px = low % W, py = (low / W) | 0;
+        const inWin = (i) => Math.abs(i % W - px) <= R && Math.abs(((i / W) | 0) - py) <= R;
+        const loc = (i) => ((((i / W) | 0) - py + R) * W2 + (i % W) - px + R);
+        let hs = 0;
+        const push = (i, k) => { let r = hs++; while (r > 0) { const t = (r - 1) >> 1; if (hK[t] <= k) break; hI[r] = hI[t]; hK[r] = hK[t]; r = t; } hI[r] = i; hK[r] = k; };
+        const pop = () => { const top = hI[0], li = hI[--hs], lk = hK[hs]; let r = 0; for (;;) { let c = 2 * r + 1; if (c >= hs) break; if (c + 1 < hs && hK[c + 1] < hK[c]) c++; if (hK[c] >= lk) break; hI[r] = hI[c]; hK[r] = hK[c]; r = c; } hI[r] = li; hK[r] = lk; return top; };
+        for (const c of members) {
+          if (bdem[c] > floor + 0.5 || !inWin(c)) continue;
+          const lc = loc(c); gen[lc] = id; cost[lc] = 0; prev[lc] = -1; steps[lc] = 0; zref[lc] = bdem[c]; push(c, 0);
+        }
+        let found = -1, visits = 0;
+        while (hs > 0 && visits++ < MAX_VISITS) {
+          const c = pop(), lc = loc(c);
+          if (hid[c] !== id && filled[c] < level - LOWER) { found = c; break; }
+          if (steps[lc] >= S || hs > hI.length - 9) continue;
+          const cx = c % W, cy = (c / W) | 0;
+          for (let k = 0; k < 8; k++) {
+            const nx = cx + dx[k], ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (!valid(n) || !inWin(n)) continue;
+            const above = bdem[n] - zref[lc];
+            if (above > MAXD) continue;
+            const ln = loc(n);
+            const nc = cost[lc] + Math.max(0, above) * (dx[k] && dy[k] ? 1.4142 : 1);
+            if (gen[ln] === id && cost[ln] <= nc) continue;
+            gen[ln] = id; cost[ln] = nc; prev[ln] = c; steps[ln] = steps[lc] + 1; zref[ln] = zref[lc];
+            push(n, nc);
+          }
+        }
+        if (found < 0) continue;
+        const path = [];
+        for (let c = found; c !== -1; c = prev[loc(c)]) path.push(c);
+        path.reverse();                               // floor ... lower-draining ground
+        cuts.push({ path, z0: bdem[path[0]], zt: bdem[found] });
+      }
+      // make the cuts (after all the searches, so each saw the same ground)
+      for (const { path, z0, zt } of cuts) {
+        const L = path.length - 1;
+        if (zt >= z0) { for (let i = 1; i < L; i++) if (bdem[path[i]] > zt) bdem[path[i]] = zt; }
+        else {
+          const step = (z0 - zt) / (L + 1);
+          for (let i = 1; i < L; i++) { const z = z0 - step * i; if (bdem[path[i]] > z) bdem[path[i]] = z; }
+        }
+        culverts++;
+      }
+      if (culverts) flood();
     }
 
     // ---- 3 + 4: depressions, then flow accumulation ----
@@ -506,7 +605,7 @@
         elong, circularity, cx: mx, cy: my,
       });
     }
-    return { lines: outLines, areas: outAreas, streamCells: chan.reduce((s, v) => s + v, 0), breaches };
+    return { lines: outLines, areas: outAreas, streamCells: chan.reduce((s, v) => s + v, 0), breaches: breaches + culverts };
   }
 
   let workerUrl = null;
