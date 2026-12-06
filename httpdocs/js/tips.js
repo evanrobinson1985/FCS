@@ -35,7 +35,7 @@
     // ---- General ----
     // First of the general tips, so it's one of the very first a member sees
     { id: 'gen-accuracy', tab: 'any', target: '.tab[data-tab="edit-cave-tab"]', title: 'Accurate data matters',
-      text: 'The survey is only as good as the data in it. When you submit a cave or a change, give the most accurate location and details you can, and say how you know (GPS, survey, old notes). Seen something that\'s wrong or out of date? Send a correction in Edit Cave Data. Every member\'s check and correction is reviewed and builds on the last, so working together makes the data more accurate over time.' },
+      text: 'The survey is only as good as its data, so give the most accurate location and details you can, and say how you know (GPS, survey, old notes). Spotted something wrong or out of date? Send a correction in Edit Cave Data: every member\'s checks build on the last, so working together makes the data more accurate over time. Don\'t worry if you send something wrong by mistake: a webmaster or admin reviews every submission first, and nothing in the database changes until it\'s approved.' },
     { id: 'gen-settings', tab: 'any', target: '#settings-menu-btn', title: 'Your settings',
       text: 'The ⚙️ menu has your account settings: two-step login (2FA), changing your username or password, and turning these tips on or off. "Ask Clippy" is in there too.' },
     { id: 'gen-2fa', tab: 'any', target: '#twofa-status', title: 'Two-step login',
