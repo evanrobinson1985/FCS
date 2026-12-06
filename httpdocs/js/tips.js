@@ -22,13 +22,37 @@
 (function () {
   'use strict';
 
-  // tab: the data-tab it belongs to ('*' = right after login)
-  // target: what to highlight (optional)
+  // tab: the data-tab it belongs to ('*' = right after login, 'any' = general
+  //   tips: one unread one after each login, and all of them from Ask Clippy)
+  // target: CSS selector for what Clippy stands beside and highlights (optional)
   // staff: only for admins and webmasters
   const TIPS = [
     { id: 'welcome', tab: '*', title: 'Welcome',
-      text: 'Hi! I\'m Clippy. It looks like you\'re exploring the site! I\'ll pop up with a tip the first time you open each part of it. You can turn tips off here, or any time from the ⚙️ menu at the top.' },
+      text: 'Hi! I\'m Clippy. It looks like you\'re exploring the site! I\'ll pop up with a tip or two the first times you open each part of it. Tap the 📎 in the corner any time to ask me for tips, or turn tips off here or from the ⚙️ menu.' },
 
+    // ---- General ----
+    { id: 'gen-settings', tab: 'any', target: '#settings-menu-btn', title: 'Your settings',
+      text: 'The ⚙️ menu has your account settings: two-step login (2FA), changing your username or password, and turning these tips on or off. "Ask Clippy" is in there too.' },
+    { id: 'gen-2fa', tab: 'any', target: '#twofa-status', title: 'Two-step login',
+      text: 'Turn on 2FA from the ⚙️ menu and you\'ll be asked for a code sent to your email as well as your password. Even someone who learns your password can\'t get in.' },
+    { id: 'gen-dark', tab: 'any', target: '[data-theme-toggle]', title: 'Dark mode',
+      text: 'The Dark button switches the site to dark colours, easier on the eyes at night or by a campfire. Tap it again to go back.' },
+    { id: 'gen-tabs', tab: 'any', target: '.tabs', title: 'Getting around',
+      text: 'Each tab is a different part of the site. I have tips for every one of them: open a tab and tap the 📎 in the corner.' },
+    { id: 'gen-private', tab: 'any', title: 'Keeping caves safe',
+      text: 'Cave locations are kept private to protect the caves and the landowners. Please don\'t share coordinates, screenshots or exports outside the Survey.' },
+    { id: 'gen-feedback', tab: 'any', target: '.tab[data-tab="site-updates"]', title: 'Ideas and problems',
+      text: 'Found something broken, or wish the site did something? Open Site Updates and use "Report a bug" or "Request a feature". The webmasters read every one.' },
+    { id: 'gen-logout', tab: 'any', target: '#logout-btn', title: 'Shared computers',
+      text: 'On a shared or public computer, tap Log Out when you\'re done, so the next person can\'t see cave locations.' },
+    { id: 'gen-donate', tab: 'any', target: 'a.donate-btn', title: 'Supporting the Survey',
+      text: 'The Donate button supports the Florida Cave and Karst Survey through PayPal. It opens in a new tab, so you won\'t lose your place here.' },
+    { id: 'gen-cavejump', tab: 'any', target: 'a[href="/cave-jump"]', title: 'Take a break',
+      text: 'Need a break? Cave Jump, at the very bottom of the page, is a little game with a Top 10 scoreboard. Can you beat the webmasters?' },
+    { id: 'gen-magicword', tab: 'any', target: '#magic-word-link', title: 'The magic word',
+      text: 'Ever wondered what people who try to break in see? Tap Magic Word at the bottom of the page. Opening it yourself is just for fun.' },
+
+    // ---- Interactive Map ----
     { id: 'map-filters', tab: 'map-tab', target: '.map-options',
       title: 'Finding caves on the map',
       text: 'Narrow the map with the county, cave type, entry status and map status filters, or search for a cave by name. Tap any cave marker for its details and a link to its full profile.' },
@@ -41,34 +65,85 @@
     { id: 'map-sinkscan', tab: 'map-tab', target: 'a[title="Scan for possible sinkholes"]',
       title: 'Sink Scan',
       text: 'Sink Scan looks for closed depressions (possible sinkholes) in the LiDAR elevation. Each result is a place worth checking, not a confirmed find. The results also show in the 3D view, with a box to turn them off.' },
+    { id: 'map-location', tab: 'map-tab', target: '#location-control-btn', title: 'Where am I?',
+      text: 'Out in the field? This button shows where you are on the map (your browser asks first). Handy for walking to an entrance.' },
+    { id: 'map-terrain', tab: 'map-tab', target: '.mc-group:has(#mc-terrain-title)', title: 'Reading the ground',
+      text: 'The Multi-Angle Hillshade and Slope layers make sinks, bluffs and depressions stand out. Contour Lines draws elevation lines: drag its slider to turn them on.' },
+    { id: 'map-markers', tab: 'map-tab', target: '.mc-group:has(#mc-caves-title)', title: 'Cave markers',
+      text: 'Make the cave markers and their labels bigger or smaller, fade the labels, or hide the markers altogether. Your choices are saved to your account.' },
+    { id: 'map-heatmap', tab: 'map-tab', target: '.mc-group:has(#mc-heatmap-title)', title: 'Heatmap',
+      text: 'The heatmap shows where caves cluster, so the cave-rich areas stand out at a glance. Pick the colour style you like best.' },
+    { id: 'map-overlays', tab: 'map-tab', target: '.cave-maps-controls', title: 'Cave map overlays',
+      text: 'Lay a cave map over the Interactive Map to see the passages above ground. Add as many as you like, then "Clear All Maps" when you\'re done.' },
+    { id: 'map-legend', tab: 'map-tab', target: '.map-legend', title: 'Legend',
+      text: 'Not sure what a marker colour means? The legend under the map explains each one.' },
+    { id: 'map-georef', tab: 'map-tab', target: '[data-map-tool="georeferencer"]', title: 'Map Georeferencer',
+      text: 'Have a scanned or PDF cave map? The Map Georeferencer lines it up with the real world, so it can be added as an overlay.' },
+    { id: 'map-upload', tab: 'map-tab', target: '#cave-map-upload-panel', staff: true, title: 'Uploading cave maps',
+      text: 'Upload georeferenced cave maps here. Add the cave ID so the map is linked to its cave and shows on its profile.' },
 
+    // ---- Cave Database ----
     { id: 'db-search', tab: 'cave-database', target: '#database-search',
       title: 'Cave Database',
       text: 'Search by cave name or ID, and narrow the list with the filters. Open a cave to see its full profile.' },
-    { id: 'db-export', tab: 'cave-database', target: '.view-all-caves-on-map',
+    { id: 'db-filters', tab: 'cave-database', target: 'div:has(> #database-filter-county)', title: 'Filters',
+      text: 'Narrow the list by county, cave type, entry status and entrance type. The filters work together, so you can find, say, every land cave in Marion County.' },
+    { id: 'db-export', tab: 'cave-database', target: 'div:has(> button[onclick="exportToCSV()"])',
       title: 'Exports',
       text: 'Export the caves you are viewing as a spreadsheet (CSV or Excel) or GPX for a GPS. Each export is marked with an Export ID linked to your account, so please keep cave locations private.' },
+    { id: 'db-onmap', tab: 'cave-database', target: '.view-all-caves-on-map', title: 'See them on the map',
+      text: '"View All Caves on Map" jumps to the Interactive Map with the caves plotted, for a look at where they are.' },
 
+    // ---- Statistics ----
     { id: 'stats-layout', tab: 'statistics', target: '#stats-customize-toggle-btn',
       title: 'Your own layout',
       text: 'Tap Customize Layout to hide the cards you don\'t need and drag the rest into the order you like, then Save Layout. Your layout is saved to your account.' },
+    { id: 'stats-cards', tab: 'statistics', target: '#statistics h4', title: 'The numbers',
+      text: 'These cards sum up the whole database: counties, cave types, hazards, geology, the discovery timeline, top contributors and more.' },
 
+    // ---- Edit Cave Data ----
     { id: 'edit-proposals', tab: 'edit-cave-tab', target: '#edit-cave-select',
       title: 'Suggesting changes',
       text: 'Choose a cave to correct its details, or tap New Cave to add one. Use "Select location on Interactive Map" to place it exactly. Changes are sent to the webmasters for review before they appear.' },
+    { id: 'edit-search', tab: 'edit-cave-tab', target: '#edit-cave-search', title: 'Finding the cave',
+      text: 'Type part of a cave\'s name or its ID here and tap Search, then choose it from the list below.' },
+    { id: 'edit-location', tab: 'edit-cave-tab', target: '#pick-location-btn', title: 'Placing the entrance',
+      text: 'Tap "Select location on Interactive Map", then tap the entrance on the map. The latitude and longitude fill in for you.' },
+    { id: 'edit-accuracy', tab: 'edit-cave-tab', target: '#edit-location-accuracy', title: 'How accurate?',
+      text: 'Say how accurate the coordinates are (5 feet from LiDAR, 10 feet, and so on) so other cavers know how much to trust them.' },
+    { id: 'edit-hazards', tab: 'edit-cave-tab', target: '.checkbox-group:has(#hazard-bad-air)', title: 'Hazards',
+      text: 'Tick any hazards (bad air, unstable rock, histoplasmosis...) and add notes. They\'re shown on the cave\'s profile to keep the next caver safe.' },
+    { id: 'edit-reporter', tab: 'edit-cave-tab', target: '#edit-reporter-name', title: 'Credit where it\'s due',
+      text: 'Add your name and NSS number so the Survey can credit you for the report.' },
 
+    // ---- Cave Maps ----
     { id: 'maps-browse', tab: 'cave-maps-section', target: '#cave-maps-search',
       title: 'Cave Maps',
       text: 'Search the collection by cave name and open or download a map. To lay a map over the Interactive Map, use "Add Cave Map Overlay" on the map tab.' },
+    { id: 'maps-pick', tab: 'cave-maps-section', target: '#cave-maps-dropdown', title: 'Previewing a map',
+      text: 'Pick a map from this list to see a preview, then use Download to save a copy.' },
 
+    // ---- Narrative ----
     { id: 'narratives', tab: 'narrative-tab', target: '#narrative-cave-select',
       title: 'Narratives and trip reports',
       text: 'Pick a cave to read its narratives and trip reports, or add your own. Untick "Show only caves with narratives" to see every cave.' },
+    { id: 'narr-recent', tab: 'narrative-tab', target: '#narrative-log-container', title: 'What\'s new',
+      text: 'Recent Narrative Activity lists the latest trip reports from everyone. Tap it to see them all.' },
+    { id: 'narr-search', tab: 'narrative-tab', target: '#narrative-search', title: 'Finding a cave',
+      text: 'Type a cave\'s name or ID here to find it quickly in the list below.' },
 
+    // ---- Approved Submissions ----
+    { id: 'approved', tab: 'approved-submissions', target: '#approved-submissions h3', title: 'Approved Submissions',
+      text: 'New caves and changes that the webmasters have accepted are listed here, so you can see what\'s been added to the survey.' },
+
+    // ---- Site Updates ----
     { id: 'updates-feedback', tab: 'site-updates',
       title: 'Site Updates',
       text: 'Every change to the site is listed here. Use "Request a feature" or "Report a bug" to tell the webmasters what you need; you can follow your requests here.' },
+    { id: 'updates-bug', tab: 'site-updates', target: 'button.fb-bug', title: 'Reporting a bug',
+      text: 'Say what you did, what you expected, and what happened instead. A screenshot helps a lot. You\'ll see its progress here: new, planned, in progress, done.' },
 
+    // ---- Staff ----
     { id: 'pending-review', tab: 'pending-submissions', staff: true,
       title: 'Reviewing submissions',
       text: 'New caves and changes from members wait here. Check each one, then approve it (it goes into the database) or reject it with a reason the member will see.' },
@@ -76,10 +151,41 @@
     { id: 'accounts', tab: 'account-management', staff: true,
       title: 'Account Management',
       text: 'Approve new sign-ups, change roles, and turn accounts on or off. "Send reset link" emails a member a link to set a new password; their password stays the same unless they use it.' },
+    { id: 'acct-pending', tab: 'account-management', staff: true, target: '#pending-approvals-section', title: 'New sign-ups',
+      text: 'People who sign up wait here until a webmaster approves them. The number beside the heading shows how many are waiting.' },
+    { id: 'acct-search', tab: 'account-management', staff: true, target: '#user-account-search', title: 'Finding a member',
+      text: 'Search members by username, email or name. Each one has buttons to change their role, add their name, or send them a password reset link.' },
+    { id: 'acct-dues', tab: 'account-management', staff: true, target: '#dues-settings-section', title: 'Membership dues',
+      text: 'Set the yearly dues, when reminder emails go out, and whether expired members are blocked. You can also download a spreadsheet of who has paid.' },
+    { id: 'acct-create', tab: 'account-management', staff: true, target: '.control-section:has(#new-user-username)', title: 'Creating an account',
+      text: 'Make an account for someone yourself. Give them a temporary password and ask them to change it from the ⚙️ menu after logging in.' },
+
     { id: 'website-mgmt', tab: 'website-management', staff: true,
       title: 'Website Management',
       text: 'Security Alerts, staff activity, data downloads, maintenance mode, the notice banner and backups are all here. Tap Security Alerts to open it.' },
+    { id: 'wm-alerts', tab: 'website-management', staff: true, target: '#security-alerts-section', title: 'Security Alerts',
+      text: 'Attacks the site stopped, grouped by address, with whether a member account was involved, and how often the "magic word" screen was shown. Most are bots; you\'ll be emailed about serious ones.' },
+    { id: 'wm-downloads', tab: 'website-management', staff: true, target: '#downloads-section', title: 'Tracing an export',
+      text: 'If a cave list ever turns up where it shouldn\'t, put its Export ID in here to see who made it, when, and from where.' },
+    { id: 'wm-staff', tab: 'website-management', staff: true, target: '#staff-activity-section', title: 'Staff Activity',
+      text: 'Every change made by a webmaster, admin or the Treasurer is listed here: who, what, when and from what address.' },
+    { id: 'wm-maintenance', tab: 'website-management', staff: true, target: '.control-section:has(#maintenance-mode-toggle)', title: 'Maintenance mode',
+      text: 'Take the site down for members while you work on it, or schedule a window ahead of time. Copy the webmaster link first: it\'s how you get back in while the site is down.' },
+    { id: 'wm-banner', tab: 'website-management', staff: true, target: '.control-section:has(#banner-enabled-toggle)', title: 'Notice banner',
+      text: 'Put a yellow (general) or red (urgent) message across the top of the site for everyone.' },
+    { id: 'wm-readonly', tab: 'website-management', staff: true, target: '.control-section:has(#readonly-mode-toggle)', title: 'Read-only mode',
+      text: 'Lets members look but not submit anything: useful while you move the site or restore a backup.' },
+    { id: 'wm-tabs', tab: 'website-management', staff: true, target: '.control-section:has(.tab-visibility-checkbox)', title: 'Tab visibility',
+      text: 'Hide tabs from members, for example while a part of the site is being worked on.' },
+    { id: 'wm-login', tab: 'website-management', staff: true, target: '.control-section:has(#login-lockout-threshold-input)', title: 'Login security',
+      text: 'Choose how many wrong passwords lock an account and for how long, and whether accounts that act maliciously are restricted automatically.' },
+    { id: 'wm-backups', tab: 'website-management', staff: true, target: '.control-section:has(#backup-upload-file)', title: 'Backups',
+      text: 'Back up now, download a full backup to keep somewhere safe, or restore from one. Keep the backup passphrase somewhere safe too: a backup can\'t be restored without it.' },
   ];
+
+  // At most this many new tips each time a tab is opened (the rest come on
+  // later visits, or from Ask Clippy)
+  const AUTO_PER_VISIT = 3;
 
   const MIN_VISIBLE_PX = 4;
   const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=2';
@@ -99,6 +205,7 @@
   let clippyGen = 0;       // which Clippy is current (one may still be leaving)
   let clippyBorn = 0;      // when the current Clippy popped up
   let pointingAt = null;   // the feature Clippy is standing beside
+  let asking = false;      // showing tips because someone asked (Ask Clippy)
 
   const token = () => sessionStorage.getItem('sessionToken');
   const isStaff = () => window.FCSRole && FCSRole.isAdminOrWebmaster();
@@ -154,6 +261,13 @@
         animation: fcs-tip-pulse 1.2s ease-in-out 3; }
       @keyframes fcs-tip-pulse { 50% { outline-color: rgba(245,158,11,.25); } }
       @media (max-width: 600px) { .fcs-clippy { width: 100px; height: 100px; top: calc(100vh - 108px); } }
+      /* Ask Clippy: the paperclip button in the corner */
+      .fcs-ask { position: fixed; left: 10px; bottom: 10px; z-index: 2980; width: 42px; height: 42px; border-radius: 50%;
+        border: 1px solid #6b6340; background: #ffffe1; box-shadow: 0 2px 8px rgba(0,0,0,.25); font-size: 21px; line-height: 1;
+        cursor: pointer; padding: 0; opacity: .85; transition: transform .15s, opacity .15s; }
+      .fcs-ask:hover, .fcs-ask:focus-visible { opacity: 1; transform: scale(1.08) rotate(-8deg); }
+      .fcs-ask[hidden] { display: none; }
+      @media print { .fcs-ask, .fcs-tip-wrap { display: none !important; } }
       @media (prefers-reduced-motion: reduce) { .fcs-tip-target, .fcs-tip, .fcs-clippy img.fcs-bob { animation: none; }
         .fcs-clippy, .fcs-tip { transition: none; } }
     `;
@@ -210,6 +324,7 @@
     stage.title = 'Clippy';
     wrap.appendChild(stage);
     document.body.appendChild(wrap);
+    updateAskButton();
     clippyLive = false;
     clippyBorn = Date.now();
     const gen = ++clippyGen;
@@ -233,6 +348,7 @@
     const live = clippyLive;
     const gone = () => {
       wrap.remove();
+      updateAskButton();
       // Only if no newer Clippy has popped up meanwhile
       if (gen === clippyGen) { if (live && window.FCSClippy) FCSClippy.unmount(); clippyLive = false; }
     };
@@ -397,9 +513,9 @@
   // Shows the next tip in the queue, once nothing else is in the way
   async function showNext() {
     clearTimeout(waitTimer);
-    if (!prefs || !prefs.enabled || showing) return;
-    queue = queue.filter(t => !prefs.seen.includes(t.id));
-    if (!queue.length) { dismissClippy(); return; }
+    if (!prefs || (!prefs.enabled && !asking) || showing) return;
+    if (!asking) queue = queue.filter(t => !prefs.seen.includes(t.id));
+    if (!queue.length) { asking = false; dismissClippy(); return; }
     // Wait for the "What's new" card, a 3D view or the sign-in screen to go away
     if (document.getElementById('site-updates-card') || document.querySelector('.terrain3d-overlay') || !token()) {
       waitTimer = setTimeout(showNext, 1000);
@@ -426,7 +542,8 @@
     off.type = 'button';
     const ok = el('button', 'fcs-tip-ok', left ? `Next tip (${left} more)` : 'Got it');
     ok.type = 'button';
-    foot.appendChild(off); foot.appendChild(ok);
+    if (prefs.enabled) foot.appendChild(off);
+    foot.appendChild(ok);
     // The model's licence (CC BY 4.0) asks for this credit
     const credit = el('div', 'fcs-tip-credit');
     credit.appendChild(document.createTextNode('Clippy 3D model by '));
@@ -438,7 +555,8 @@
     credit.appendChild(document.createTextNode(', animated for this site.'));
     card.appendChild(head); card.appendChild(el('p', null, tip.text)); card.appendChild(foot); card.appendChild(credit);
 
-    let target = tip.target && document.querySelector(tip.target);
+    let target = null;
+    try { target = tip.target ? document.querySelector(tip.target) : null; } catch (err) { target = null; } // (an older browser without :has())
     if (!visible(target)) target = null;
     if (target) {
       // Bring it on screen if it's above or below what's showing
@@ -477,7 +595,7 @@
     if (target && clippyLive && window.FCSClippy) FCSClippy.play('point');
 
     const done = () => { markSeen(tip); hideBubble(); document.removeEventListener('keydown', onKey); };
-    const closeAll = () => { done(); queue = []; dismissClippy(); };
+    const closeAll = () => { done(); queue = []; asking = false; dismissClippy(); };
     const onKey = (e) => { if (e.key === 'Escape' && showing === tip && !document.querySelector('.terrain3d-overlay')) closeAll(); };
     x.addEventListener('click', closeAll);
     ok.addEventListener('click', () => { done(); setTimeout(showNext, 250); });
@@ -489,11 +607,15 @@
     return TIPS.filter(t => t.tab === tab && (!t.staff || isStaff()));
   }
 
-  // A tab was opened: its unread tips replace whatever was waiting
+  const unread = (list) => list.filter(t => !prefs.seen.includes(t.id));
+  const activeTab = () => { const a = document.querySelector('.tab.active'); return a ? a.getAttribute('data-tab') : null; };
+
+  // A tab was opened: a few of its unread tips replace whatever was waiting
   function onTab(tab) {
+    if (asking) { asking = false; hideBubble(); queue = []; dismissClippy(); }
     if (!prefs || !prefs.enabled) return;
     hideBubble();
-    queue = tipsFor(tab).filter(t => !prefs.seen.includes(t.id));
+    queue = unread(tipsFor(tab)).slice(0, AUTO_PER_VISIT);
     if (!queue.length) { dismissClippy(); return; }
     // The map's own buttons (3D, Sink Scan) are drawn a moment after the tab opens
     setTimeout(showNext, tab === 'map-tab' ? 1200 : 400);
@@ -502,12 +624,11 @@
   function setEnabled(on) {
     if (!prefs) return;
     prefs.enabled = on;
-    if (!on) { hide(); queue = []; }
+    if (!on) { hide(); queue = []; asking = false; }
     updateMenu();
     save({ enabled: on }).then(() => {
       if (on) {
-        const active = document.querySelector('.tab.active');
-        queue = tipsFor('*').concat(active ? tipsFor(active.getAttribute('data-tab')) : []);
+        queue = loginQueue();
         showNext();
       }
     });
@@ -515,6 +636,7 @@
 
   // The ⚙️ menu item
   function updateMenu() {
+    updateAskButton();
     const btn = document.getElementById('tips-toggle-btn');
     if (!btn) return;
     btn.textContent = prefs && !prefs.enabled ? 'Turn On Tips' : 'Turn Off Tips';
@@ -522,6 +644,44 @@
   }
   function toggleFromMenu() {
     if (prefs) setEnabled(!prefs.enabled);
+  }
+
+  // What shows after login: the welcome, one unread general tip, and a few
+  // for the tab that's open
+  function loginQueue() {
+    const tab = activeTab();
+    return unread(tipsFor('*')).concat(unread(tipsFor('any')).slice(0, 1), tab ? unread(tipsFor(tab)).slice(0, AUTO_PER_VISIT) : []);
+  }
+
+  // Ask Clippy (the 📎 button or the ⚙️ menu): every tip for the tab that's
+  // open, then the general ones, unread ones first - even ones already read,
+  // and even with tips turned off
+  function ask() {
+    if (!prefs || !loggedIn) return;
+    const order = (list) => unread(list).concat(list.filter(t => prefs.seen.includes(t.id)));
+    const tab = activeTab();
+    hideBubble();
+    asking = true;
+    queue = order(tab ? tipsFor(tab) : []).concat(order(tipsFor('any')));
+    showNext();
+  }
+
+  // The 📎 button: while signed in with tips on, and Clippy isn't already out
+  function updateAskButton() {
+    let btn = document.getElementById('fcs-ask');
+    const want = loggedIn && prefs && prefs.enabled;
+    if (!btn) {
+      if (!want) return;
+      injectStyles();
+      btn = el('button', 'fcs-ask', '📎');
+      btn.id = 'fcs-ask';
+      btn.type = 'button';
+      btn.title = 'Ask Clippy for tips';
+      btn.setAttribute('aria-label', 'Ask Clippy for tips');
+      btn.addEventListener('click', ask);
+      document.body.appendChild(btn);
+    }
+    btn.hidden = !want || !!document.getElementById('fcs-tip-wrap');
   }
 
   // After login: load this account's setting, then show the welcome tip and
@@ -538,17 +698,18 @@
     }
     updateMenu();
     if (!prefs || !prefs.enabled || !loggedIn) return;
-    const active = document.querySelector('.tab.active');
-    queue = tipsFor('*').concat(active ? tipsFor(active.getAttribute('data-tab')) : []);
+    queue = loginQueue();
     setTimeout(showNext, 800);
   }
 
   function stop() {
     loggedIn = false;
+    asking = false;
     clearTimeout(waitTimer);
     hide();
     queue = [];
     prefs = null;
+    updateAskButton();
   }
 
   // Tabs are plain <div class="tab" data-tab="..."> elements
@@ -557,5 +718,5 @@
     if (tab && loggedIn) onTab(tab.getAttribute('data-tab'));
   });
 
-  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, TIPS };
+  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, ask, TIPS };
 })();

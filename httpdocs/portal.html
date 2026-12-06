@@ -397,6 +397,7 @@
 <button type="button" id="twofa-toggle-btn" class="settings-menu-item" onclick="handleToggleTwoFactor(); closeSettingsMenu();"></button>
 <button type="button" id="change-username-btn" class="settings-menu-item" onclick="toggleChangeUsernameForm(); closeSettingsMenu();">Change Username</button>
 <button type="button" id="change-password-btn" class="settings-menu-item" onclick="toggleChangePasswordForm(); closeSettingsMenu();">Change Password</button>
+<button type="button" id="ask-clippy-btn" class="settings-menu-item" onclick="if (window.FCSTips) FCSTips.ask(); closeSettingsMenu();">Ask Clippy</button>
 <button type="button" id="tips-toggle-btn" class="settings-menu-item" onclick="if (window.FCSTips) FCSTips.toggleFromMenu(); closeSettingsMenu();">Turn Off Tips</button>
 </div>
 </div>
@@ -1395,7 +1396,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=3"></script>
+<script src="js/tips.js?v=4"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=10"></script>
 <!-- Cave Profile page -->
