@@ -452,34 +452,47 @@
     if (culvertPass()) { flood(outlets); settleSinks(); }
 
 
-    // A stream starts where enough land drains to a cell - or a fifth of that where the ground
-    // is cut into a channel (at least INCISED_M below the land around it, about 12 m away):
-    // in karst much of the rain soaks in, so creeks carve real channels from small catchments.
-    // Once started, a stream carries on downstream until it reaches open water or a real
-    // sink, so it is never broken into pieces.
+    // A stream starts only where there's a channel: where the ground is cut into one (at
+    // least INCISED_M below the land about 12 m or 30 m around it, for at least 15 m along the
+    // flow) and a fifth of the chosen catchment drains to it - in karst much of the rain soaks
+    // in, so creeks carve real channels from small catchments. Flow across flat ground with no
+    // channel isn't a creek, however much land drains that way, unless it's a lot (BIG times
+    // the catchment: a wide, shallow valley). Once started, a stream carries on downstream
+    // until it reaches open water or a sink, so it is never broken into pieces.
     const INCISED_M = opts.incisedM != null ? opts.incisedM : 1.0;
     const INCISED_SHARE = opts.incisedShare != null ? opts.incisedShare : 0.2;
-    const ringR = Math.max(2, Math.round(12 / res));
-    const ring = [];
-    for (let a = 0; a < 16; a++) ring.push([Math.round(ringR * Math.cos(a * Math.PI / 8)), Math.round(ringR * Math.sin(a * Math.PI / 8))]);
-    function incised(i) {
-      const x = i % W, y = (i / W) | 0;
-      let sum = 0, n = 0;
-      for (const [ox, oy] of ring) {
-        const nx = x + ox, ny = y + oy;
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-        const v = bdem[ny * W + nx]; if (v < ND) continue;
-        sum += v; n++;
+    const BIG = opts.bigCatchFactor != null ? opts.bigCatchFactor : 20;
+    const MIN_RUN = Math.max(3, Math.round(15 / res));
+    const rings = [12, 30].map((m) => {
+      const r = Math.max(2, Math.round(m / res)), pts = [];
+      for (let a = 0; a < 16; a++) pts.push([Math.round(r * Math.cos(a * Math.PI / 8)), Math.round(r * Math.sin(a * Math.PI / 8))]);
+      return pts;
+    });
+    function incised(i) {               // on the ground as surveyed (not the cuts made above)
+      const x = i % W, y = (i / W) | 0, z = dem[i];
+      for (const ring of rings) {
+        let sum = 0, n = 0;
+        for (const [ox, oy] of ring) {
+          const nx = x + ox, ny = y + oy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const v = dem[ny * W + nx]; if (v < ND) continue;
+          sum += v; n++;
+        }
+        if (n >= 8 && sum / n - z >= INCISED_M) return true;
       }
-      return n >= 8 && sum / n - bdem[i] >= INCISED_M;
+      return false;
     }
     const chan = new Uint8Array(N), fed = new Uint8Array(N);
+    const run = new Uint16Array(N), runIn = new Uint16Array(N);   // channel length (cells) flowing in
     for (let k = nOrd - 1; k >= 0; k--) {
-      const c = order[k];
-      if (parent[c] === -2 || water[c]) continue;
-      if (fed[c] || acc[c] >= minCatchCells || (acc[c] >= minCatchCells * INCISED_SHARE && incised(c))) {
+      const c = order[k], p = parent[c];
+      if (parent[c] === -2) continue;
+      if (acc[c] >= minCatchCells * INCISED_SHARE && incised(c)) run[c] = Math.min(65535, runIn[c] + 1);
+      if (p >= 0 && run[c] > runIn[p]) runIn[p] = run[c];
+      if (water[c]) continue;
+      if (fed[c] || acc[c] >= minCatchCells * BIG || run[c] >= MIN_RUN) {
         chan[c] = 1;
-        if (parent[c] >= 0) fed[parent[c]] = 1;
+        if (p >= 0) fed[p] = 1;
       }
     }
     // how many stream cells flow into each, the Strahler order (upstream first), and each
@@ -524,13 +537,14 @@
     }
     }
     buildLines();
-    // A side stream only a few metres long (a sinkhole's or a bank's wall draining into the
-    // creek) isn't a stream: drop it, and work the orders out again without it.
+    // A stream only a few metres long (a sinkhole's or a bank's wall draining into the creek,
+    // or a lone dip) isn't a stream: drop it, and work the orders out again without it.
     const MIN_SIDE = Math.max(3, Math.round(30 / res));
     let stubs = 0;
     for (const l of lines) {
-      if (l.ends !== 'joins' || l.order !== 1 || l.cells.length > MIN_SIDE) continue;
-      for (let q = 0; q < l.cells.length - 1; q++) chan[l.cells[q]] = 0;
+      if (l.order !== 1 || l.cells.length > MIN_SIDE) continue;
+      // (a side stream's last point is on the stream it joins: that stays)
+      for (let q = 0; q < l.cells.length - (l.ends === 'joins' ? 1 : 0); q++) chan[l.cells[q]] = 0;
       stubs++;
     }
     if (stubs) buildLines();
@@ -882,7 +896,7 @@
         const bBox = el('button', null, 'Select an area to scan'); bBox.type = 'button'; bBox.className = 'ws-opt';
         menu.appendChild(bView); menu.appendChild(bBox);
         menu.appendChild(el('div', 'font-size:11px;color:#64748b;line-height:1.35;margin-top:4px;',
-          'A GIS terrain analysis of USGS LiDAR elevation (US only): road fills over culverts are breached and the remaining depressions filled, flow direction and flow accumulation are worked out, and cells draining more than the size above become stream lines. Lakes, ponds and wide rivers are the level (zero-slope) water surfaces in the LiDAR, outlined as polygons. Download both as Shapefiles. Areas up to about 15 × 15 km; a smaller area gives finer detail.'));
+          'A GIS terrain analysis of USGS LiDAR elevation (US only): road fills over culverts are breached and the remaining depressions filled, flow direction and flow accumulation are worked out, and streams are traced down the channels cut into the ground that drain at least a fifth of the size above (or a lot more where there is no channel), to where they join, reach water or go underground. Lakes, ponds and wide rivers are the level (zero-slope) water surfaces in the LiDAR, outlined as polygons. Download both as Shapefiles. Areas up to about 15 × 15 km; a smaller area gives finer detail.'));
         L.DomEvent.disableClickPropagation(wrap);
         L.DomEvent.disableScrollPropagation(wrap);
         L.DomEvent.on(btn, 'click', (e) => {
@@ -1067,7 +1081,7 @@
       }
       ui.body.appendChild(actions);
       ui.body.appendChild(el('div', 'font-size:11px;color:#64748b;margin-bottom:6px;',
-        'Streams are where water would flow on the bare ground. Each stream is one line from its source to where it joins a bigger stream, enters open water, or ends in a sink (a closed depression at least 3 ft deep and big enough to swallow the runoff of a big storm - smaller pools along a creek overflow and it carries on). Lines near the edge of the scan only count the land inside it.'));
+        'Streams follow the channels cut into the ground. Each stream is one line from its source to where it joins a bigger stream, enters open water, or ends in a sink (a closed depression at least 3 ft deep and big enough to swallow the runoff of a big storm - smaller pools along a creek overflow and it carries on). Lines near the edge of the scan only count the land inside it.'));
       // the biggest water bodies, then the biggest streams
       const list = el('div');
       const bigAreas = areas.slice().sort((a, b) => b.areaM2 - a.areaM2).slice(0, MAX_LISTED);
@@ -1120,7 +1134,7 @@
         '',
         'water_streams (PolyLine): least-cost breaching (Lindsay 2016; cuts up to 60 m long, 6 m deep - road fills',
         `  over culverts), then fill (Priority-Flood), D8 flow direction, flow accumulation (${results.breaches} breaches),`,
-        '  streams where the catchment passes the threshold. One line per stream, from its source to where it',
+        '  streams start in channels cut 1 m+ into the ground (a fifth of the threshold drains to them). One line per stream, from its source to where it',
         '  joins a bigger stream (ENDS), enters open water, or ends in a sink (a closed depression 1 m+ deep',
         '  that can hold 5 cm of runoff from all the land draining into it).',
         '  ORDER = Strahler stream order; CATCH = land draining to the line (inside the scan area only).',
