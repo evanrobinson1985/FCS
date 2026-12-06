@@ -1393,6 +1393,7 @@
 <script src="js/terrain3d.js?v=14"></script>
 <!-- "Sink Scan" button on the Interactive Map: finds possible sinkholes in LiDAR elevation (needs terrain3d.js) -->
 <script src="js/sinkhole-scan.js?v=11"></script>
+<script src="js/water-scan.js?v=1"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
@@ -2354,6 +2355,9 @@
             }
           });
         }
+        // Water scan (streams, rivers, lakes, ponds from the LiDAR DEM). Added right after Sink Scan,
+        // so its button sits directly under the Sink Scan button.
+        if (window.WaterScan) WaterScan.attachControl(map);
 
         // Create a custom location control
         const locationControl = L.Control.extend({
