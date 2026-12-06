@@ -1403,7 +1403,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=9"></script>
+<script src="js/tips.js?v=10"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=10"></script>
 <!-- Cave Profile page -->
@@ -2116,6 +2116,11 @@
       // Create the map with default view of Florida
       try {
         map = L.map('map-container').setView([29.0, -82.5], 7);
+        // The first time someone opens a cave's popup, Clippy explains it and its Click to Move button
+        map.on('popupopen', function(e) {
+          const node = e.popup && e.popup.getElement && e.popup.getElement();
+          if (node && node.querySelector('.cave-popup') && window.FCSTips && FCSTips.onContext) FCSTips.onContext('cave-popup');
+        });
         
         // Set up custom panes with proper z-index values
         setupMapPanes();

@@ -57,10 +57,21 @@
     { id: 'gen-magicword', tab: 'any', target: '#magic-word-link', title: 'The magic word',
       text: 'Ever wondered what people who try to break in see? Tap Magic Word at the bottom of the page. Opening it yourself is just for fun.' },
 
+    // ---- A cave's popup on the map (offered the first time one is opened,
+    // and by Ask Clippy while one is open) ----
+    { id: 'popup-details', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .cave-popup h3', title: 'Reading a cave popup',
+      text: 'This is the cave\'s record: its ID and name, type, county, coordinates and how accurate they are, who owns the land, entry status, size, equipment needed and any hazards (shown in red). Scroll inside the popup to see it all.' },
+    { id: 'popup-buttons', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Popup buttons',
+      text: 'Full Profile opens everything about the cave, photos and maps included. View Narrative shows trip reports. Edit Cave opens it in Edit Cave Data to suggest corrections. Close (or tapping the map) closes the popup.' },
+    { id: 'popup-move', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .popup-actions button[onclick^="initiateMove"]', title: 'Moving a cave',
+      text: 'Pin in the wrong place? First zoom in close and switch to Satellite or the LiDAR hillshade so you can see the entrance. Then tap Click to Move, tap OK, and tap the exact spot on the map. Members confirm and it\'s sent for review - the cave stays put until a webmaster or admin approves it, and you can fix or delete the request in Edit Cave Data. Webmasters and admins move it straight away.' },
+
     // ---- Interactive Map ----
     { id: 'map-filters', tab: 'map-tab', target: '.map-options',
       title: 'Finding caves on the map',
       text: 'Narrow the map with the county, cave type, entry status and map status filters, or search for a cave by name. Tap any cave marker for its details and a link to its full profile.' },
+    { id: 'map-popup', tab: 'map-tab', target: '#map-container', title: 'Cave popups',
+      text: 'Tap any cave marker to open its popup: the cave\'s details, plus buttons for its Full Profile, its Narrative, Edit Cave and Click to Move. Open one and I\'ll show you around it.' },
     { id: 'map-basemaps', tab: 'map-tab', target: '.basemap-options',
       title: 'Map backgrounds',
       text: 'Switch between satellite imagery, the USGS topo map, a LiDAR hillshade (great for spotting sinkholes) and a street map. The terrain and marker settings below the map are saved to your account.' },
@@ -691,7 +702,9 @@
     const tab = activeTab();
     hideBubble();
     asking = true;
-    queue = order(tab ? tipsFor(tab) : []).concat(order(tipsFor('any')));
+    // a cave popup open on the map: its tips come first
+    const popupOpen = !!document.querySelector('.leaflet-popup .cave-popup');
+    queue = (popupOpen ? order(tipsFor('cave-popup')) : []).concat(order(tab ? tipsFor(tab) : []), order(tipsFor('any')));
     showNext();
   }
 
@@ -747,5 +760,15 @@
     if (tab && loggedIn) onTab(tab.getAttribute('data-tab'));
   });
 
-  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, ask, TIPS };
+  // Something on the page that has its own tips was opened (e.g. a cave's
+  // popup on the map): show its unread ones, unless Clippy is busy
+  function onContext(ctx) {
+    if (!loggedIn || !prefs || !prefs.enabled || showing || queue.length) return;
+    const list = unread(tipsFor(ctx));
+    if (!list.length) return;
+    queue = list;
+    setTimeout(showNext, 500);
+  }
+
+  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, ask, onContext, TIPS };
 })();
