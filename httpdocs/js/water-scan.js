@@ -18,7 +18,10 @@
  *      pools stays in its channel instead of cutting straight across).
  *   3. Flow accumulation: how many cells - how much land - drain through each
  *      cell.
- *   4. Streams: cells whose catchment is bigger than the chosen threshold.
+ *   4. Streams: cells whose catchment is bigger than the chosen threshold, or
+ *      a fifth of it where the ground is cut into a channel 1 m+ deep (karst
+ *      creeks carve real channels from small catchments, since much of the
+ *      rain soaks in). Once a stream starts it carries on downstream.
  *      A stream ends in a closed depression only if it's a real sink - deep
  *      enough and big enough to hold a big storm's runoff from everything
  *      draining into it (in Florida's karst, a stream that sinks underground).
@@ -336,17 +339,44 @@
     const sinkCell = new Uint8Array(N);
     for (let c = 0; c < N; c++) if (depId[c] && deps[depId[c]].sink) sinkCell[c] = 1;
 
-    // A stream cell: a big enough catchment, not in open water, not in a real sink.
-    const chan = new Uint8Array(N);
-    for (let i = 0; i < N; i++) {
-      if (parent[i] === -2 || water[i] || sinkCell[i] || acc[i] < minCatchCells) continue;
-      chan[i] = 1;
+    // A stream starts where enough land drains to a cell - or a fifth of that where the ground
+    // is cut into a channel (at least INCISED_M below the land around it, about 12 m away):
+    // in karst much of the rain soaks in, so creeks carve real channels from small catchments.
+    // Once started, a stream carries on downstream until it reaches open water or a real
+    // sink, so it is never broken into pieces.
+    const INCISED_M = opts.incisedM != null ? opts.incisedM : 1.0;
+    const INCISED_SHARE = opts.incisedShare != null ? opts.incisedShare : 0.2;
+    const ringR = Math.max(2, Math.round(12 / res));
+    const ring = [];
+    for (let a = 0; a < 16; a++) ring.push([Math.round(ringR * Math.cos(a * Math.PI / 8)), Math.round(ringR * Math.sin(a * Math.PI / 8))]);
+    function incised(i) {
+      const x = i % W, y = (i / W) | 0;
+      let sum = 0, n = 0;
+      for (const [ox, oy] of ring) {
+        const nx = x + ox, ny = y + oy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const v = bdem[ny * W + nx]; if (v < ND) continue;
+        sum += v; n++;
+      }
+      return n >= 8 && sum / n - bdem[i] >= INCISED_M;
+    }
+    const chan = new Uint8Array(N), fed = new Uint8Array(N);
+    for (let k = nOrd - 1; k >= 0; k--) {
+      const c = order[k];
+      if (parent[c] === -2 || water[c] || sinkCell[c]) continue;
+      if (fed[c] || acc[c] >= minCatchCells || (acc[c] >= minCatchCells * INCISED_SHARE && incised(c))) {
+        chan[c] = 1;
+        if (parent[c] >= 0) fed[parent[c]] = 1;
+      }
     }
     // how many stream cells flow into each, the Strahler order (upstream first), and each
     // cell's main upstream branch (the one draining the most land)
     const inflow = new Uint8Array(N);
     const strahler = new Uint8Array(N), maxIn = new Uint8Array(N), nMax = new Uint8Array(N);
-    const mainUp = new Int32Array(N).fill(-1);
+    const mainUp = new Int32Array(N);
+    let lines = [];
+    function buildLines() {
+    inflow.fill(0); strahler.fill(0); maxIn.fill(0); nMax.fill(0); mainUp.fill(-1);
     for (let k = nOrd - 1; k >= 0; k--) {
       const c = order[k];
       if (!chan[c]) continue;
@@ -362,7 +392,7 @@
     // One line per stream, from its source down to where it joins a bigger stream (it is not
     // that stream's main branch), or ends in a lake, a sink, or at the scan's edge. Each
     // stream cell belongs to exactly one line, so a creek is one feature, not many pieces.
-    const lines = [];
+    lines = [];
     for (let k = 0; k < nOrd && lines.length < opts.maxLines; k++) {
       const s = order[k];
       if (!chan[s] || inflow[s] !== 0) continue;
@@ -379,6 +409,18 @@
       if (pts.length < 2) continue;
       lines.push({ cells: pts, order: strahler[last], catchCells: acc[last], head: true, ends });
     }
+    }
+    buildLines();
+    // A side stream only a few metres long (a sinkhole's or a bank's wall draining into the
+    // creek) isn't a stream: drop it, and work the orders out again without it.
+    const MIN_SIDE = Math.max(3, Math.round(30 / res));
+    let stubs = 0;
+    for (const l of lines) {
+      if (l.ends !== 'joins' || l.order !== 1 || l.cells.length > MIN_SIDE) continue;
+      for (let q = 0; q < l.cells.length - 1; q++) chan[l.cells[q]] = 0;
+      stubs++;
+    }
+    if (stubs) buildLines();
 
     // ---- outlines and shapes ----
     function traceOf(cells) {
