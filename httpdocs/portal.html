@@ -265,7 +265,7 @@
      this site, and so the page's CSP form-action rule doesn't apply. -->
 <div class="donate-container">
 <button type="button" class="donate-btn theme-toggle-btn" data-theme-toggle aria-pressed="false">&#127769; Dark</button>
-<a class="donate-btn" href="https://www.paypal.com/donate/?business=Floridacavesurvey%40gmail.com&amp;item_name=Donation+to+the+Florida+Cave+and+Karst+Survey&amp;currency_code=USD" target="_blank" rel="noopener noreferrer" title="Donate to the Florida Cave and Karst Survey with PayPal (opens in a new tab)">&#10084; Donate</a>
+<a class="donate-btn" id="donate-link" style="display: none;" href="https://www.paypal.com/donate/?business=Floridacavesurvey%40gmail.com&amp;item_name=Donation+to+the+Florida+Cave+and+Karst+Survey&amp;currency_code=USD" target="_blank" rel="noopener noreferrer" title="Donate to the Florida Cave and Karst Survey with PayPal (opens in a new tab)">&#10084; Donate</a>
 </div>
 </div>
 </div>
@@ -1396,7 +1396,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=4"></script>
+<script src="js/tips.js?v=5"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=10"></script>
 <!-- Cave Profile page -->
@@ -5174,6 +5174,13 @@ function loadFcsDatabaseTable() {
       }
     }
 
+    // The Donate button starts hidden and is shown unless a webmaster has
+    // turned it off (Website Management > Donate Button)
+    function applyDonateVisibility(status) {
+      const link = document.getElementById('donate-link');
+      if (link && status) link.style.display = status.donateHidden ? 'none' : '';
+    }
+
     // Fetches the current site status. Always renders the top banner;
     // callers that also need maintenance-mode info (completeLogin(),
     // loadWebsiteManagementSettings()) read the resolved status object.
@@ -5182,6 +5189,7 @@ function loadFcsDatabaseTable() {
         const response = await fetch('/api/site-status');
         const status = await parseJsonResponse(response);
         renderSiteBanner(status);
+        applyDonateVisibility(status);
         return status;
       } catch (error) {
         console.error('Error loading site status:', error);
@@ -5709,6 +5717,9 @@ function loadFcsDatabaseTable() {
       if (readOnlyToggle) readOnlyToggle.checked = !!status.readOnlyMode;
       if (readOnlyMessageInput) readOnlyMessageInput.value = status.readOnlyMessage || '';
 
+      const donateToggle = document.getElementById('donate-hidden-toggle');
+      if (donateToggle) donateToggle.checked = !!status.donateHidden;
+
       const largeFilesToggle = document.getElementById('large-files-disabled-toggle');
       const largeFilesMessageInput = document.getElementById('large-files-message-input');
       if (largeFilesToggle) largeFilesToggle.checked = !!status.disableLargeFiles;
@@ -5791,6 +5802,28 @@ function loadFcsDatabaseTable() {
         }
       } catch (error) {
         console.error('Error saving read-only settings:', error);
+        if (statusEl) { statusEl.textContent = 'Error: ' + error.message; statusEl.style.color = '#b00'; }
+      }
+    }
+
+    async function saveDonateSettings() {
+      const statusEl = document.getElementById('donate-save-status');
+      const donateHidden = document.getElementById('donate-hidden-toggle').checked;
+      try {
+        const response = await fetch('/api/site-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ donateHidden }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Save failed');
+        applyDonateVisibility(result);
+        if (statusEl) {
+          statusEl.textContent = donateHidden ? 'Saved. The Donate button is now hidden for everyone.' : 'Saved. The Donate button is showing again.';
+          statusEl.style.color = 'green';
+        }
+      } catch (error) {
+        console.error('Error saving the Donate setting:', error);
         if (statusEl) { statusEl.textContent = 'Error: ' + error.message; statusEl.style.color = '#b00'; }
       }
     }

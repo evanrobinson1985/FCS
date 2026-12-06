@@ -744,7 +744,7 @@ try { const raw = JSON.parse(fs.readFileSync(STAFF_LOG_FILE, "utf8")); if (Array
 // Routine requests that aren't changes worth a line (or are logged elsewhere)
 const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/tips-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
 // The request fields worth recording - names, ids and choices, never secrets
-const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
+const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
 app.use((req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
   res.on("finish", () => { try {
@@ -1320,6 +1320,9 @@ const DEFAULT_SITE_CONFIG = {
   // requireLargeFilesEnabled() below.
   disableLargeFiles: false,
   disableLargeFilesMessage: "",
+  // Hides the PayPal Donate button everywhere (the header and the
+  // maintenance page), e.g. while the PayPal account is being changed
+  donateHidden: false,
   // Per-account login lockout policy (see /api/login) - was previously
   // hardcoded; exposed here so a webmaster can tune it without a deploy.
   loginLockoutThreshold: 5,
@@ -1525,6 +1528,7 @@ app.get("/api/site-status", (req, res) => {
     readOnlyMessage: siteConfig.readOnlyMessage,
     disableLargeFiles: siteConfig.disableLargeFiles,
     disableLargeFilesMessage: siteConfig.disableLargeFilesMessage,
+    donateHidden: !!siteConfig.donateHidden,
     hiddenTabs: siteConfig.hiddenTabs,
     hiddenMapTools: siteConfig.hiddenMapTools,
   });
@@ -1554,6 +1558,7 @@ app.post(
       readOnlyMessage,
       disableLargeFiles,
       disableLargeFilesMessage,
+      donateHidden,
       loginLockoutThreshold,
       loginLockoutMinutes,
       autoRestrictEnabled,
@@ -1610,6 +1615,9 @@ app.post(
     ) {
       return res.status(400).json({ error: "loginLockoutMinutes must be a whole number between 1 and 1440." });
     }
+    if (donateHidden !== undefined && typeof donateHidden !== "boolean") {
+      return res.status(400).json({ error: "donateHidden must be true or false." });
+    }
     if (autoRestrictEnabled !== undefined && typeof autoRestrictEnabled !== "boolean") {
       return res.status(400).json({ error: "autoRestrictEnabled must be true or false." });
     }
@@ -1632,6 +1640,7 @@ app.post(
     if (typeof readOnlyMessage === "string") updated.readOnlyMessage = readOnlyMessage.slice(0, 2000);
     if (typeof disableLargeFiles === "boolean") updated.disableLargeFiles = disableLargeFiles;
     if (typeof disableLargeFilesMessage === "string") updated.disableLargeFilesMessage = disableLargeFilesMessage.slice(0, 2000);
+    if (donateHidden !== undefined) updated.donateHidden = donateHidden;
     if (loginLockoutThreshold !== undefined) updated.loginLockoutThreshold = loginLockoutThreshold;
     if (loginLockoutMinutes !== undefined) updated.loginLockoutMinutes = loginLockoutMinutes;
     if (autoRestrictEnabled !== undefined) updated.autoRestrictEnabled = autoRestrictEnabled;

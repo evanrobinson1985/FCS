@@ -38,7 +38,7 @@
       </div>
     </div>
 
-    <div class="donate-section" style="margin-top: 25px; text-align: center;">
+    <div class="donate-section" id="donate-section" style="margin-top: 25px; text-align: center; display: none;">
       <h2 style="margin-bottom: 8px;">Support the Florida Cave and Karst Survey</h2>
       <p style="margin: 0 0 14px;">Your donation helps us document, study and protect Florida's caves.</p>
       <a href="https://www.paypal.com/donate/?business=Floridacavesurvey%40gmail.com&amp;item_name=Donation+to+the+Florida+Cave+and+Karst+Survey&amp;currency_code=USD" target="_blank" rel="noopener noreferrer"
@@ -137,6 +137,8 @@
   fetch('/api/site-status')
     .then(function (res) { return res.json(); })
     .then(function (status) {
+      // The Donate section shows unless a webmaster has hidden the button
+      if (status && !status.donateHidden) document.getElementById('donate-section').style.display = '';
       if (status && status.maintenanceMessage) {
         var el = document.getElementById('maintenance-message');
         el.innerHTML = '';

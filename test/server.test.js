@@ -4278,6 +4278,31 @@ describe("automatic restriction of suspicious accounts", () => {
   });
 });
 
+describe("Donate button switch", () => {
+  test("a webmaster can hide the Donate button for everyone, and only a webmaster", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    assert.equal((await request(app).get("/api/site-status")).body.donateHidden, false, "shown by default");
+    assert.equal((await request(app).post("/api/site-config").set(wm).send({ donateHidden: "yes" })).status, 400);
+    await seedUser({ username: "donatemember", password: "DonateMember123!", role: "member" });
+    const m = { Authorization: `Bearer ${await login("donatemember", "DonateMember123!")}` };
+    assert.equal((await request(app).post("/api/site-config").set(m).send({ donateHidden: true })).status, 403);
+    try {
+      assert.equal((await request(app).post("/api/site-config").set(wm).send({ donateHidden: true })).status, 200);
+      assert.equal((await request(app).get("/api/site-status")).body.donateHidden, true, "visitors who aren't logged in see it hidden");
+    } finally {
+      await request(app).post("/api/site-config").set(wm).send({ donateHidden: false });
+    }
+    assert.equal((await request(app).get("/api/site-status")).body.donateHidden, false);
+  });
+  test("the page and the maintenance page start with the Donate button hidden until the setting says so", () => {
+    const portal = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    assert.match(portal, /<a class="donate-btn" id="donate-link" style="display: none;"/);
+    const maint = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "maintenance.html"), "utf8");
+    assert.match(maint, /id="donate-section"[^>]*display: none;/);
+    assert.match(maint, /!status\.donateHidden/);
+  });
+});
+
 describe("attack detection and Security Alerts", () => {
   let wm;
   const alerts = async () => (await request(app).get("/api/security-alerts").set(wm)).body;

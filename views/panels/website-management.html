@@ -128,6 +128,19 @@
       </div>
     </div>
 
+    <div class="control-section" id="donate-settings-section">
+      <h4>Donate Button</h4>
+      <p style="margin-bottom: 10px;">The &#10084; Donate button in the page header (and on the maintenance page) opens PayPal's donation page for Floridacavesurvey@gmail.com. Hide it while that PayPal account isn't the right one; it disappears for everyone, logged in or not.</p>
+      <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
+        <input type="checkbox" id="donate-hidden-toggle" style="width: 18px; height: 18px;">
+        <strong>Hide the Donate button</strong>
+      </label>
+      <div>
+        <button type="button" class="btn-success" onclick="saveDonateSettings()">Save Donate Setting</button>
+        <span id="donate-save-status" style="margin-left: 10px;"></span>
+      </div>
+    </div>
+
     <div class="control-section">
       <h4>Large File Uploads/Downloads</h4>
       <p style="margin-bottom: 10px;">Blocks uploading AND viewing/downloading narrative photos and cave map files (GeoTIFFs, shapefiles) site-wide, for every role including admin and webmaster - use this while the server isn't set up to handle large files yet. Submitting and editing cave data, and narratives themselves, keep working normally.</p>

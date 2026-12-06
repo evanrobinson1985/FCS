@@ -26,6 +26,8 @@
   //   tips: one unread one after each login, and all of them from Ask Clippy)
   // target: CSS selector for what Clippy stands beside and highlights (optional)
   // staff: only for admins and webmasters
+  // needsTarget: skipped while its target isn't on the page (e.g. the Donate
+  //   button when a webmaster has hidden it)
   const TIPS = [
     { id: 'welcome', tab: '*', title: 'Welcome',
       text: 'Hi! I\'m Clippy. It looks like you\'re exploring the site! I\'ll pop up with a tip or two the first times you open each part of it. Tap the 📎 in the corner any time to ask me for tips, or turn tips off here or from the ⚙️ menu.' },
@@ -45,7 +47,7 @@
       text: 'Found something broken, or wish the site did something? Open Site Updates and use "Report a bug" or "Request a feature". The webmasters read every one.' },
     { id: 'gen-logout', tab: 'any', target: '#logout-btn', title: 'Shared computers',
       text: 'On a shared or public computer, tap Log Out when you\'re done, so the next person can\'t see cave locations.' },
-    { id: 'gen-donate', tab: 'any', target: 'a.donate-btn', title: 'Supporting the Survey',
+    { id: 'gen-donate', tab: 'any', target: '#donate-link', needsTarget: true, title: 'Supporting the Survey',
       text: 'The Donate button supports the Florida Cave and Karst Survey through PayPal. It opens in a new tab, so you won\'t lose your place here.' },
     { id: 'gen-cavejump', tab: 'any', target: 'a[href="/cave-jump"]', title: 'Take a break',
       text: 'Need a break? Cave Jump, at the very bottom of the page, is a little game with a Top 10 scoreboard. Can you beat the webmasters?' },
@@ -558,6 +560,7 @@
     let target = null;
     try { target = tip.target ? document.querySelector(tip.target) : null; } catch (err) { target = null; } // (an older browser without :has())
     if (!visible(target)) target = null;
+    if (!target && tip.needsTarget) { showing = null; markSeen(tip); showNext(); return; }
     if (target) {
       // Bring it on screen if it's above or below what's showing
       const r = target.getBoundingClientRect();
