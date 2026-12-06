@@ -16,8 +16,11 @@
  * way the original Office assistant moved: it pops up, blinks, looks around
  * and at the tip, raises its eyebrows, leans and bobs, and waves goodbye.
  *
- * window.FCSClippy = { mount(container) -> Promise<boolean>, play(name), lookAtTip(),
- *   unmount() }. mount() resolves false if WebGL or the model isn't available;
+ * window.FCSClippy = { mount(container) -> Promise<boolean>, play(name, arg),
+ *   lookToward(dx, dy), leave() -> Promise, unmount() }. tips.js moves the
+ * canvas around the page; play('travel', dir) makes the trip look like a hop
+ * (dir -1 left, 1 right) and lookToward() turns the eyes and a lean toward
+ * the feature a tip is about (dx, dy: -1..1, screen directions; 0, 0 = ahead). mount() resolves false if WebGL or the model isn't available;
  * tips.js then shows a still picture instead.
  */
 import {
@@ -34,6 +37,8 @@ const BONES = {
 };
 const LID_CLOSED = 1.9;   // eyelid turn (radians) that shuts the eye
 const BROW_UP = -0.5;     // eyebrow turn that raises it
+// How far the eyes turn and the body leans for lookToward(1, 1)
+const LOOK_EYE_YAW = 0.55, LOOK_EYE_PITCH = 0.3, LOOK_LEAN = -0.14, LOOK_NOD = 0.08;
 
 let modelPromise = null;
 function loadModel() {
@@ -72,6 +77,22 @@ const MOVES = {
   browWiggle: { ms: 900, fn: (t, p) => { p.brow += 0.8 * Math.max(0, Math.sin(t * Math.PI * 4)) * bump(t); } },
   lean: { ms: 2400, fn: (t, p) => { p.tilt += 0.16 * bump(t); p.nod += 0.08 * bump(t); p.eyePitch += 0.2 * bump(t); } },
   bounce: { ms: 700, fn: (t, p) => { p.hop += 0.12 * bump(t); p.squash += 0.08 * bump(t * 2); } },
+  // Off to another part of the page: crouch, a hop or two leaning the way
+  // it's going, and a little settle on landing
+  travel: { ms: 900, fn: (t, p, dir) => {
+    const d = dir || 0;
+    const crouch = t < 0.12 ? bump(t / 0.24) : 0;
+    const air = t >= 0.12 && t < 0.88 ? (t - 0.12) / 0.76 : -1;
+    p.squash += 0.1 * crouch;
+    if (air >= 0) { p.hop += 0.14 * Math.abs(Math.sin(air * Math.PI * 2)); p.squash -= 0.05 * bump(air); }
+    p.tilt += -0.22 * d * bump(t); p.spin += 0.35 * d * bump(t);
+    if (t >= 0.88) p.squash += 0.08 * bump((t - 0.88) / 0.12);
+    p.brow += 0.5 * bump(t);
+  } },
+  // "Look here!": eyebrows up and a bob toward the feature
+  point: { ms: 1100, fn: (t, p) => {
+    p.brow += bump(t); p.hop += 0.06 * bump(t * 2); p.squash += 0.04 * bump(t * 3);
+  } },
   // Clicked: a quick shake, like being poked
   wiggle: { ms: 800, fn: (t, p) => { p.tilt += 0.18 * Math.sin(t * Math.PI * 6) * (1 - t); p.brow += bump(t); p.lid = Math.max(p.lid, bump(t * 3) * (t < 0.34 ? 1 : 0)); } },
   // Goodbye: a lean and a shrink back into the paper
@@ -79,9 +100,9 @@ const MOVES = {
 };
 const IDLE = ['blink', 'blink', 'blink', 'doubleBlink', 'lookAround', 'lookUp', 'browWiggle', 'lean', 'bounce'];
 
-function startMove(name) {
+function startMove(name, arg) {
   if (!state || !MOVES[name]) return;
-  state.moves.push({ name, start: performance.now() });
+  state.moves.push({ name, arg, start: performance.now() });
 }
 
 function frame(now) {
@@ -96,10 +117,15 @@ function frame(now) {
   state.moves = state.moves.filter((m) => {
     const t = (now - m.start) / MOVES[m.name].ms;
     if (t >= 1) { if (m.name === 'exit') p.scale = 0; return false; }
-    MOVES[m.name].fn(t, p);
+    MOVES[m.name].fn(t, p, m.arg);
     return true;
   });
   if (state.gone) p.scale = 0;
+  // Turned toward the feature being talked about (eased, so it glides)
+  const L = state.look, G = state.lookGoal;
+  L.x += (G.x - L.x) * 0.08; L.y += (G.y - L.y) * 0.08;
+  p.eyeYaw += LOOK_EYE_YAW * L.x; p.eyePitch += LOOK_EYE_PITCH * L.y;
+  p.tilt += LOOK_LEAN * L.x; p.nod += LOOK_NOD * L.y;
   // Idle moves every few seconds while nothing else is playing
   if (!state.moves.length && !state.gone && now > state.nextIdle) {
     startMove(IDLE[Math.floor(Math.random() * IDLE.length)]);
@@ -184,14 +210,20 @@ async function mount(container) {
   renderer.domElement.style.cursor = 'pointer';
   renderer.domElement.addEventListener('click', () => startMove('wiggle'));
 
-  state = { renderer, scene, camera, holder, bones, moves: [], nextIdle: performance.now() + 2500, base: { lift: sz.y * 0.25 }, model, gone: false };
+  state = { renderer, scene, camera, holder, bones, moves: [], look: { x: 0, y: 0 }, lookGoal: { x: 0, y: 0 }, nextIdle: performance.now() + 2500, base: { lift: sz.y * 0.25 }, model, gone: false };
   startMove('enter');
   setTimeout(() => startMove('blink'), 1200);
   state.raf = requestAnimationFrame(frame);
   return true;
 }
 
-function play(name) { if (state) { state.gone = false; startMove(name); } }
+function play(name, arg) { if (state) { state.gone = false; startMove(name, arg); } }
+
+function lookToward(dx, dy) {
+  if (!state) return;
+  const c = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
+  state.lookGoal = { x: c(dx), y: c(dy) };
+}
 
 // Leaves with the exit move, then stops drawing
 function leave() {
@@ -211,4 +243,4 @@ function unmount() {
   state = null;
 }
 
-window.FCSClippy = { mount, play, leave, unmount };
+window.FCSClippy = { mount, play, lookToward, leave, unmount };

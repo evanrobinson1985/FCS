@@ -82,7 +82,7 @@
   ];
 
   const MIN_VISIBLE_PX = 4;
-  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=1';
+  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=2';
   const CLIPPY_STILL = '/assets/clippy/clippy.png';
   const CREDIT = {
     model: 'https://sketchfab.com/3d-models/clippy-fe8e85c14ecd4f6fa5e02ea6ac296eef',
@@ -97,6 +97,8 @@
   let clippyScript = null; // Promise for the bundle
   let clippyLive = false;  // the 3D Clippy is on screen (not the still picture)
   let clippyGen = 0;       // which Clippy is current (one may still be leaving)
+  let clippyBorn = 0;      // when the current Clippy popped up
+  let pointingAt = null;   // the feature Clippy is standing beside
 
   const token = () => sessionStorage.getItem('sessionToken');
   const isStaff = () => window.FCSRole && FCSRole.isAdminOrWebmaster();
@@ -113,21 +115,28 @@
     const st = document.createElement('style');
     st.id = 'fcs-tips-style';
     st.textContent = `
-      .fcs-tip-wrap { position: fixed; left: 12px; bottom: 8px; z-index: 2990; width: 360px; max-width: calc(100vw - 24px);
-        pointer-events: none; font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-      .fcs-clippy { width: 130px; height: 130px; pointer-events: auto; }
+      /* A layer over the page: Clippy and his bubble are placed in it by
+         place() below, beside whatever the tip is about */
+      .fcs-tip-wrap { position: fixed; inset: 0; z-index: 2990; pointer-events: none; overflow: hidden;
+        font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+      .fcs-clippy { position: absolute; left: 12px; top: calc(100vh - 138px); width: 130px; height: 130px; pointer-events: auto;
+        transition: left .9s cubic-bezier(.45,.05,.35,1), top .9s cubic-bezier(.45,.05,.35,1); }
+      .fcs-tip-wrap.fcs-follow .fcs-clippy, .fcs-tip-wrap.fcs-follow .fcs-tip { transition-duration: .12s; }
       .fcs-clippy canvas { display: block; }
       .fcs-clippy img { width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
       .fcs-clippy img.fcs-bob { animation: fcs-clippy-bob 2.4s ease-in-out infinite; transform-origin: 50% 100%; }
       @keyframes fcs-clippy-bob { 0%,100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg) translateY(-3px); } }
-      .fcs-tip { position: relative; pointer-events: auto; margin: 0 0 14px 0; background: #ffffe1; color: #1f2937;
+      .fcs-tip { position: absolute; width: 360px; max-width: calc(100vw - 16px); box-sizing: border-box;
+        transition: left .25s, top .25s; pointer-events: auto; background: #ffffe1; color: #1f2937;
         border: 1px solid #6b6340; border-radius: 12px; box-shadow: 0 6px 22px rgba(0,0,0,.25);
         animation: fcs-tip-in .25s ease-out; }
       @keyframes fcs-tip-in { from { opacity: 0; transform: translateY(8px) scale(.97); } }
-      /* the bubble's tail, pointing down at Clippy */
-      .fcs-tip::before, .fcs-tip::after { content: ''; position: absolute; left: 52px; border-style: solid; }
+      /* the bubble's tail, pointing at Clippy (down, or up when the bubble is below him) */
+      .fcs-tip::before, .fcs-tip::after { content: ''; position: absolute; left: var(--tail, 52px); border-style: solid; }
       .fcs-tip::before { bottom: -15px; border-width: 15px 12px 0 0; border-color: #6b6340 transparent transparent; }
-      .fcs-tip::after { bottom: -13px; left: 53px; border-width: 13px 10px 0 0; border-color: #ffffe1 transparent transparent; }
+      .fcs-tip::after { bottom: -13px; margin-left: 1px; border-width: 13px 10px 0 0; border-color: #ffffe1 transparent transparent; }
+      .fcs-tip.fcs-below::before { bottom: auto; top: -15px; border-width: 0 12px 15px 0; border-color: transparent transparent #6b6340; }
+      .fcs-tip.fcs-below::after { bottom: auto; top: -13px; border-width: 0 10px 13px 0; border-color: transparent transparent #ffffe1; }
       .fcs-tip-head { display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 0 12px; }
       .fcs-tip h4 { margin: 0; font-size: 15px; color: #1f2937; flex: 1; }
       .fcs-tip p { margin: 4px 12px 8px; }
@@ -144,9 +153,9 @@
       .fcs-tip-target { outline: 3px solid #f59e0b !important; outline-offset: 3px; border-radius: 4px;
         animation: fcs-tip-pulse 1.2s ease-in-out 3; }
       @keyframes fcs-tip-pulse { 50% { outline-color: rgba(245,158,11,.25); } }
-      @media (max-width: 600px) { .fcs-tip-wrap { left: 6px; right: 6px; width: auto; max-width: none; } .fcs-clippy { width: 100px; height: 100px; }
-        .fcs-tip::before { left: 40px; } .fcs-tip::after { left: 41px; } }
-      @media (prefers-reduced-motion: reduce) { .fcs-tip-target, .fcs-tip, .fcs-clippy img.fcs-bob { animation: none; } }
+      @media (max-width: 600px) { .fcs-clippy { width: 100px; height: 100px; top: calc(100vh - 108px); } }
+      @media (prefers-reduced-motion: reduce) { .fcs-tip-target, .fcs-tip, .fcs-clippy img.fcs-bob { animation: none; }
+        .fcs-clippy, .fcs-tip { transition: none; } }
     `;
     document.head.appendChild(st);
   }
@@ -202,6 +211,7 @@
     wrap.appendChild(stage);
     document.body.appendChild(wrap);
     clippyLive = false;
+    clippyBorn = Date.now();
     const gen = ++clippyGen;
     if (!reducedMotion() && await loadClippy()) {
       let live = false;
@@ -233,9 +243,130 @@
     document.querySelectorAll('.fcs-tip-target').forEach(n => n.classList.remove('fcs-tip-target'));
   }
 
+  // ---- Where Clippy stands ----
+  // Beside the feature a tip is about (to its right, else its left, else
+  // below or above it), or in the bottom-left corner when there isn't one.
+  // His bubble goes above or below him, on whichever side covers the least
+  // of that feature.
+  const EDGE = 8, GAP = 10, TAIL = 52;
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const viewW = () => document.documentElement.clientWidth || window.innerWidth;
+  const viewH = () => window.innerHeight;
+  const stageOf = (wrap) => wrap && wrap.querySelector('.fcs-clippy');
+
+  function onScreen(node) {
+    if (!visible(node)) return null;
+    const r = node.getBoundingClientRect();
+    return r.bottom > 0 && r.top < viewH() && r.right > 0 && r.left < viewW() ? r : null;
+  }
+
+  function clippySpot(S, r) {
+    const vw = viewW(), vh = viewH();
+    if (!r) return { x: 12, y: vh - S - EDGE };
+    const midY = clamp(r.top + r.height / 2 - S / 2, EDGE, vh - S - EDGE);
+    if (r.right + GAP + S <= vw - EDGE) return { x: r.right + GAP, y: midY };
+    if (r.left - GAP - S >= EDGE) return { x: r.left - GAP - S, y: midY };
+    // A wide feature (or a phone): under it, or over it, near its left end
+    const x = clamp(r.left + 16, EDGE, vw - S - EDGE);
+    if (r.bottom + GAP + S <= vh - EDGE) return { x, y: r.bottom + GAP };
+    if (r.top - GAP - S >= EDGE) return { x, y: r.top - GAP - S };
+    return { x: clamp(r.right - S - 16, EDGE, vw - S - EDGE), y: clamp(r.bottom - S - 8, EDGE, vh - S - EDGE) };
+  }
+
+  function overlap(a, b) {
+    if (!b) return 0;
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  function bubbleSpot(card, spot, S, r) {
+    const vw = viewW(), vh = viewH();
+    const W = card.offsetWidth, H = card.offsetHeight;
+    const cx = spot.x + S / 2;
+    const options = [];
+    // tail end at Clippy: the bubble reaching right of him, or left of him
+    [cx - TAIL, cx - W + TAIL].forEach((l) => {
+      const left = clamp(l, EDGE, vw - W - EDGE);
+      [{ top: spot.y - H - 14, below: false }, { top: spot.y + S + 14, below: true }].forEach((v) => {
+        const box = { left, top: v.top, right: left + W, bottom: v.top + H };
+        const fits = v.top >= EDGE && v.top + H <= vh - EDGE;
+        options.push({ left, top: v.top, below: v.below, cost: (fits ? 0 : 1e9) + overlap(box, r) });
+      });
+    });
+    return options.reduce((a, b) => (b.cost < a.cost ? b : a));
+  }
+  function placeBubble(card, spot, S, r) {
+    const vh = viewH();
+    const W = card.offsetWidth, H = card.offsetHeight;
+    const cx = spot.x + S / 2;
+    const best = bubbleSpot(card, spot, S, r);
+    const top = clamp(best.top, EDGE, Math.max(EDGE, vh - H - EDGE));
+    card.style.left = best.left + 'px';
+    card.style.top = top + 'px';
+    card.classList.toggle('fcs-below', best.below);
+    card.style.setProperty('--tail', clamp(cx - best.left - 6, 14, W - 30) + 'px');
+  }
+
+  function lookAt(spot, S, r) {
+    if (!clippyLive || !window.FCSClippy) return;
+    if (!r) { FCSClippy.lookToward(0, 0); return; }
+    const dx = (r.left + r.width / 2) - (spot.x + S / 2);
+    const dy = (r.top + r.height / 2) - (spot.y + S / 2);
+    FCSClippy.lookToward(clamp(dx / 150, -1, 1), clamp(dy / 150, -1, 1));
+  }
+
+  // Hops over to the feature (or the corner)
+  async function moveClippy(wrap, r) {
+    const stage = stageOf(wrap);
+    const S = stage.offsetWidth || 130;
+    const spot = clippySpot(S, r);
+    const from = { x: stage.offsetLeft, y: stage.offsetTop };
+    // A Clippy who has only just popped up finishes doing so first
+    const settle = 1000 - (Date.now() - clippyBorn);
+    if (settle > 0) await wait(settle);
+    stage.style.left = spot.x + 'px';
+    stage.style.top = spot.y + 'px';
+    if (Math.hypot(spot.x - from.x, spot.y - from.y) > 24 && !reducedMotion()) {
+      if (clippyLive && window.FCSClippy) {
+        FCSClippy.lookToward(0, 0);
+        FCSClippy.play('travel', Math.sign(spot.x - from.x));
+      }
+      await wait(950);
+    }
+    return { spot, S };
+  }
+
+  // Scrolling or resizing: Clippy and his bubble stay with the feature
+  let followFrame = 0, followEnd = null;
+  function follow() {
+    if (followFrame) return;
+    followFrame = requestAnimationFrame(() => {
+      followFrame = 0;
+      const wrap = document.getElementById('fcs-tip-wrap');
+      const card = document.getElementById('fcs-tip');
+      if (!wrap || !card || card.style.visibility === 'hidden') return;
+      wrap.classList.add('fcs-follow');
+      const stage = stageOf(wrap);
+      const S = stage.offsetWidth || 130;
+      const r = onScreen(pointingAt);
+      const spot = clippySpot(S, r);
+      stage.style.left = spot.x + 'px';
+      stage.style.top = spot.y + 'px';
+      placeBubble(card, spot, S, r);
+      lookAt(spot, S, r);
+      clearTimeout(followEnd);
+      followEnd = setTimeout(() => wrap.classList.remove('fcs-follow'), 250);
+    });
+  }
+  window.addEventListener('scroll', follow, { passive: true, capture: true });
+  window.addEventListener('resize', follow);
+
   // Removes the speech bubble (Clippy stays if more tips are coming)
   function hideBubble() {
     clearHighlight();
+    pointingAt = null;
     const card = document.getElementById('fcs-tip');
     if (card) card.remove();
     showing = null;
@@ -306,17 +437,44 @@
     credit.appendChild(link('CC BY 4.0', CREDIT.licence));
     credit.appendChild(document.createTextNode(', animated for this site.'));
     card.appendChild(head); card.appendChild(el('p', null, tip.text)); card.appendChild(foot); card.appendChild(credit);
-    wrap.insertBefore(card, wrap.firstChild);
 
-    const target = tip.target && document.querySelector(tip.target);
-    if (visible(target)) {
-      target.classList.add('fcs-tip-target');
+    let target = tip.target && document.querySelector(tip.target);
+    if (!visible(target)) target = null;
+    if (target) {
       // Bring it on screen if it's above or below what's showing
       const r = target.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > window.innerHeight - 40) {
+      if (r.bottom < 0 || r.top > viewH() - 40) {
         target.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+        await wait(reducedMotion() ? 50 : 600);
+        if (showing !== tip) return;
       }
     }
+    // On a small screen there may be no room for Clippy and his bubble
+    // without covering it: the page scrolls it up near the top to make some
+    card.style.visibility = 'hidden';
+    wrap.appendChild(card);
+    if (target) {
+      const S0 = (stageOf(wrap) || {}).offsetWidth || 130;
+      const r0 = onScreen(target);
+      if (r0 && r0.top > 80 && bubbleSpot(card, clippySpot(S0, r0), S0, r0).cost > 0) {
+        window.scrollBy({ top: r0.top - 70, behavior: reducedMotion() ? 'auto' : 'smooth' });
+        await wait(reducedMotion() ? 50 : 600);
+        if (showing !== tip) return;
+      }
+    }
+    card.remove();
+    // Clippy hops over to it, then the bubble appears and he points it out
+    pointingAt = target;
+    const { spot, S } = await moveClippy(wrap, onScreen(target));
+    if (showing !== tip || !wrap.isConnected) return;
+    const r = onScreen(target);
+    card.style.visibility = 'hidden';
+    wrap.appendChild(card);
+    placeBubble(card, spot, S, r);
+    card.style.visibility = '';
+    if (target) target.classList.add('fcs-tip-target');
+    lookAt(spot, S, r);
+    if (target && clippyLive && window.FCSClippy) FCSClippy.play('point');
 
     const done = () => { markSeen(tip); hideBubble(); document.removeEventListener('keydown', onKey); };
     const closeAll = () => { done(); queue = []; dismissClippy(); };
