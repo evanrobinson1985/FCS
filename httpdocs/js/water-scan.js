@@ -30,6 +30,8 @@
  *      enough and big enough to hold a big storm's runoff from everything
  *      draining into it (in Florida's karst, a stream that sinks underground).
  *      Pools and ponds along a creek fill and overflow, so it carries on.
+ *      A real sink drains away at its lowest point, so streams inside it run
+ *      down to there (a creek down a closed karst gorge to its swallet).
  *      Streams also end where they run into open water. Each stream is one
  *      line from its source to where it joins a bigger one, ranked by Strahler
  *      stream order and smoothed.
@@ -238,7 +240,7 @@
     // ---- 1b + 2: fill and flow direction (Priority-Flood, recording where each cell was reached from) ----
     const filled = new Float32Array(bdem);
     const closed = new Uint8Array(N);
-    const parent = new Int32Array(N).fill(-2);    // -2: no data, -1: drains off the edge
+    const parent = new Int32Array(N).fill(-2);    // -2: no data, -1: drains off the edge, -3: a real sink's bottom
     const order = new Int32Array(N); let nOrd = 0;
     let hsize = 0;
     // Ordered by filled level, then by the ground itself: inside a filled depression (where
@@ -264,7 +266,7 @@
       hidx[p] = li; hkey[p] = lk; hgnd[p] = lg;
       return top;
     }
-    function flood() {
+    function flood(outlets) {
     filled.set(bdem); closed.fill(0); parent.fill(-2); nOrd = 0; hsize = 0;
     for (let i = 0; i < N; i++) if (!valid(i)) closed[i] = 1;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -273,6 +275,8 @@
       if (!edge) edge = !valid(i - 1) || !valid(i + 1) || !valid(i - W) || !valid(i + W);
       if (edge) { closed[i] = 1; parent[i] = -1; hpush(i, filled[i]); }
     }
+    // real sinks: water drains away at their bottom, like at the edge
+    if (outlets) for (const i of outlets) if (!closed[i]) { closed[i] = 1; parent[i] = -3; hpush(i, filled[i]); }
     while (hsize > 0) {
       const c = hpop();
       order[nOrd++] = c;
@@ -289,6 +293,69 @@
     }
     flood();
 
+    // ---- 3 + 4: depressions, then flow accumulation ----
+    // A closed depression (the filled DEM sits above the ground) only ends a stream if it's a
+    // real sink: deep and big enough (SINK_DEPTH, SINK_AREA), AND able to hold the runoff of
+    // a big storm from everything draining into it (RUNOFF_M of water over its catchment).
+    // A sinkhole in a field easily holds its own small catchment's runoff and swallows the
+    // water. A pool, a cave-stream sink in a ravine or a pond behind a road along a creek
+    // fills and overflows, so the creek carries on through it, as one line.
+    // A real sink is then made an outlet: the flood is run again with its lowest point
+    // draining away (water sinks there), so streams inside it run down to its bottom - a
+    // creek down a closed karst gorge to where it goes underground - instead of vanishing.
+    const RUNOFF_M = opts.runoffM != null ? opts.runoffM : 0.05;
+    const depId = new Int32Array(N);      // 0: not in a depression
+    let deps = [null];                    // [id] = { volume, deepest, cells, low }
+    function findDepressions() {
+      depId.fill(0); deps = [null];
+      const q = stack;
+      for (let s = 0; s < N; s++) {
+        if (depId[s] || parent[s] === -2 || filled[s] - bdem[s] <= 0.02) continue;
+        const id = deps.length;
+        let qh = 0, qt = 0, deepest = 0, volume = 0, low = s;
+        q[qt++] = s; depId[s] = id;
+        while (qh < qt) {
+          const c = q[qh++], cx = c % W, cy = (c / W) | 0;
+          const dep = filled[c] - bdem[c]; volume += dep; if (dep > deepest) { deepest = dep; low = c; }
+          for (let k = 0; k < 8; k++) {
+            const nx = cx + dx[k], ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (depId[n] || parent[n] === -2 || filled[n] - bdem[n] <= 0.02) continue;
+            depId[n] = id; q[qt++] = n;
+          }
+        }
+        deps.push({ volume: volume * cellArea, deepest, cells: qt, low });
+      }
+    }
+    // every cell drains after the cells that drain into it (reverse flood order)
+    const acc = new Float32Array(N);
+    function accumulate() {
+      acc.fill(0);
+      for (let k = nOrd - 1; k >= 0; k--) {
+        const c = order[k];
+        acc[c] += 1;
+        const p = parent[c];
+        if (p >= 0) acc[p] += acc[c];
+      }
+    }
+    const outlets = [];
+    function settleSinks() {
+    for (let round = 0; ; round++) {
+      findDepressions();
+      accumulate();
+      if (round === 3) break;
+      const inflowCells = new Float64Array(deps.length);
+      for (let c = 0; c < N; c++) { const d = depId[c]; if (d && parent[c] >= 0 && depId[parent[c]] !== d) inflowCells[d] += acc[c]; }
+      let added = 0;
+      for (let d = 1; d < deps.length; d++) {
+        const x = deps[d];
+        if (x.deepest >= SINK_DEPTH && x.cells * cellArea >= SINK_AREA && x.volume >= inflowCells[d] * cellArea * RUNOFF_M) { outlets.push(x.low); added++; }
+      }
+      if (!added) break;
+      flood(outlets);
+    }
+    }
     // ---- 1c: culverts into closed basins ----
     // The cuts above only run to ground lower than a pit's floor. Where a creek runs under a
     // road from one closed hollow into another (common in karst), there may be none: the
@@ -299,7 +366,7 @@
     // the culvert, not the long way round. Its floor stays a hollow, so a real sink is still
     // judged as one below.
     let culverts = 0;
-    {
+    function culvertPass() {
       const S = Math.max(2, Math.min(80, Math.ceil((opts.breachLenM != null ? opts.breachLenM : 60) / res)));
       const MAXD = opts.breachDepthM != null ? opts.breachDepthM : 6;
       const LOWER = 0.3;
@@ -377,66 +444,13 @@
         }
         culverts++;
       }
-      if (culverts) flood();
+      return cuts.length;
     }
 
-    // ---- 3 + 4: depressions, then flow accumulation ----
-    // A closed depression (the filled DEM sits above the ground) only ends a stream if it's a
-    // real sink: deep and big enough (SINK_DEPTH, SINK_AREA), AND able to hold the runoff of
-    // a big storm from everything draining into it (RUNOFF_M of water over its catchment).
-    // A sinkhole in a field easily holds its own small catchment's runoff and swallows the
-    // water. A pool, a cave-stream sink in a ravine or a pond behind a road along a creek
-    // fills and overflows, so the creek carries on through it, as one line.
-    const RUNOFF_M = opts.runoffM != null ? opts.runoffM : 0.05;
-    const depId = new Int32Array(N);      // 0: not in a depression
-    const deps = [null];                  // [id] = { volume, deepest, cells }
-    {
-      const q = stack;
-      for (let s = 0; s < N; s++) {
-        if (depId[s] || parent[s] === -2 || filled[s] - bdem[s] <= 0.02) continue;
-        const id = deps.length;
-        let qh = 0, qt = 0, deepest = 0, volume = 0;
-        q[qt++] = s; depId[s] = id;
-        while (qh < qt) {
-          const c = q[qh++], cx = c % W, cy = (c / W) | 0;
-          const dep = filled[c] - bdem[c]; volume += dep; if (dep > deepest) deepest = dep;
-          for (let k = 0; k < 8; k++) {
-            const nx = cx + dx[k], ny = cy + dy[k];
-            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-            const n = ny * W + nx;
-            if (depId[n] || parent[n] === -2 || filled[n] - bdem[n] <= 0.02) continue;
-            depId[n] = id; q[qt++] = n;
-          }
-        }
-        deps.push({ volume: volume * cellArea, deepest, cells: qt, sink: false });
-      }
-    }
-    // every cell drains after the cells that drain into it (reverse flood order)
-    const acc = new Float32Array(N);
-    function accumulate(stopAtSinks) {
-      acc.fill(0);
-      for (let k = nOrd - 1; k >= 0; k--) {
-        const c = order[k];
-        acc[c] += 1;
-        const p = parent[c];
-        if (p < 0) continue;
-        const d = depId[c];
-        if (stopAtSinks && d && depId[p] !== d && deps[d].sink) continue;   // swallowed
-        acc[p] += acc[c];
-      }
-    }
-    accumulate(false);
-    const inflowCells = new Float64Array(deps.length);
-    for (let c = 0; c < N; c++) { const d = depId[c]; if (d && parent[c] >= 0 && depId[parent[c]] !== d) inflowCells[d] += acc[c]; }
-    let nSinks = 0;
-    for (let d = 1; d < deps.length; d++) {
-      const x = deps[d];
-      x.sink = x.deepest >= SINK_DEPTH && x.cells * cellArea >= SINK_AREA && x.volume >= inflowCells[d] * cellArea * RUNOFF_M;
-      if (x.sink) nSinks++;
-    }
-    if (nSinks) accumulate(true);
-    const sinkCell = new Uint8Array(N);
-    for (let c = 0; c < N; c++) if (depId[c] && deps[depId[c]].sink) sinkCell[c] = 1;
+    // sinks first (so a creek's way into one is open), then culverts, then sinks again
+    settleSinks();
+    if (culvertPass()) { flood(outlets); settleSinks(); }
+
 
     // A stream starts where enough land drains to a cell - or a fifth of that where the ground
     // is cut into a channel (at least INCISED_M below the land around it, about 12 m away):
@@ -462,7 +476,7 @@
     const chan = new Uint8Array(N), fed = new Uint8Array(N);
     for (let k = nOrd - 1; k >= 0; k--) {
       const c = order[k];
-      if (parent[c] === -2 || water[c] || sinkCell[c]) continue;
+      if (parent[c] === -2 || water[c]) continue;
       if (fed[c] || acc[c] >= minCatchCells || (acc[c] >= minCatchCells * INCISED_SHARE && incised(c))) {
         chan[c] = 1;
         if (parent[c] >= 0) fed[parent[c]] = 1;
@@ -499,8 +513,8 @@
       let c = s, last = s, ends = 'edge';
       for (;;) {
         const p = parent[c];
-        if (p < 0) break;
-        if (!chan[p]) { pts.push(p); ends = water[p] ? 'water' : sinkCell[p] ? 'sink' : 'edge'; break; }
+        if (p < 0) { if (p === -3) ends = 'sink'; break; }
+        if (!chan[p]) { pts.push(p); ends = water[p] ? 'water' : 'edge'; break; }
         pts.push(p);
         if (mainUp[p] !== c) { ends = 'joins'; break; }   // a tributary: it ends where it joins
         last = p; c = p;
