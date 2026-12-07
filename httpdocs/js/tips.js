@@ -85,15 +85,15 @@
     // and by Ask Clippy while one is open) ----
     { id: 'popup-details', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .cave-popup h3', title: 'Reading a cave popup',
       text: 'This is the cave\'s record: its ID and name, type, county, coordinates and how accurate they are, who owns the land, entry status, size, equipment needed and any hazards (shown in red). Scroll inside the popup to see it all.' },
-    { id: 'popup-profile', tab: 'cave-popup', requires: ['tab:cave-profile'], needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Full Profile',
+    { id: 'popup-profile', tab: 'cave-popup', requires: ['tab:cave-profile'], needsTarget: true, target: '.leaflet-popup .popup-actions .cp-entry', title: 'Full Profile',
       text: 'Full Profile opens everything the site has on this cave on one page: its details, location history, trip reports and photos, and its maps.' },
-    { id: 'popup-narrative', tab: 'cave-popup', requires: ['tab:narrative-tab'], needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Trip reports',
+    { id: 'popup-narrative', tab: 'cave-popup', requires: ['tab:narrative-tab'], needsTarget: true, target: '.leaflet-popup .popup-actions .btn-view-map', title: 'Trip reports',
       text: 'View Narrative opens the cave\'s trip reports in the Narrative tab, where you can read everyone\'s and write your own.' },
-    { id: 'popup-edit', tab: 'cave-popup', requires: ['tab:edit-cave-tab', 'write'], needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Fixing a cave\'s details',
+    { id: 'popup-edit', tab: 'cave-popup', requires: ['tab:edit-cave-tab', 'write'], needsTarget: true, target: '.leaflet-popup .popup-actions .edit-cave-btn', title: 'Fixing a cave\'s details',
       text: 'Edit Cave opens this cave in Edit Cave Data with its details filled in, so you can correct anything that\'s wrong and send it for review.' },
     { id: 'popup-move', tab: 'cave-popup', requires: ['write'], needsTarget: true, target: '.leaflet-popup .popup-actions button[onclick^="initiateMove"]', title: 'Moving a cave',
       text: 'Pin in the wrong place? First zoom in close and switch to Satellite or the LiDAR hillshade so you can see the entrance. Then tap Click to Move, tap OK, and tap the exact spot on the map. Members confirm and it\'s sent for review - the cave stays put until a webmaster or admin approves it, and you can fix or delete the request in Edit Cave Data. Webmasters and admins move it straight away.' },
-    { id: 'popup-close', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .cave-popup h3', title: 'Closing the popup',
+    { id: 'popup-close', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .popup-actions button[onclick^="closePopup"]', title: 'Closing the popup',
       text: 'Tap Close, the × in the corner, or anywhere on the map to close the popup. Tapping another marker opens that cave instead.' },
 
     // ---- Interactive Map ----
@@ -409,9 +409,13 @@
       .fcs-tip button.fcs-tip-ok:hover { background: #1e3a52; }
       .fcs-tip-credit { margin: 0 12px 8px; font-size: 10.5px; color: #6b7280; }
       .fcs-tip-credit a { color: #6b7280; }
-      .fcs-tip-target { outline: 3px solid #f59e0b !important; outline-offset: 3px; border-radius: 4px;
+      /* The ring around what a tip is about: drawn in Clippy's own layer over
+         the page, not on the feature itself, so a popup or a scrolling box
+         around the feature can't cut it off */
+      .fcs-tip-ring { position: absolute; pointer-events: none; box-sizing: border-box; border: 3px solid #f59e0b;
+        border-radius: 8px; box-shadow: 0 0 0 2px rgba(255,255,255,.7), 0 0 12px rgba(245,158,11,.55);
         animation: fcs-tip-pulse 1.2s ease-in-out 3; }
-      @keyframes fcs-tip-pulse { 50% { outline-color: rgba(245,158,11,.25); } }
+      @keyframes fcs-tip-pulse { 50% { border-color: rgba(245,158,11,.3); } }
       @media (max-width: 600px) { .fcs-clippy { width: 100px; height: 100px; top: calc(100vh - 108px); } }
       /* Ask Clippy: the paperclip button in the corner */
       .fcs-ask { position: fixed; left: 10px; bottom: 10px; z-index: 2980; width: 42px; height: 42px; border-radius: 50%;
@@ -420,7 +424,7 @@
       .fcs-ask:hover, .fcs-ask:focus-visible { opacity: 1; transform: scale(1.08) rotate(-8deg); }
       .fcs-ask[hidden] { display: none; }
       @media print { .fcs-ask, .fcs-tip-wrap { display: none !important; } }
-      @media (prefers-reduced-motion: reduce) { .fcs-tip-target, .fcs-tip, .fcs-clippy img.fcs-bob { animation: none; }
+      @media (prefers-reduced-motion: reduce) { .fcs-tip-ring, .fcs-tip, .fcs-clippy img.fcs-bob { animation: none; }
         .fcs-clippy, .fcs-tip { transition: none; } }
     `;
     document.head.appendChild(st);
@@ -507,8 +511,40 @@
     if (live && window.FCSClippy) FCSClippy.leave().then(gone); else gone();
   }
 
+  let watchTimer = null;
   function clearHighlight() {
-    document.querySelectorAll('.fcs-tip-target').forEach(n => n.classList.remove('fcs-tip-target'));
+    clearInterval(watchTimer);
+    watchTimer = null;
+    document.querySelectorAll('.fcs-tip-ring').forEach(n => n.remove());
+  }
+  // Rings the feature (a few pixels outside its edges); hidden while it's off screen
+  const RING_PAD = 5;
+  function placeRing(ring, node) {
+    const r = node && onScreen(node);
+    ring.style.display = r ? '' : 'none';
+    if (!r) return;
+    ring.style.left = (r.left - RING_PAD) + 'px';
+    ring.style.top = (r.top - RING_PAD) + 'px';
+    ring.style.width = (r.width + RING_PAD * 2) + 'px';
+    ring.style.height = (r.height + RING_PAD * 2) + 'px';
+  }
+  function highlight(wrap, node) {
+    clearHighlight();
+    if (!node) return;
+    const ring = el('div', 'fcs-tip-ring');
+    ring.setAttribute('aria-hidden', 'true');
+    wrap.insertBefore(ring, wrap.firstChild);   // under Clippy and his bubble
+    placeRing(ring, node);
+    // Things that move without scrolling the page (a map being dragged, a
+    // popup sliding into view): keep Clippy, his bubble and the ring with it
+    let last = '';
+    watchTimer = setInterval(() => {
+      if (!ring.isConnected) { clearInterval(watchTimer); return; }
+      const r = node.getBoundingClientRect();
+      const now = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+      if (last && now !== last) follow();
+      last = now;
+    }, 200);
   }
 
   // ---- Where Clippy stands ----
@@ -624,6 +660,8 @@
       stage.style.top = spot.y + 'px';
       placeBubble(card, spot, S, r);
       lookAt(spot, S, r);
+      const ring = wrap.querySelector('.fcs-tip-ring');
+      if (ring) placeRing(ring, pointingAt);
       clearTimeout(followEnd);
       followEnd = setTimeout(() => wrap.classList.remove('fcs-follow'), 250);
     });
@@ -743,7 +781,7 @@
     wrap.appendChild(card);
     placeBubble(card, spot, S, r);
     card.style.visibility = '';
-    if (target) target.classList.add('fcs-tip-target');
+    highlight(wrap, target);
     lookAt(spot, S, r);
     if (target && clippyLive && window.FCSClippy) FCSClippy.play('point');
 
