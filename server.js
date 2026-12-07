@@ -2344,6 +2344,34 @@ app.post("/api/users/:username/name", authenticateToken, requireRole("webmaster"
   res.json({ success: true, firstName: user.firstName, lastName: user.lastName, fullName: user.fullName });
 });
 
+// A webmaster can change one account's member number - for two different
+// members who happen to share a name, or an account under a misspelled name.
+// The number can be one the person already has on another account, or
+// "new" for the next unused number. Their name then keeps that number.
+app.post("/api/users/:username/member-number", authenticateToken, requireRole("webmaster"), requireRecentAuth, express.json(), (req, res) => {
+  const users = loadUsers();
+  const user = users.find((u) => u.username === req.params.username);
+  if (!user) return res.status(404).json({ error: "Account not found." });
+  const wanted = req.body && req.body.number;
+  const ledger = loadMemberNumbers();
+  let number;
+  if (wanted === "new") number = ledger.next++;
+  else {
+    number = Number(wanted);
+    if (!Number.isInteger(number) || number < 1 || number >= ledger.next) {
+      return res.status(400).json({ error: `Give a member number that's already in use (1 to ${ledger.next - 1}), or "new" for the next one (#${ledger.next}).` });
+    }
+  }
+  const before = user.memberNumber;
+  user.memberNumber = number;
+  const key = personKey(personNameOf(user));
+  if (key) ledger.people[key] = number;
+  saveMemberNumbers(ledger);
+  addDuesLog(user, "Member Number Changed", req.user.username, `Member number changed from ${before ? "#" + before : "(none)"} to #${number}`);
+  saveUsers(users);
+  res.json({ success: true, memberNumber: number });
+});
+
 app.post("/api/users/:username/treasurer", authenticateToken, requireRole("webmaster"), requireRecentAuth, express.json(), (req, res) => {
   const { isTreasurer } = req.body || {};
   if (typeof isTreasurer !== "boolean") return res.status(400).json({ error: "isTreasurer must be true or false." });
@@ -2365,6 +2393,7 @@ app.get("/api/dues/members", authenticateToken, requireDuesManager, (req, res) =
     .filter((u) => u.role === "member")
     .map((u) => ({
       username: u.username,
+      memberNumber: u.memberNumber || null,
       fullName: u.firstName && u.lastName ? `${u.firstName} ${u.lastName}` : "",
       firstName: u.firstName || "",
       lastName: u.lastName || "",
@@ -3383,6 +3412,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       fullName: user.fullName,
       role: user.role,
       nssNumber: user.nssNumber,
+      memberNumber: user.memberNumber || null,
       twoFactorEnabled: !!user.twoFactorEnabled || staffMustUseTwoFactor(user),
       allowedStates: getAllowedStatesForUser(user),
       isTreasurer: isTreasurerAccount(user),
@@ -3468,6 +3498,7 @@ app.post("/api/verify-2fa", authLimiter, express.json(), async (req, res) => {
       fullName: user.fullName,
       role: user.role,
       nssNumber: user.nssNumber,
+      memberNumber: user.memberNumber || null,
       twoFactorEnabled: !!user.twoFactorEnabled || staffMustUseTwoFactor(user),
       allowedStates: getAllowedStatesForUser(user),
       isTreasurer: isTreasurerAccount(user),
@@ -3638,6 +3669,77 @@ let usersFileUnreadable = false;
 let usersCache = null; // { stamp, users }
 const fileStamp = (st) => `${st.ino}:${st.size}:${st.mtimeMs}`;
 
+// ---- Member numbers ----------------------------------------------------------
+// Every member has a member number, and it belongs to the person, not the
+// account: it's matched by first and last name, so someone with several
+// accounts has one number on all of them, and a member who lets their dues
+// lapse, is deleted, or rejoins years later gets the same number back. The
+// founder (FOUNDER_NAME) is #1; everyone else is numbered in the order they
+// joined, from 2. A number is never given to anyone else.
+//
+// member-numbers.json keeps the next number and which number each name has.
+// The names are stored as keyed hashes (HMAC with the data key), not as
+// text, so the file holds no one's name.
+const MEMBER_NUMBERS_FILE = path.join(DATA_DIR, "member-numbers.json");
+const FOUNDER_NAME = process.env.FOUNDER_NAME || "Evan Robinson";
+
+function normalizePersonName(name) {
+  return String(name || "")
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")   // é -> e
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+// "First Last" as the person gave it (the legal name, or the full name on older accounts)
+function personNameOf(user) {
+  if (!user) return "";
+  if (user.firstName && user.lastName) return `${user.firstName} ${user.lastName}`;
+  return user.fullName || "";
+}
+function personKey(name) {
+  const n = normalizePersonName(name);
+  return n ? crypto.createHmac("sha256", DATA_KEY).update("member-number:" + n).digest("hex").slice(0, 40) : "";
+}
+function loadMemberNumbers() {
+  try {
+    const data = JSON.parse(fs.readFileSync(MEMBER_NUMBERS_FILE, "utf8"));
+    if (isPlainObject(data) && Number.isInteger(data.next) && isPlainObject(data.people)) return data;
+  } catch (_) { /* none yet */ }
+  const founder = personKey(FOUNDER_NAME);
+  return { next: 2, people: founder ? { [founder]: 1 } : {} };
+}
+function saveMemberNumbers(ledger) {
+  writeFileAtomicSync(MEMBER_NUMBERS_FILE, JSON.stringify(ledger, null, 2));
+}
+// Gives every account that should have a number its number. Changes `users`
+// in place; true if any account changed. New sign-ups waiting for approval
+// get theirs when they're approved. An account with no name yet gets one
+// once its name is filled in.
+function assignMemberNumbers(users) {
+  if (!Array.isArray(users) || !users.length) return false;
+  const ledger = loadMemberNumbers();
+  let ledgerChanged = !fs.existsSync(MEMBER_NUMBERS_FILE);
+  let changed = false;
+  // numbers already given: remember each holder's name, and never hand them out again
+  for (const u of users) {
+    const n = u.memberNumber;
+    if (!Number.isInteger(n) || n < 1) continue;
+    if (n >= ledger.next) { ledger.next = n + 1; ledgerChanged = true; }
+    const key = personKey(personNameOf(u));
+    if (key && !(key in ledger.people)) { ledger.people[key] = n; ledgerChanged = true; }
+  }
+  // then the rest, oldest account first
+  const waiting = users
+    .filter((u) => !(Number.isInteger(u.memberNumber) && u.memberNumber >= 1) && u.status !== "pending" && personKey(personNameOf(u)))
+    .sort((a, b) => (Date.parse(a.created) || 0) - (Date.parse(b.created) || 0));
+  for (const u of waiting) {
+    const key = personKey(personNameOf(u));
+    if (!(key in ledger.people)) { ledger.people[key] = ledger.next++; ledgerChanged = true; }
+    u.memberNumber = ledger.people[key];
+    changed = true;
+  }
+  if (ledgerChanged) saveMemberNumbers(ledger);
+  return changed;
+}
+
 function loadUsers() {
   try {
     let st = null;
@@ -3656,6 +3758,15 @@ function loadUsers() {
         throw new Error("users.json couldn't be decrypted - is DATA_ENCRYPTION_KEY the key it was saved with?");
       }
       usersFileUnreadable = false;
+      // accounts added outside the site (scripts/create-user.js, a restore) get their numbers
+      try {
+        if (assignMemberNumbers(plain)) {
+          writeFileAtomicSync(USERS_FILE, JSON.stringify(dataCrypto.encryptRecords(DATA_KEY, plain), null, 2));
+          st = fs.statSync(USERS_FILE);
+        }
+      } catch (numErr) {
+        console.error("Error giving out member numbers:", numErr);
+      }
       usersCache = { stamp: fileStamp(st), users: structuredClone(plain) };
       return plain;
     }
@@ -3685,6 +3796,7 @@ function saveUsers(users, { backup = true } = {}) {
   try {
     if (backup) backupDataFile(USERS_FILE);
     usersCache = null;
+    try { assignMemberNumbers(users); } catch (numErr) { console.error("Error giving out member numbers:", numErr); }
     writeFileAtomicSync(USERS_FILE, JSON.stringify(dataCrypto.encryptRecords(DATA_KEY, users), null, 2));
     // what was just written is what the next read would decrypt
     usersCache = { stamp: fileStamp(fs.statSync(USERS_FILE)), users: structuredClone(users) };
@@ -7700,6 +7812,7 @@ app.get("/api/users", authenticateToken, requireRole("webmaster"), (req, res) =>
       firstName: user.firstName || "",
       lastName: user.lastName || "",
       nssNumber: user.nssNumber,
+      memberNumber: user.memberNumber || null,
       role: user.role,
       status: user.status,
       created: user.created,
@@ -7981,6 +8094,7 @@ const snapshots = createSnapshotStore({
     caveJump: CAVE_JUMP_FILE,
     siteUpdatesVisibility: SITE_UPDATES_VISIBILITY_FILE,
     retiredUsernames: RETIRED_USERNAMES_FILE,
+    memberNumbers: MEMBER_NUMBERS_FILE,
     imageOwners: IMAGE_OWNERS_FILE,
     mapLinks: MAP_LINKS_FILE,
   },

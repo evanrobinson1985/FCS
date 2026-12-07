@@ -460,7 +460,7 @@
     if (button) { button.disabled = true; button.textContent = 'Preparing…'; }
     try {
       const { members = [] } = await api('GET', '/api/dues/members');
-      const header = ['Dues status', 'Username', 'First name', 'Last name', 'Email', 'Account', 'Last payment date', 'Last payment amount',
+      const header = ['Dues status', 'Member #', 'Username', 'First name', 'Last name', 'Email', 'Account', 'Last payment date', 'Last payment amount',
         'Due again on', 'Days until due'];
       const rows = [];
       for (const [state, label] of EXPORT_GROUPS) {
@@ -470,7 +470,7 @@
             const d = m.dues || {};
             const last = (d.payments || [])[0] || null;
             const daysText = d.daysLeft == null ? '' : d.daysLeft < 0 ? `Overdue by ${plural(-d.daysLeft, 'day')}` : d.daysLeft === 0 ? 'Due today' : String(d.daysLeft);
-            rows.push([label, m.username, m.firstName, m.lastName, m.email, STATUS_LABEL[m.status] || m.status,
+            rows.push([label, m.memberNumber || '', m.username, m.firstName, m.lastName, m.email, STATUS_LABEL[m.status] || m.status,
               last ? last.paidOn : '', last && last.amount != null ? Number(last.amount).toFixed(2) : '',
               state === 'exempt' ? '' : (d.expires || ''), state === 'exempt' ? '' : daysText]);
           });
@@ -590,7 +590,7 @@
       body.textContent = '';
       const q = tvState.q.trim().toLowerCase();
       const shown = all.filter(m =>
-        (!q || [m.username, m.fullName, m.email].some(v => (v || '').toLowerCase().includes(q))) &&
+        (!q || [m.username, m.fullName, m.email, m.memberNumber ? '#' + m.memberNumber : ''].some(v => (v || '').toLowerCase().includes(q))) &&
         (tvState.filter === 'all' ||
           (['pending', 'inactive'].includes(tvState.filter) ? m.status === tvState.filter : m.dues && m.dues.state === tvState.filter)));
       if (!shown.length) {
@@ -601,7 +601,7 @@
         const tr = el('tr');
         const who = el('td');
         who.appendChild(el('div', null, m.username));
-        if (m.fullName) who.appendChild(el('div', 'dues-sub', m.fullName));
+        if (m.fullName || m.memberNumber) who.appendChild(el('div', 'dues-sub', [m.memberNumber ? `Member #${m.memberNumber}` : '', m.fullName].filter(Boolean).join(' · ')));
         tr.appendChild(who);
         const emailCell = el('td', null, m.email);
         if (m.emailUnconfirmed) emailCell.appendChild(el('div', 'dues-sub', 'Not confirmed yet'));

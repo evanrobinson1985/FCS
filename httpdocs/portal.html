@@ -390,6 +390,7 @@
 <h2 id="dashboard-heading">Webmaster Dashboard</h2>
 <div>
 <span id="logged-in-user">Logged in as: </span>
+<span id="member-number-badge" style="margin-left: 8px; font-weight: 600;" title="Your member number stays the same for life"></span>
 <span id="twofa-status" style="margin-left: 15px; font-size: 0.9em;"></span>
 <div class="settings-menu-container" style="position: relative; display: inline-block; margin-left: 8px;">
 <button type="button" id="settings-menu-btn" onclick="toggleSettingsMenu()" title="Account Settings" aria-haspopup="true" aria-expanded="false" style="font-size: 1.1em; line-height: 1; padding: 6px 10px;">⚙️</button>
@@ -1405,7 +1406,7 @@
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
 <script src="js/tips.js?v=10"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
-<script src="js/membership.js?v=10"></script>
+<script src="js/membership.js?v=11"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=5"></script>
 <!-- "Who's online" notice for webmaster/admin/Treasurer -->
@@ -8985,6 +8986,8 @@ window.addEventListener('error', function(e) {
     document.getElementById('dashboard').style.display = 'block';
     document.getElementById('logged-in-user').textContent =
       `Logged in as: ${result.username} (${result.role})`;
+    const memberBadge = document.getElementById('member-number-badge');
+    if (memberBadge) memberBadge.textContent = result.memberNumber ? `Member #${result.memberNumber}` : '';
 
     // Show/hide account management tab based on role. The Treasurer (any
     // member/admin a webmaster has given that permission) gets it too, with
@@ -13139,6 +13142,8 @@ function displayUsers(users) {
     const jsUsername = escapeStatsHtml(JSON.stringify(user.username));
 
     row.innerHTML = `
+      <td style="white-space: nowrap;">${user.memberNumber ? '<strong>#' + escapeStatsHtml(String(user.memberNumber)) + '</strong>' : '<span style="color: #999;" title="Given once the account has a first and last name">-</span>'}
+        <button type="button" onclick="changeMemberNumber(${jsUsername}, ${user.memberNumber ? Number(user.memberNumber) : 'null'})" style="display: block; margin-top: 4px; font-size: 0.8em;" title="Only for two different members who share a name, or a misspelled name">Change</button></td>
       <td>${safeUsername}</td>
       <td>${window.Membership ? Membership.nameCellHtml(user) : escapeStatsHtml(user.fullName || '')}</td>
       <td>${safeEmail}</td>
@@ -13171,6 +13176,31 @@ function displayUsers(users) {
     
     tableBody.appendChild(row);
   });
+}
+
+// Member numbers belong to the person (matched by first and last name) and
+// never change on their own. This is only for two different members who share
+// a name, or an account under a misspelled name.
+async function changeMemberNumber(username, current) {
+  const answer = prompt(
+    `Member number for ${username}${current ? ' (now #' + current + ')' : ''}.\n\n` +
+    `Type a number another account of the same person already has, or "new" to give this account the next unused number.`, '');
+  if (answer === null) return;
+  const v = answer.trim().replace(/^#/, '');
+  if (!v) return;
+  try {
+    const response = await fetch(`/api/users/${encodeURIComponent(username)}/member-number`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ number: v.toLowerCase() === 'new' ? 'new' : Number(v) })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) throw new Error(result.error || 'Could not change the member number');
+    alert(`${username} is now member #${result.memberNumber}.`);
+    loadAccountManagement();
+  } catch (error) {
+    alert('Error: ' + error.message);
+  }
 }
 
 // Change user role

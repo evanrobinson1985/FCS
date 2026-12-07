@@ -5809,3 +5809,109 @@ describe("members can correct or withdraw their own pending submissions", () => 
     assert.ok(list.some((c) => c.name === "Moving Target Cave Fixed"), "the corrected version is what got approved");
   });
 });
+
+// Member numbers belong to the person (first + last name), not the account:
+// the founder is #1 on every account, others count up from 2, and a number
+// is kept through lapsed dues, deletion and rejoining.
+describe("member numbers", () => {
+  async function seedNamed(username, firstName, lastName, extra = {}) {
+    const file = usersFilePath();
+    const users = readUserList();
+    users.push({
+      id: `member-${username}`, username, email: `${username}@example.com`,
+      passwordHash: await bcrypt.hash("NumberedPass123!", 4),
+      firstName, lastName, fullName: `${firstName} ${lastName}`,
+      role: "member", status: "active", allowedStates: ["FL"],
+      created: new Date().toISOString(), lastLogin: null, loginAttempts: 0,
+      isEmailVerified: true, loginIPs: [], ...extra,
+    });
+    fs.writeFileSync(file, JSON.stringify(users, null, 2));
+  }
+  const numberOf = async (username) => {
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const res = await request(app).get("/api/users").set("Authorization", `Bearer ${wm}`);
+    assert.equal(res.status, 200);
+    const list = Array.isArray(res.body) ? res.body : res.body.users;
+    const u = list.find((x) => x.username === username);
+    assert.ok(u, `${username} listed`);
+    return u.memberNumber;
+  };
+
+  test("every account of the founder is #1, whatever its username", async () => {
+    await seedNamed("founder-a", "Evan", "Robinson");
+    await seedNamed("founder-b", "evan", "ROBINSON");
+    assert.equal(await numberOf("founder-a"), 1);
+    assert.equal(await numberOf("founder-b"), 1);
+  });
+
+  test("new people get the next number; the same name shares one", async () => {
+    await seedNamed("num-first", "Ada", "Lovelace");
+    const a = await numberOf("num-first");
+    assert.ok(a > 1);
+    await seedNamed("num-second", "Grace", "Hopper");
+    assert.equal(await numberOf("num-second"), a + 1);
+    await seedNamed("num-first-alt", "Ada", "Lovelace");
+    assert.equal(await numberOf("num-first-alt"), a);
+  });
+
+  test("lapsed dues keep the number", async () => {
+    await seedNamed("num-lapse", "Lapsed", "Member");
+    const n = await numberOf("num-lapse");
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const off = await request(app).post("/api/toggle-user-status").set("Authorization", `Bearer ${wm}`).send({ username: "num-lapse", isActive: false });
+    assert.equal(off.status, 200);
+    assert.equal(await numberOf("num-lapse"), n);
+  });
+
+  test("a pending sign-up waits for its number until approved", async () => {
+    await seedNamed("num-pending", "Pending", "Person", { status: "pending" });
+    assert.equal(await numberOf("num-pending"), null);
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    await request(app).post("/api/toggle-user-status").set("Authorization", `Bearer ${wm}`).send({ username: "num-pending", isActive: true });
+    assert.ok((await numberOf("num-pending")) > 1);
+  });
+
+  test("someone who leaves and rejoins years later gets their old number back", async () => {
+    await seedNamed("num-leaver", "Returning", "Caver");
+    const n = await numberOf("num-leaver");
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const auth = { Authorization: `Bearer ${wm}` };
+    const del = await request(app).delete("/api/delete-user").set(auth).send({ username: "num-leaver" });
+    assert.equal(del.status, 200);
+    await seedNamed("num-newcomer", "Brand", "New");
+    await seedNamed("num-rejoined", "Returning", "Caver");
+    assert.equal(await numberOf("num-rejoined"), n);
+    assert.notEqual(await numberOf("num-newcomer"), n);
+  });
+
+  test("the login reply carries the member number", async () => {
+    await seedNamed("num-login", "Login", "Shown");
+    const res = await request(app).post("/api/login").send({ username: "num-login", password: "NumberedPass123!" });
+    assert.equal(res.status, 200);
+    assert.ok(res.body.memberNumber > 1);
+  });
+
+  test("a webmaster can change a number, after confirming their password", async () => {
+    await seedNamed("num-twin", "Same", "Name");
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const h = { Authorization: `Bearer ${wm}` };
+    const url = "/api/users/num-twin/member-number";
+    const noReauth = await request(app).post(url).set(h).send({ number: "new" });
+    if (noReauth.status === 401) {
+      assert.equal(noReauth.body.reauthRequired, true);
+      assert.equal((await request(app).post("/api/reauth").set(h).send({ password: WEBMASTER_PASSWORD })).status, 200);
+    }
+    const before = await numberOf("num-twin");
+    const fresh = await request(app).post(url).set(h).send({ number: "new" });
+    assert.equal(fresh.status, 200);
+    assert.ok(fresh.body.memberNumber > before);
+    assert.equal(await numberOf("num-twin"), fresh.body.memberNumber);
+    assert.equal((await request(app).post(url).set(h).send({ number: 999999 })).status, 400);
+    assert.equal((await request(app).post(url).set(h).send({ number: 0 })).status, 400);
+    const back = await request(app).post(url).set(h).send({ number: before });
+    assert.equal(back.status, 200);
+    assert.equal(await numberOf("num-twin"), before);
+    const member = await login("member1", MEMBER_PASSWORD);
+    assert.equal((await request(app).post(url).set({ Authorization: `Bearer ${member}` }).send({ number: "new" })).status, 403);
+  });
+});
