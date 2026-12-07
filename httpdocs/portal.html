@@ -311,6 +311,11 @@
         <small>Your legal name, so the Florida Cave and Karst Survey can identify its members. Only webmasters can see it.</small>
       </div>
       <div class="form-group">
+        <label for="new-nss-number">NSS member number: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="new-nss-number" placeholder="The number on your NSS membership card" type="text" inputmode="numeric" maxlength="12" autocomplete="off" required/>
+        <small>Membership requires National Speleological Society membership. If you've been a member before, this gives you your old member number back.</small>
+      </div>
+      <div class="form-group">
         <label for="new-username">Username: <span class="required-mark" aria-hidden="true">*</span></label>
         <input id="new-username" placeholder="Choose a username" type="text" required/>
       </div>
@@ -1406,7 +1411,7 @@
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
 <script src="js/tips.js?v=10"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
-<script src="js/membership.js?v=11"></script>
+<script src="js/membership.js?v=12"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=5"></script>
 <!-- "Who's online" notice for webmaster/admin/Treasurer -->
@@ -12877,6 +12882,7 @@ async function handleResetPassword() {
 async function handleCreateAccount() {
   const firstName = document.getElementById('new-first-name').value.trim();
   const lastName = document.getElementById('new-last-name').value.trim();
+  const nssNumber = document.getElementById('new-nss-number').value.trim();
   const username = document.getElementById('new-username').value.trim();
   const email = document.getElementById('new-email').value.trim();
   const password = document.getElementById('new-password').value;
@@ -12885,7 +12891,7 @@ async function handleCreateAccount() {
   // Every field is required: outline any that are empty, focus the first,
   // and say which ones are missing
   const required = [
-    ['new-first-name', 'First name'], ['new-last-name', 'Last name'], ['new-username', 'Username'],
+    ['new-first-name', 'First name'], ['new-last-name', 'Last name'], ['new-nss-number', 'NSS member number'], ['new-username', 'Username'],
     ['new-email', 'Email'], ['new-password', 'Password'], ['confirm-password', 'Confirm Password'],
   ];
   const missing = [];
@@ -12903,6 +12909,13 @@ async function handleCreateAccount() {
   if (missing.length) {
     document.getElementById(required.find(([, label]) => label === missing[0])[0]).focus();
     alert('Please fill in every field. Missing: ' + missing.join(', ') + '.');
+    return;
+  }
+
+  // Must match cleanNssNumber() in server.js
+  if (!/^(?:nss)?\s*#?\s*\d{1,7}\s*(?:[a-z]{1,3})?$/i.test(nssNumber)) {
+    document.getElementById('new-nss-number').focus();
+    alert('Please enter your NSS member number (the number on your NSS membership card, digits only).');
     return;
   }
 
@@ -12928,6 +12941,7 @@ async function handleCreateAccount() {
       body: JSON.stringify({
         firstName: firstName,
         lastName: lastName,
+        nssNumber: nssNumber,
         username: username,
         email: email,
         password: password
@@ -12944,6 +12958,7 @@ async function handleCreateAccount() {
       // Clear form fields
       document.getElementById('new-first-name').value = '';
       document.getElementById('new-last-name').value = '';
+      document.getElementById('new-nss-number').value = '';
       document.getElementById('new-username').value = '';
       document.getElementById('new-email').value = '';
       document.getElementById('new-password').value = '';
@@ -13000,6 +13015,7 @@ async function createUserAccount() {
   const email = document.getElementById('new-user-email').value.trim();
   const firstName = document.getElementById('new-user-firstname').value.trim();
   const lastName = document.getElementById('new-user-lastname').value.trim();
+  const nssNumber = document.getElementById('new-user-nss').value.trim();
   const password = document.getElementById('new-user-password').value;
   const statusEl = document.getElementById('create-user-status');
 
@@ -13016,7 +13032,7 @@ async function createUserAccount() {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken')
       },
-      body: JSON.stringify({ username, email, password, firstName, lastName })
+      body: JSON.stringify({ username, email, password, firstName, lastName, nssNumber })
     });
 
     const result = await response.json();
@@ -13027,6 +13043,7 @@ async function createUserAccount() {
       document.getElementById('new-user-email').value = '';
       document.getElementById('new-user-firstname').value = '';
       document.getElementById('new-user-lastname').value = '';
+      document.getElementById('new-user-nss').value = '';
       document.getElementById('new-user-password').value = '';
       loadAccountManagement(); // Refresh the list
     } else {
@@ -13074,7 +13091,9 @@ function searchUserAccounts() {
     (u.email && u.email.toLowerCase().includes(term)) ||
     (u.fullName && u.fullName.toLowerCase().includes(term)) ||
     (u.firstName && u.firstName.toLowerCase().includes(term)) ||
-    (u.lastName && u.lastName.toLowerCase().includes(term))
+    (u.lastName && u.lastName.toLowerCase().includes(term)) ||
+    (u.nssNumber && term.replace(/^#/, '') && u.nssNumber.includes(term.replace(/^#/, ''))) ||
+    (u.memberNumber && ('#' + u.memberNumber) === (term.startsWith('#') ? term : '#' + term))
   );
   displayUsers(filtered);
 }
@@ -13142,8 +13161,8 @@ function displayUsers(users) {
     const jsUsername = escapeStatsHtml(JSON.stringify(user.username));
 
     row.innerHTML = `
-      <td style="white-space: nowrap;">${user.memberNumber ? '<strong>#' + escapeStatsHtml(String(user.memberNumber)) + '</strong>' : '<span style="color: #999;" title="Given once the account has a first and last name">-</span>'}
-        <button type="button" onclick="changeMemberNumber(${jsUsername}, ${user.memberNumber ? Number(user.memberNumber) : 'null'})" style="display: block; margin-top: 4px; font-size: 0.8em;" title="Only for two different members who share a name, or a misspelled name">Change</button></td>
+      <td style="white-space: nowrap;">${user.memberNumber ? '<strong>#' + escapeStatsHtml(String(user.memberNumber)) + '</strong>' : '<span style="color: #999;" title="Given once the account has a name or NSS number">-</span>'}
+        <button type="button" onclick="changeMemberNumber(${jsUsername}, ${user.memberNumber ? Number(user.memberNumber) : 'null'})" style="display: block; margin-top: 4px; font-size: 0.8em;" title="Rarely needed: accounts with the same NSS number always share a number">Change</button></td>
       <td>${safeUsername}</td>
       <td>${window.Membership ? Membership.nameCellHtml(user) : escapeStatsHtml(user.fullName || '')}</td>
       <td>${safeEmail}</td>
@@ -13178,9 +13197,10 @@ function displayUsers(users) {
   });
 }
 
-// Member numbers belong to the person (matched by first and last name) and
-// never change on their own. This is only for two different members who share
-// a name, or an account under a misspelled name.
+// Member numbers belong to the person (matched by NSS number, or by first and
+// last name) and never change on their own. This is only for two different
+// members who share a name and have no NSS number on file, or a misspelled name.
+// Accounts with the same NSS number always share the lower of their numbers.
 async function changeMemberNumber(username, current) {
   const answer = prompt(
     `Member number for ${username}${current ? ' (now #' + current + ')' : ''}.\n\n` +
@@ -13264,6 +13284,9 @@ function displayPendingApprovals(pending) {
       row.innerHTML = `
         <td>${escapeStatsHtml(user.username)}</td>
         <td>${escapeStatsHtml(user.fullName || [user.firstName, user.lastName].filter(Boolean).join(' '))}</td>
+        <td>${user.nssNumber ? escapeStatsHtml(user.nssNumber) : '<span style="color: #999;">Not given</span>'}${user.returningMemberNumber
+          ? `<div style="color: #1f6f3f; font-size: 0.85em;">Returning: gets member #${escapeStatsHtml(String(user.returningMemberNumber))}</div>`
+          : '<div style="color: #777; font-size: 0.85em;">New member number</div>'}</td>
         <td>${escapeStatsHtml(user.email)}${user.emailUnconfirmed ? '<div style="color: #b45309; font-size: 0.85em;">Email not confirmed</div>' : ''}</td>
         <td>${escapeStatsHtml(signedUp)}</td>
         <td style="font-size: 0.9em;">${escapeStatsHtml(ip)}</td>

@@ -460,7 +460,7 @@
     if (button) { button.disabled = true; button.textContent = 'Preparing…'; }
     try {
       const { members = [] } = await api('GET', '/api/dues/members');
-      const header = ['Dues status', 'Member #', 'Username', 'First name', 'Last name', 'Email', 'Account', 'Last payment date', 'Last payment amount',
+      const header = ['Dues status', 'Member #', 'NSS #', 'Username', 'First name', 'Last name', 'Email', 'Account', 'Last payment date', 'Last payment amount',
         'Due again on', 'Days until due'];
       const rows = [];
       for (const [state, label] of EXPORT_GROUPS) {
@@ -470,7 +470,7 @@
             const d = m.dues || {};
             const last = (d.payments || [])[0] || null;
             const daysText = d.daysLeft == null ? '' : d.daysLeft < 0 ? `Overdue by ${plural(-d.daysLeft, 'day')}` : d.daysLeft === 0 ? 'Due today' : String(d.daysLeft);
-            rows.push([label, m.memberNumber || '', m.username, m.firstName, m.lastName, m.email, STATUS_LABEL[m.status] || m.status,
+            rows.push([label, m.memberNumber || '', m.nssNumber || '', m.username, m.firstName, m.lastName, m.email, STATUS_LABEL[m.status] || m.status,
               last ? last.paidOn : '', last && last.amount != null ? Number(last.amount).toFixed(2) : '',
               state === 'exempt' ? '' : (d.expires || ''), state === 'exempt' ? '' : daysText]);
           });
@@ -590,7 +590,7 @@
       body.textContent = '';
       const q = tvState.q.trim().toLowerCase();
       const shown = all.filter(m =>
-        (!q || [m.username, m.fullName, m.email, m.memberNumber ? '#' + m.memberNumber : ''].some(v => (v || '').toLowerCase().includes(q))) &&
+        (!q || [m.username, m.fullName, m.email, m.memberNumber ? '#' + m.memberNumber : '', m.nssNumber].some(v => (v || '').toLowerCase().includes(q))) &&
         (tvState.filter === 'all' ||
           (['pending', 'inactive'].includes(tvState.filter) ? m.status === tvState.filter : m.dues && m.dues.state === tvState.filter)));
       if (!shown.length) {
@@ -646,19 +646,23 @@
     const has = user.firstName && user.lastName;
     return `<div class="name-cell" data-name-user="${u}">
       ${has ? `<div>${esc(user.firstName)} ${esc(user.lastName)}</div>` : '<div class="dues-state none">Not given</div>'}
+      ${user.nssNumber ? `<div class="dues-sub">NSS #${esc(user.nssNumber)}</div>` : '<div class="dues-state none">No NSS #</div>'}
       <button type="button" class="dues-plain name-edit" data-name-edit data-username="${u}"
-        data-first="${esc(user.firstName || '')}" data-last="${esc(user.lastName || '')}">${has ? 'Edit' : 'Add name'}</button>
+        data-first="${esc(user.firstName || '')}" data-last="${esc(user.lastName || '')}" data-nss="${esc(user.nssNumber || '')}">${has ? 'Edit' : 'Add name'}</button>
     </div>`;
   }
 
-  function editName(username, first, last) {
-    const { box, close } = modal('Legal name');
+  function editName(username, first, last, nss) {
+    const { box, close } = modal('Legal name and NSS number');
     box.appendChild(el('div', 'dm-hint', `For ${username}. Used to identify the member; only webmasters can see it.`));
     const form = el('form');
     const f = el('input'); f.type = 'text'; f.maxLength = 50; f.required = true; f.value = first || '';
     const l = el('input'); l.type = 'text'; l.maxLength = 50; l.required = true; l.value = last || '';
     form.appendChild(el('label', null, 'First name')); form.appendChild(f);
     form.appendChild(el('label', null, 'Last name')); form.appendChild(l);
+    const n = el('input'); n.type = 'text'; n.maxLength = 12; n.inputMode = 'numeric'; n.value = nss || '';
+    form.appendChild(el('label', null, 'NSS number')); form.appendChild(n);
+    form.appendChild(el('div', 'dm-hint', 'Accounts with the same NSS number always share one member number.'));
     const err = el('div', 'dm-err');
     form.appendChild(err);
     const actions = el('div', 'dm-actions');
@@ -673,23 +677,29 @@
       e.preventDefault();
       save.disabled = true; err.textContent = '';
       try {
-        const r = await api('POST', `/api/users/${encodeURIComponent(username)}/name`, { firstName: f.value, lastName: l.value });
+        const r = await api('POST', `/api/users/${encodeURIComponent(username)}/name`, { firstName: f.value, lastName: l.value, nssNumber: n.value });
         const cell = [...document.querySelectorAll('[data-name-user]')].find(c => c.dataset.nameUser === username);
-        if (cell) cell.outerHTML = nameCellHtml({ username, firstName: r.firstName, lastName: r.lastName });
+        if (cell) cell.outerHTML = nameCellHtml({ username, firstName: r.firstName, lastName: r.lastName, nssNumber: r.nssNumber });
         // Keep the page's cached user list (used by the search box) in step;
         // it's a top-level "let" in portal.html, visible here by name
+        let numberChanged = false;
         if (typeof lastLoadedUsers !== 'undefined' && Array.isArray(lastLoadedUsers)) {
           const u = lastLoadedUsers.find(x => x.username === username);
-          if (u) Object.assign(u, { firstName: r.firstName, lastName: r.lastName, fullName: r.fullName });
+          if (u) {
+            numberChanged = (r.memberNumber || null) !== (u.memberNumber || null);
+            Object.assign(u, { firstName: r.firstName, lastName: r.lastName, fullName: r.fullName, nssNumber: r.nssNumber });
+          }
         }
         close();
+        // a new NSS number can match another account's member number
+        if (numberChanged && typeof loadAccountManagement === 'function') loadAccountManagement();
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }
     });
   }
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('[data-name-edit]');
-    if (b) editName(b.dataset.username, b.dataset.first, b.dataset.last);
+    if (b) editName(b.dataset.username, b.dataset.first, b.dataset.last, b.dataset.nss);
   });
 
   // Webmaster: the Treasurer checkbox in the user table

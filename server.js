@@ -529,6 +529,16 @@ function cleanPersonName(value) {
   return /^\p{L}[\p{L}\p{M}' .\-]*$/u.test(v) ? v : null;
 }
 
+// An NSS (National Speleological Society) member number: digits only, as on
+// the member's NSS card. "#63985", "NSS 63985" and "063985" all become
+// "63985"; a letter suffix such as "FE" (Fellow) is dropped. "" if invalid.
+function cleanNssNumber(value) {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+  const m = String(value).trim().match(/^(?:nss)?\s*#?\s*0*(\d{1,7})\s*(?:[a-z]{1,3})?$/i);
+  return m ? m[1] : "";
+}
+const NSS_NUMBER_MESSAGE = "Please enter your NSS member number (the number on your NSS membership card, digits only).";
+
 function nameFields(req, res) {
   const firstName = cleanPersonName(req.body && req.body.firstName);
   const lastName = cleanPersonName(req.body && req.body.lastName);
@@ -2337,11 +2347,24 @@ app.post("/api/users/:username/name", authenticateToken, requireRole("webmaster"
   const users = loadUsers();
   const user = users.find((u) => u.username === req.params.username);
   if (!user) return res.status(404).json({ error: "Account not found." });
+  // the NSS number, when sent: "" clears it
+  let nss = null;
+  if (req.body.nssNumber !== undefined) {
+    const given = String(req.body.nssNumber ?? "").trim();
+    nss = given ? cleanNssNumber(given) : "";
+    if (given && !nss) return res.status(400).json({ error: NSS_NUMBER_MESSAGE });
+  }
   const before = user.firstName || user.lastName ? `${user.firstName || ""} ${user.lastName || ""}`.trim() : "(none)";
+  if (`${user.firstName || ""} ${user.lastName || ""}` !== `${names.firstName} ${names.lastName}`) {
+    addDuesLog(user, "Name Changed", req.user.username, `Legal name changed from ${before} to ${names.fullName}`);
+  }
   Object.assign(user, names);
-  addDuesLog(user, "Name Changed", req.user.username, `Legal name changed from ${before} to ${names.fullName}`);
+  if (nss !== null && nss !== (user.nssNumber || "")) {
+    addDuesLog(user, "NSS Number Changed", req.user.username, `NSS number changed from ${user.nssNumber ? "#" + user.nssNumber : "(none)"} to ${nss ? "#" + nss : "(none)"}`);
+    user.nssNumber = nss;
+  }
   saveUsers(users);
-  res.json({ success: true, firstName: user.firstName, lastName: user.lastName, fullName: user.fullName });
+  res.json({ success: true, firstName: user.firstName, lastName: user.lastName, fullName: user.fullName, nssNumber: user.nssNumber || "", memberNumber: user.memberNumber || null });
 });
 
 // A webmaster can change one account's member number - for two different
@@ -2366,10 +2389,13 @@ app.post("/api/users/:username/member-number", authenticateToken, requireRole("w
   user.memberNumber = number;
   const key = personKey(personNameOf(user));
   if (key) ledger.people[key] = number;
+  const nssKey = nssKeyOf(user);
+  if (nssKey) ledger.nss[nssKey] = number;
   saveMemberNumbers(ledger);
   addDuesLog(user, "Member Number Changed", req.user.username, `Member number changed from ${before ? "#" + before : "(none)"} to #${number}`);
   saveUsers(users);
-  res.json({ success: true, memberNumber: number });
+  // (another account with the same NSS number and a lower number wins)
+  res.json({ success: true, memberNumber: user.memberNumber });
 });
 
 app.post("/api/users/:username/treasurer", authenticateToken, requireRole("webmaster"), requireRecentAuth, express.json(), (req, res) => {
@@ -2394,6 +2420,7 @@ app.get("/api/dues/members", authenticateToken, requireDuesManager, (req, res) =
     .map((u) => ({
       username: u.username,
       memberNumber: u.memberNumber || null,
+      nssNumber: u.nssNumber || "",
       fullName: u.firstName && u.lastName ? `${u.firstName} ${u.lastName}` : "",
       firstName: u.firstName || "",
       lastName: u.lastName || "",
@@ -3671,17 +3698,24 @@ const fileStamp = (st) => `${st.ino}:${st.size}:${st.mtimeMs}`;
 
 // ---- Member numbers ----------------------------------------------------------
 // Every member has a member number, and it belongs to the person, not the
-// account: it's matched by first and last name, so someone with several
-// accounts has one number on all of them, and a member who lets their dues
+// account: it's matched by NSS number, or by first and last name, so someone
+// with several accounts has one number on all of them, and a member who lets their dues
 // lapse, is deleted, or rejoins years later gets the same number back. The
 // founder (FOUNDER_NAME) is #1; everyone else is numbered in the order they
 // joined, from 2. A number is never given to anyone else.
 //
-// member-numbers.json keeps the next number and which number each name has.
-// The names are stored as keyed hashes (HMAC with the data key), not as
-// text, so the file holds no one's name.
+// member-numbers.json keeps the next number and which number each name and
+// each NSS number has. Both are stored as keyed hashes (HMAC with the data
+// key), not as text, so the file holds no one's name or NSS number.
+//
+// The NSS number is the surest match: two accounts with the same NSS number
+// are the same person and always share one member number (the lower one, if
+// they had different numbers before the NSS number was added). Without an
+// NSS number on file, the first and last name decide - unless that name's
+// number already belongs to someone with a different NSS number.
 const MEMBER_NUMBERS_FILE = path.join(DATA_DIR, "member-numbers.json");
 const FOUNDER_NAME = process.env.FOUNDER_NAME || "Evan Robinson";
+const FOUNDER_NSS = process.env.FOUNDER_NSS || "63985";
 
 function normalizePersonName(name) {
   return String(name || "")
@@ -3698,45 +3732,81 @@ function personKey(name) {
   const n = normalizePersonName(name);
   return n ? crypto.createHmac("sha256", DATA_KEY).update("member-number:" + n).digest("hex").slice(0, 40) : "";
 }
+function nssKey(nss) {
+  const n = cleanNssNumber(nss);
+  return n ? crypto.createHmac("sha256", DATA_KEY).update("member-nss:" + n).digest("hex").slice(0, 40) : "";
+}
+const nssKeyOf = (user) => (user ? nssKey(user.nssNumber) : "");
 function loadMemberNumbers() {
+  let ledger = null;
   try {
     const data = JSON.parse(fs.readFileSync(MEMBER_NUMBERS_FILE, "utf8"));
-    if (isPlainObject(data) && Number.isInteger(data.next) && isPlainObject(data.people)) return data;
+    if (isPlainObject(data) && Number.isInteger(data.next) && isPlainObject(data.people)) ledger = data;
   } catch (_) { /* none yet */ }
+  if (!ledger) ledger = { next: 2, people: {} };
+  if (!isPlainObject(ledger.nss)) ledger.nss = {};
+  // the founder is #1, by name and by NSS number
   const founder = personKey(FOUNDER_NAME);
-  return { next: 2, people: founder ? { [founder]: 1 } : {} };
+  if (founder && !(founder in ledger.people)) ledger.people[founder] = 1;
+  const founderNss = nssKey(FOUNDER_NSS);
+  if (founderNss && !(founderNss in ledger.nss)) ledger.nss[founderNss] = 1;
+  return ledger;
 }
 function saveMemberNumbers(ledger) {
   writeFileAtomicSync(MEMBER_NUMBERS_FILE, JSON.stringify(ledger, null, 2));
 }
+// The number an account without one would get (without giving it out):
+// its NSS number's, else its name's (if that number isn't someone else's
+// with a different NSS number), else null for the next unused number.
+function existingMemberNumberFor(ledger, user) {
+  const nk = nssKeyOf(user);
+  if (nk && nk in ledger.nss) return ledger.nss[nk];
+  const pk = personKey(personNameOf(user));
+  if (pk && pk in ledger.people) {
+    const n = ledger.people[pk];
+    if (!nk || !Object.values(ledger.nss).includes(n)) return n;
+  }
+  return null;
+}
 // Gives every account that should have a number its number. Changes `users`
 // in place; true if any account changed. New sign-ups waiting for approval
-// get theirs when they're approved. An account with no name yet gets one
-// once its name is filled in.
+// get theirs when they're approved. An account with neither a name nor an
+// NSS number gets one once either is filled in.
 function assignMemberNumbers(users) {
   if (!Array.isArray(users) || !users.length) return false;
   const ledger = loadMemberNumbers();
+  const before = JSON.stringify(ledger);
   let ledgerChanged = !fs.existsSync(MEMBER_NUMBERS_FILE);
   let changed = false;
-  // numbers already given: remember each holder's name, and never hand them out again
-  for (const u of users) {
-    const n = u.memberNumber;
-    if (!Number.isInteger(n) || n < 1) continue;
-    if (n >= ledger.next) { ledger.next = n + 1; ledgerChanged = true; }
-    const key = personKey(personNameOf(u));
-    if (key && !(key in ledger.people)) { ledger.people[key] = n; ledgerChanged = true; }
+  const hasNumber = (u) => Number.isInteger(u.memberNumber) && u.memberNumber >= 1;
+  // Numbers already given, lowest first: remember each holder's name and NSS
+  // number, and never hand the numbers out again. Accounts sharing an NSS
+  // number are one person, so they all take the lowest of their numbers.
+  for (const u of users.filter(hasNumber).sort((a, b) => a.memberNumber - b.memberNumber)) {
+    const old = u.memberNumber;
+    if (old >= ledger.next) ledger.next = old + 1;
+    const nk = nssKeyOf(u);
+    const pk = personKey(personNameOf(u));
+    if (nk) {
+      if (nk in ledger.nss && ledger.nss[nk] < old) { u.memberNumber = ledger.nss[nk]; changed = true; }
+      else ledger.nss[nk] = old;
+    }
+    if (pk && (!(pk in ledger.people) || ledger.people[pk] === old)) ledger.people[pk] = u.memberNumber;
   }
   // then the rest, oldest account first
   const waiting = users
-    .filter((u) => !(Number.isInteger(u.memberNumber) && u.memberNumber >= 1) && u.status !== "pending" && personKey(personNameOf(u)))
+    .filter((u) => !hasNumber(u) && u.status !== "pending" && (nssKeyOf(u) || personKey(personNameOf(u))))
     .sort((a, b) => (Date.parse(a.created) || 0) - (Date.parse(b.created) || 0));
   for (const u of waiting) {
-    const key = personKey(personNameOf(u));
-    if (!(key in ledger.people)) { ledger.people[key] = ledger.next++; ledgerChanged = true; }
-    u.memberNumber = ledger.people[key];
+    const n = existingMemberNumberFor(ledger, u) ?? ledger.next++;
+    const nk = nssKeyOf(u);
+    const pk = personKey(personNameOf(u));
+    if (nk && !(nk in ledger.nss)) ledger.nss[nk] = n;
+    if (pk && !(pk in ledger.people)) ledger.people[pk] = n;
+    u.memberNumber = n;
     changed = true;
   }
-  if (ledgerChanged) saveMemberNumbers(ledger);
+  if (ledgerChanged || JSON.stringify(ledger) !== before) saveMemberNumbers(ledger);
   return changed;
 }
 
@@ -7802,6 +7872,7 @@ app.get("/api/sqlite-hillshades/test-coords/:filename", authenticateToken, requi
 app.get("/api/users", authenticateToken, requireRole("webmaster"), (req, res) => {
   try {
     const users = loadUsers();
+    const numberLedger = loadMemberNumbers();
     
     // Remove passwords from response for security
     const safeUsers = users.map(user => ({
@@ -7811,8 +7882,10 @@ app.get("/api/users", authenticateToken, requireRole("webmaster"), (req, res) =>
       fullName: user.fullName,
       firstName: user.firstName || "",
       lastName: user.lastName || "",
-      nssNumber: user.nssNumber,
+      nssNumber: user.nssNumber || "",
       memberNumber: user.memberNumber || null,
+      // a sign-up awaiting approval: the number of the member it matches, if any
+      ...(user.status === "pending" ? { returningMemberNumber: existingMemberNumberFor(numberLedger, user) } : {}),
       role: user.role,
       status: user.status,
       created: user.created,
@@ -7854,6 +7927,9 @@ app.post("/api/create-user", authenticateToken, requireRole("webmaster"), requir
     }
     const names = nameFields(req, res);
     if (!names) return;
+    const nssGiven = req.body.nssNumber !== undefined && String(req.body.nssNumber).trim() !== "";
+    const nssNumber = nssGiven ? cleanNssNumber(req.body.nssNumber) : "";
+    if (nssGiven && !nssNumber) return res.status(400).json({ error: NSS_NUMBER_MESSAGE });
     // Same charset restriction as public self-registration - this username/
     // email is rendered in the Account Management table too (escapeStatsHtml()
     // on render is the other half of this defense-in-depth pair).
@@ -7899,7 +7975,7 @@ app.post("/api/create-user", authenticateToken, requireRole("webmaster"), requir
       firstName: names.firstName,
       lastName: names.lastName,
       fullName: names.fullName,
-      nssNumber: "",
+      nssNumber,
       role: "member",
       status: "active",
       created: new Date().toISOString(),
@@ -8514,6 +8590,8 @@ app.post("/api/create-account", authLimiter, express.json(), async (req, res) =>
     if (weak) return res.status(400).json({ error: weak });
     const names = nameFields(req, res);
     if (!names) return;
+    const nssNumber = cleanNssNumber(req.body.nssNumber);
+    if (!nssNumber) return res.status(400).json({ error: NSS_NUMBER_MESSAGE });
 
     let users = loadUsers();
     if (usersFileUnreadable) {
@@ -8577,6 +8655,7 @@ app.post("/api/create-account", authLimiter, express.json(), async (req, res) =>
       firstName: names.firstName,
       lastName: names.lastName,
       fullName: names.fullName,
+      nssNumber,
       created: new Date().toISOString(),
       signupIP: req.ip,
     };
@@ -8652,7 +8731,7 @@ app.post("/api/verify-email", authLimiter, express.json(), async (req, res) => {
         firstName: pending.firstName,
         lastName: pending.lastName,
         fullName: pending.fullName,
-        nssNumber: "",
+        nssNumber: cleanNssNumber(pending.nssNumber),
         role: "member",
         status: "pending",
         created: now,

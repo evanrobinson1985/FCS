@@ -106,7 +106,7 @@ async function signUpConfirmed(body) {
   };
   let signup;
   try {
-    signup = await request(app).post("/api/create-account").send(body);
+    signup = await request(app).post("/api/create-account").send({ nssNumber: testNss(), ...body });
   } finally {
     console.log = originalLog;
   }
@@ -114,6 +114,11 @@ async function signUpConfirmed(body) {
   assert.ok(token, "expected a [DEV] confirmation link to be logged");
   return request(app).post("/api/verify-email").send({ token });
 }
+
+// A different made-up NSS number for each test sign-up (the same one would
+// give every test account the same member number)
+let nssCounter = 20000;
+const testNss = () => String(nssCounter++);
 
 async function login(username, password) {
   const res = await request(app).post("/api/login").send({ username, password });
@@ -478,7 +483,7 @@ describe("password hashing", () => {
   });
 
   test("rejects a password shorter than the minimum length", async () => {
-    const res = await request(app).post("/api/create-account").send({ firstName: "Test", lastName: "Member",
+    const res = await request(app).post("/api/create-account").send({ nssNumber: testNss(), firstName: "Test", lastName: "Member",
       username: "shortpw",
       email: "shortpw@example.com",
       password: "short1",
@@ -492,7 +497,7 @@ describe("password hashing", () => {
   // be accepted in the first place (defense-in-depth alongside escaping it
   // on render).
   test("rejects a username containing HTML/script syntax", async () => {
-    const res = await request(app).post("/api/create-account").send({ firstName: "Test", lastName: "Member",
+    const res = await request(app).post("/api/create-account").send({ nssNumber: testNss(), firstName: "Test", lastName: "Member",
       username: '<img src=x onerror=alert(1)>',
       email: "xssattempt@example.com",
       password: "SomeStrongPass123!",
@@ -504,7 +509,7 @@ describe("password hashing", () => {
   });
 
   test("rejects an email address containing HTML/script syntax", async () => {
-    const res = await request(app).post("/api/create-account").send({ firstName: "Test", lastName: "Member",
+    const res = await request(app).post("/api/create-account").send({ nssNumber: testNss(), firstName: "Test", lastName: "Member",
       username: "emailxssattempt",
       email: '"><script>alert(1)</script>@example.com',
       password: "SomeStrongPass123!",
@@ -3489,7 +3494,7 @@ describe("legal first and last names", () => {
   test("sign-up requires a first and last name and stores them", async () => {
     const base = { username: "named-signup", email: "named-signup@example.com", password: "SomeStrongPass123!", states: ["FL"] };
     assert.equal((await request(app).post("/api/create-account").send(base)).status, 400);
-    assert.equal((await request(app).post("/api/create-account").send({ ...base, firstName: "Ann", lastName: "<b>x</b>" })).status, 400);
+    assert.equal((await request(app).post("/api/create-account").send({ nssNumber: testNss(), ...base, firstName: "Ann", lastName: "<b>x</b>" })).status, 400);
     const ok = await signUpConfirmed({ ...base, firstName: "  Mary-Jane ", lastName: "O'Neil" });
     assert.equal(ok.status, 200);
     const users = readUserList();
@@ -3500,7 +3505,7 @@ describe("legal first and last names", () => {
   });
 
   test("accepts names with accents and spaces", async () => {
-    const res = await request(app).post("/api/create-account").send({
+    const res = await request(app).post("/api/create-account").send({ nssNumber: testNss(),
       username: "named-accent", email: "named-accent@example.com", password: "SomeStrongPass123!", states: ["FL"],
       firstName: "José", lastName: "St. John",
     });
@@ -3523,9 +3528,9 @@ describe("legal first and last names", () => {
 describe("email checks at sign-up", () => {
   const base = { firstName: "Em", lastName: "Check", password: "SomeStrongPass123!", states: ["FL"] };
   test("sign-up rejects disposable inboxes and typo domains", async () => {
-    const d = await request(app).post("/api/create-account").send({ ...base, username: "disp1", email: "disp1@mailinator.com" });
+    const d = await request(app).post("/api/create-account").send({ nssNumber: testNss(), ...base, username: "disp1", email: "disp1@mailinator.com" });
     assert.equal(d.status, 400);
-    const t = await request(app).post("/api/create-account").send({ ...base, username: "typo1", email: "typo1@gmial.com" });
+    const t = await request(app).post("/api/create-account").send({ nssNumber: testNss(), ...base, username: "typo1", email: "typo1@gmial.com" });
     assert.equal(t.status, 400);
     assert.equal(t.body.suggestion, "typo1@gmail.com");
   });
@@ -3861,7 +3866,7 @@ describe("login bookkeeping and the users file", () => {
     const good = fs.readFileSync(file, "utf8");
     try {
       fs.writeFileSync(file, good.slice(0, Math.floor(good.length / 2))); // cut off mid-write
-      const res = await request(app).post("/api/create-account").send({
+      const res = await request(app).post("/api/create-account").send({ nssNumber: testNss(),
         firstName: "New", lastName: "Person", username: "wouldwipe", email: "wouldwipe@example.com", password: "WouldWipePass123!",
       });
       assert.notEqual(res.status, 200);
@@ -3912,7 +3917,7 @@ describe("a given-up username can't be picked up by someone else", () => {
         .send({ newUsername: name, currentPassword: "NameGrabberPass1!" });
       assert.equal(grabRes.status, 400, `"${name}" must stay reserved`);
     }
-    const signupRes = await request(app).post("/api/create-account").send({
+    const signupRes = await request(app).post("/api/create-account").send({ nssNumber: testNss(),
       firstName: "Old", lastName: "Author", username: "oldauthor", email: "oldauthor2@example.com", password: "SomeStrongPass123!",
     });
     assert.equal(signupRes.status, 400);
@@ -3932,7 +3937,7 @@ describe("a given-up username can't be picked up by someone else", () => {
       .set("Authorization", `Bearer ${grabberToken}`)
       .send({ newUsername: "Webmaster1", currentPassword: "NameGrabberPass1!" });
     assert.equal(res.status, 400);
-    const signupRes = await request(app).post("/api/create-account").send({
+    const signupRes = await request(app).post("/api/create-account").send({ nssNumber: testNss(),
       firstName: "Fake", lastName: "Admin", username: "WEBMASTER1", email: "fakeadmin@example.com", password: "SomeStrongPass123!",
     });
     assert.equal(signupRes.status, 400);
@@ -4084,7 +4089,7 @@ describe("email confirmation at sign-up", () => {
 
   function signUp(username, email = `${username}@example.com`) {
     return capture(LINK_PATTERN, () =>
-      request(app).post("/api/create-account").send({
+      request(app).post("/api/create-account").send({ nssNumber: testNss(),
         firstName: "Confirm", lastName: "Tester", username, email, password: "ConfirmTester123!",
       })
     );
@@ -4487,7 +4492,7 @@ describe("attack detection and Security Alerts", () => {
 
 describe("usernames can't contain profanity or gruesome words", () => {
   test("refused at sign-up, by a webmaster creating an account, and when renaming", async () => {
-    const signup = await request(app).post("/api/create-account").send({
+    const signup = await request(app).post("/api/create-account").send({ nssNumber: testNss(),
       firstName: "Rude", lastName: "Person", username: "Sh1t_Lord", email: "rude@example.com", password: "RudePerson123!",
     });
     assert.equal(signup.status, 400);
@@ -4509,7 +4514,7 @@ describe("usernames can't contain profanity or gruesome words", () => {
   });
 
   test("joke or offensive first and last names are refused too", async () => {
-    const signup = await request(app).post("/api/create-account").send({
+    const signup = await request(app).post("/api/create-account").send({ nssNumber: testNss(),
       firstName: "Heywood", lastName: "Jablowme", username: "heywood1", email: "heywood@example.com", password: "HeywoodPass123!",
     });
     assert.equal(signup.status, 400);
@@ -5064,8 +5069,8 @@ describe("security review fixes", () => {
   test("signing up with an email that already has an account looks the same as a new sign-up", async () => {
     const users = readUserList();
     const taken = users.find((u) => u.username === "review-member").email;
-    const fresh = await request(app).post("/api/create-account").send({ username: "brandnewcaver", email: "brandnewcaver@gmail.com", password: "FreshSignUpPass123!", firstName: "Brand", lastName: "New" });
-    const dup = await request(app).post("/api/create-account").send({ username: "someoneelse", email: taken, password: "DifferentCaver123!", firstName: "Some", lastName: "One" });
+    const fresh = await request(app).post("/api/create-account").send({ nssNumber: testNss(), username: "brandnewcaver", email: "brandnewcaver@gmail.com", password: "FreshSignUpPass123!", firstName: "Brand", lastName: "New" });
+    const dup = await request(app).post("/api/create-account").send({ nssNumber: testNss(), username: "someoneelse", email: taken, password: "DifferentCaver123!", firstName: "Some", lastName: "One" });
     assert.equal(fresh.status, 200);
     assert.equal(dup.status, fresh.status);
     assert.deepEqual(dup.body, fresh.body);
@@ -5336,7 +5341,7 @@ describe("the site's email can't be used to send someone else's message", () => 
   test("only a few confirmation emails go to one address an hour", async () => {
     app.locals.resetVerificationMailLimit();
     const email = "flooded@example.com";
-    const first = await request(app).post("/api/create-account").send({
+    const first = await request(app).post("/api/create-account").send({ nssNumber: testNss(),
       firstName: "Flood", lastName: "Target", username: "floodtarget", email, password: "SomeStrongPass123!",
     });
     assert.equal(first.status, 200, JSON.stringify(first.body));
@@ -5418,7 +5423,7 @@ describe("security review, fourth pass", () => {
 
   test("new passwords can't be common ones, repeats, or the account's own name", async () => {
     const attempt = (username, password) =>
-      request(app).post("/api/create-account").send({ firstName: "Weak", lastName: "Password", username, email: `${username}@example.com`, password });
+      request(app).post("/api/create-account").send({ nssNumber: testNss(), firstName: "Weak", lastName: "Password", username, email: `${username}@example.com`, password });
     for (const [username, password] of [
       ["weakpass-a", "password123"],
       ["weakpass-b", "abcabcabcabc"],
@@ -5433,7 +5438,7 @@ describe("security review, fourth pass", () => {
 
   test("nobody can sign up under a name that reads as the site's staff, or one JavaScript reserves", async () => {
     const attempt = (username) =>
-      request(app).post("/api/create-account").send({ firstName: "Some", lastName: "Body", username, email: `signup-${Date.now()}@example.com`, password: "AGoodLongPass123!" });
+      request(app).post("/api/create-account").send({ nssNumber: testNss(), firstName: "Some", lastName: "Body", username, email: `signup-${Date.now()}@example.com`, password: "AGoodLongPass123!" });
     for (const username of ["Admin", "webmaster", "Support", "__proto__", "constructor", "a b", "x".repeat(40)]) {
       const res = await attempt(username);
       assert.equal(res.status, 400, username);
@@ -5889,6 +5894,67 @@ describe("member numbers", () => {
     const res = await request(app).post("/api/login").send({ username: "num-login", password: "NumberedPass123!" });
     assert.equal(res.status, 200);
     assert.ok(res.body.memberNumber > 1);
+  });
+
+  test("sign-up requires an NSS number and keeps it", async () => {
+    const body = { firstName: "Nss", lastName: "Required", username: "nss-required", email: "nss-required@example.com", password: "NssRequiredPass123!" };
+    for (const nssNumber of [undefined, "", "abc", "12-34", "123456789"]) {
+      const res = await request(app).post("/api/create-account").send({ ...body, nssNumber });
+      assert.equal(res.status, 400, `NSS "${nssNumber}" refused`);
+      assert.match(res.body.error, /NSS/);
+    }
+    const ok = await signUpConfirmed({ ...body, nssNumber: "NSS #071234" });
+    assert.equal(ok.status, 200);
+    const u = readUserList().find((x) => x.username === "nss-required");
+    assert.equal(u.nssNumber, "71234");
+  });
+
+  test("an account with the same NSS number gets the same member number, whatever its name", async () => {
+    await seedNamed("nss-one", "Robert", "Smithers", { nssNumber: "55501" });
+    const n = await numberOf("nss-one");
+    await seedNamed("nss-two", "Bob", "Smithers", { nssNumber: "55501" });
+    assert.equal(await numberOf("nss-two"), n);
+    // same name, different NSS number: a different person
+    await seedNamed("nss-namesake", "Robert", "Smithers", { nssNumber: "55502" });
+    assert.notEqual(await numberOf("nss-namesake"), n);
+  });
+
+  test("the founder's NSS number is #1", async () => {
+    await seedNamed("founder-nss", "E", "R", { nssNumber: "63985" });
+    assert.equal(await numberOf("founder-nss"), 1);
+  });
+
+  test("adding a matching NSS number later joins the person's accounts under the lower number", async () => {
+    await seedNamed("nss-early", "Early", "Account", { nssNumber: "55601" });
+    const low = await numberOf("nss-early");
+    await seedNamed("nss-later", "Later", "Different");
+    const high = await numberOf("nss-later");
+    assert.ok(high > low);
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    const res = await request(app).post("/api/users/nss-later/name").set("Authorization", `Bearer ${wm}`)
+      .send({ firstName: "Later", lastName: "Different", nssNumber: "#55601" });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.nssNumber, "55601");
+    assert.equal(res.body.memberNumber, low);
+    assert.equal(await numberOf("nss-later"), low);
+    const bad = await request(app).post("/api/users/nss-later/name").set("Authorization", `Bearer ${wm}`)
+      .send({ firstName: "Later", lastName: "Different", nssNumber: "nope" });
+    assert.equal(bad.status, 400);
+  });
+
+  test("a returning member's sign-up shows their old number before approval", async () => {
+    await seedNamed("nss-gone", "Gone", "Away", { nssNumber: "55701" });
+    const n = await numberOf("nss-gone");
+    const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+    await request(app).delete("/api/delete-user").set({ Authorization: `Bearer ${wm}` }).send({ username: "nss-gone" });
+    await seedNamed("nss-back", "Gone", "Away-Married", { nssNumber: "55701", status: "pending" });
+    const res = await request(app).get("/api/users").set("Authorization", `Bearer ${wm}`);
+    const list = Array.isArray(res.body) ? res.body : res.body.users;
+    const p = list.find((x) => x.username === "nss-back");
+    assert.equal(p.memberNumber, null);
+    assert.equal(p.returningMemberNumber, n);
+    await request(app).post("/api/toggle-user-status").set("Authorization", `Bearer ${wm}`).send({ username: "nss-back", isActive: true });
+    assert.equal(await numberOf("nss-back"), n);
   });
 
   test("a webmaster can change a number, after confirming their password", async () => {
