@@ -28,65 +28,113 @@
   // staff: only for admins and webmasters
   // needsTarget: skipped while its target isn't on the page (e.g. the Donate
   //   button when a webmaster has hidden it)
+  // requires: features the tip is about. While a webmaster has one turned
+  //   off in Website Management, the tip isn't shown (and stays unread):
+  //   'tab:<id>' a tab (or 'cave-profile') hidden with Tab Visibility - a
+  //   tip's own tab counts too; 'tool:<id>' a hidden map tool; 'donate' the
+  //   Donate button; 'write' submitting (off in read-only mode, except for
+  //   staff); 'files' photo and map file transfers.
   const TIPS = [
     { id: 'welcome', tab: '*', title: 'Welcome',
       text: 'Hi! I\'m Clippy. It looks like you\'re exploring the site! I\'ll pop up with a tip or two the first times you open each part of it. Tap the 📎 in the corner any time to ask me for tips, or turn tips off here or from the ⚙️ menu.' },
 
     // ---- General ----
     // First of the general tips, so it's one of the very first a member sees
-    { id: 'gen-accuracy', tab: 'any', target: '.tab[data-tab="edit-cave-tab"]', title: 'Accurate data matters',
+    { id: 'gen-accuracy', tab: 'any', requires: ['tab:edit-cave-tab', 'write'], target: '.tab[data-tab="edit-cave-tab"]', title: 'Accurate data matters',
       text: 'The survey is only as good as its data, so give the most accurate location and details you can, and say how you know (GPS, survey, old notes). Spotted something wrong or out of date? Send a correction in Edit Cave Data: every member\'s checks build on the last, so working together makes the data more accurate over time. Don\'t worry if you send something wrong by mistake: a webmaster or admin reviews every submission first, and nothing in the database changes until it\'s approved. Until then you can still fix or delete it yourself in Edit Cave Data.' },
     { id: 'gen-settings', tab: 'any', target: '#settings-menu-btn', title: 'Your settings',
       text: 'The ⚙️ menu has your account settings: two-step login (2FA), changing your username or password, and turning these tips on or off. "Ask Clippy" is in there too.' },
     { id: 'gen-2fa', tab: 'any', target: '#twofa-status', title: 'Two-step login',
       text: 'Turn on 2FA from the ⚙️ menu and you\'ll be asked for a code sent to your email as well as your password. Even someone who learns your password can\'t get in.' },
+    { id: 'gen-username', tab: 'any', target: '#settings-menu-btn', title: 'A new username',
+      text: 'Want a different username? ⚙️ → Change Username. You\'ll confirm with your password, and your trip reports and submissions stay yours under the new name.' },
+    { id: 'gen-password', tab: 'any', target: '#settings-menu-btn', title: 'Changing your password',
+      text: '⚙️ → Change Password. Use at least 10 characters; a short sentence you can remember works well. Forgot it? "Forgot password" on the login page emails you a reset link.' },
+    { id: 'gen-member-number', tab: 'any', needsTarget: true, target: '#member-number-badge', title: 'Your member number',
+      text: 'This is your member number. It\'s yours for life: it stays the same if your dues lapse, and you get it back if you rejoin years later. It\'s matched to your NSS number, so every account of yours shares it.' },
+    { id: 'gen-dues', tab: 'any', needsTarget: true, target: '#membership-status', title: 'Your membership',
+      text: 'This shows when your yearly dues are paid through. When they\'re nearly due, a "Pay dues" button appears here that takes you to PayPal. Paid another way? A webmaster or the Treasurer records it for you.' },
     { id: 'gen-dark', tab: 'any', target: '[data-theme-toggle]', title: 'Dark mode',
-      text: 'The Dark button switches the site to dark colours, easier on the eyes at night or by a campfire. Tap it again to go back.' },
+      text: 'The Dark button switches the site to dark colours, easier on the eyes at night or by a campfire. Tap it again to go back. Your choice is remembered on this device.' },
     { id: 'gen-tabs', tab: 'any', target: '.tabs', title: 'Getting around',
       text: 'Each tab is a different part of the site. I have tips for every one of them: open a tab and tap the 📎 in the corner.' },
+    { id: 'gen-whatsnew', tab: 'any', target: '.tab[data-tab="site-updates"]', title: 'What\'s new',
+      text: 'When the site gets new features, a "What\'s new" card shows the next time you log in. Missed one? Every change is listed in Site Updates.' },
     { id: 'gen-private', tab: 'any', title: 'Keeping caves safe',
       text: 'Cave locations are kept private to protect the caves and the landowners. Please don\'t share coordinates, screenshots or exports outside the Survey.' },
+    { id: 'gen-landowners', tab: 'any', title: 'Respect the landowner',
+      text: 'Many caves are on private land. Check a cave\'s entry status before you go: "Permission required", "Forbidden by owner", "Locked or gated" and the rest are on every cave\'s popup and profile.' },
+    { id: 'gen-safety', tab: 'any', title: 'Cave safely',
+      text: 'Hazards like bad air, unstable rock and histoplasmosis are shown in red on a cave\'s popup and profile. Always tell someone where you\'re going and when you\'ll be back.' },
     { id: 'gen-feedback', tab: 'any', target: '.tab[data-tab="site-updates"]', title: 'Ideas and problems',
       text: 'Found something broken, or wish the site did something? Open Site Updates and use "Report a bug" or "Request a feature". The webmasters read every one.' },
+    { id: 'gen-phone', tab: 'any', title: 'In the field',
+      text: 'The site works on your phone too. Open the Interactive Map and tap the location button to see where you are next to the caves.' },
     { id: 'gen-logout', tab: 'any', target: '#logout-btn', title: 'Shared computers',
       text: 'On a shared or public computer, tap Log Out when you\'re done, so the next person can\'t see cave locations.' },
-    { id: 'gen-donate', tab: 'any', target: '#donate-link', needsTarget: true, title: 'Supporting the Survey',
+    { id: 'gen-donate', tab: 'any', requires: ['donate'], target: '#donate-link', needsTarget: true, title: 'Supporting the Survey',
       text: 'The Donate button supports the Florida Cave and Karst Survey through PayPal. It opens in a new tab, so you won\'t lose your place here.' },
     { id: 'gen-cavejump', tab: 'any', target: 'a[href="/cave-jump"]', title: 'Take a break',
       text: 'Need a break? Cave Jump, at the very bottom of the page, is a little game with a Top 10 scoreboard. Can you beat the webmasters?' },
     { id: 'gen-magicword', tab: 'any', target: '#magic-word-link', title: 'The magic word',
       text: 'Ever wondered what people who try to break in see? Tap Magic Word at the bottom of the page. Opening it yourself is just for fun.' },
+    { id: 'gen-ask', tab: 'any', title: 'Ask me anything',
+      text: 'Tap the 📎 in the bottom corner on any tab and I\'ll go through every tip for that part of the site, even the ones you\'ve already read.' },
 
     // ---- A cave's popup on the map (offered the first time one is opened,
     // and by Ask Clippy while one is open) ----
     { id: 'popup-details', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .cave-popup h3', title: 'Reading a cave popup',
       text: 'This is the cave\'s record: its ID and name, type, county, coordinates and how accurate they are, who owns the land, entry status, size, equipment needed and any hazards (shown in red). Scroll inside the popup to see it all.' },
-    { id: 'popup-buttons', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Popup buttons',
-      text: 'Full Profile opens everything about the cave, photos and maps included. View Narrative shows trip reports. Edit Cave opens it in Edit Cave Data to suggest corrections. Close (or tapping the map) closes the popup.' },
-    { id: 'popup-move', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .popup-actions button[onclick^="initiateMove"]', title: 'Moving a cave',
+    { id: 'popup-profile', tab: 'cave-popup', requires: ['tab:cave-profile'], needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Full Profile',
+      text: 'Full Profile opens everything the site has on this cave on one page: its details, location history, trip reports and photos, and its maps.' },
+    { id: 'popup-narrative', tab: 'cave-popup', requires: ['tab:narrative-tab'], needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Trip reports',
+      text: 'View Narrative opens the cave\'s trip reports in the Narrative tab, where you can read everyone\'s and write your own.' },
+    { id: 'popup-edit', tab: 'cave-popup', requires: ['tab:edit-cave-tab', 'write'], needsTarget: true, target: '.leaflet-popup .popup-actions', title: 'Fixing a cave\'s details',
+      text: 'Edit Cave opens this cave in Edit Cave Data with its details filled in, so you can correct anything that\'s wrong and send it for review.' },
+    { id: 'popup-move', tab: 'cave-popup', requires: ['write'], needsTarget: true, target: '.leaflet-popup .popup-actions button[onclick^="initiateMove"]', title: 'Moving a cave',
       text: 'Pin in the wrong place? First zoom in close and switch to Satellite or the LiDAR hillshade so you can see the entrance. Then tap Click to Move, tap OK, and tap the exact spot on the map. Members confirm and it\'s sent for review - the cave stays put until a webmaster or admin approves it, and you can fix or delete the request in Edit Cave Data. Webmasters and admins move it straight away.' },
+    { id: 'popup-close', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .cave-popup h3', title: 'Closing the popup',
+      text: 'Tap Close, the × in the corner, or anywhere on the map to close the popup. Tapping another marker opens that cave instead.' },
 
     // ---- Interactive Map ----
     { id: 'map-filters', tab: 'map-tab', target: '.map-options',
       title: 'Finding caves on the map',
-      text: 'Narrow the map with the county, cave type, entry status and map status filters, or search for a cave by name. Tap any cave marker for its details and a link to its full profile.' },
+      text: 'Narrow the map with the county, cave type, entry status and map status filters, or search for a cave by name. Tap any cave marker for its details.' },
+    { id: 'map-search', tab: 'map-tab', target: '#cave-search', title: 'Search the map',
+      text: 'Type part of a cave\'s name and tap Search: the map zooms to it. Clear shows every cave again.' },
+    { id: 'map-unmapped', tab: 'map-tab', target: '#map-filter-map-status', title: 'Caves that need a map',
+      text: 'Looking for a project? Set Map Status to "Needs a Map (Unmapped)" to see the caves nobody has surveyed yet.' },
     { id: 'map-popup', tab: 'map-tab', target: '#map-container', title: 'Cave popups',
-      text: 'Tap any cave marker to open its popup: the cave\'s details, plus buttons for its Full Profile, its Narrative, Edit Cave and Click to Move. Open one and I\'ll show you around it.' },
+      text: 'Tap any cave marker to open its popup: the cave\'s details and buttons for doing more with it. Open one and I\'ll show you around it.' },
     { id: 'map-basemaps', tab: 'map-tab', target: '.basemap-options',
       title: 'Map backgrounds',
       text: 'Switch between satellite imagery, the USGS topo map, a LiDAR hillshade (great for spotting sinkholes) and a street map. The terrain and marker settings below the map are saved to your account.' },
+    { id: 'map-topo', tab: 'map-tab', target: '#topo-basemap', title: 'Topo map',
+      text: 'The USGS Topo Map shows contour lines, creeks and old place names, handy for planning a walk to an entrance.' },
+    { id: 'map-zoom', tab: 'map-tab', target: '#map-container', title: 'Moving the map',
+      text: 'Drag to move, scroll or pinch to zoom, or use the + and - buttons. The scale bar in the bottom-left corner shows distance in feet and metres.' },
     { id: 'map-3d', tab: 'map-tab', target: 'a[title="3D terrain view"]',
       title: '3D terrain view',
       text: 'The 3D button on the map shows the ground in 3D from USGS LiDAR, with the caves as pins. Use the whole map view or drag a box; a small box gives the sharpest detail.' },
+    { id: 'map-3d-move', tab: 'map-tab', target: 'a[title="3D terrain view"]', title: 'Getting around in 3D',
+      text: 'In the 3D view, drag to move, right-drag (or Ctrl+drag) to rotate and tilt, and scroll to zoom. On a phone: one finger moves, pinch zooms, twist rotates, and two fingers up or down tilt. Keys work too: W/A/S/D, Q/E to rotate, R/F to tilt. The compass turns you back to north.' },
+    { id: 'map-3d-settings', tab: 'map-tab', target: 'a[title="3D terrain view"]', title: '3D settings',
+      text: 'Florida is flat, so the 3D view raises the hills (vertical exaggeration) to make the relief easy to read: slide it from 1x to 20x. You can also move the sun, change the surface, and turn on contour lines, the heatmap and cave names.' },
     { id: 'map-sinkscan', tab: 'map-tab', target: 'a[title="Scan for possible sinkholes"]',
       title: 'Sink Scan',
       text: 'Sink Scan looks for closed depressions (possible sinkholes) in the LiDAR elevation. Each result is a place worth checking, not a confirmed find. The results also show in the 3D view, with a box to turn them off.' },
+    { id: 'map-sinkscan-filters', tab: 'map-tab', target: 'a[title="Scan for possible sinkholes"]', title: 'Sorting the sinkholes',
+      text: 'In the Sink Scan results, slide the Depth and Width ranges to see only the size you\'re after. Look-alikes such as ditches, dug ponds and roadside low spots are hidden; untick those boxes to see everything. Caves already in the database are left out.' },
+    { id: 'map-sinkscan-export', tab: 'map-tab', target: 'a[title="Scan for possible sinkholes"]', title: 'Taking the results with you',
+      text: 'Sink Scan\'s CSV button saves the possible sinkholes as a spreadsheet, and GeoJSON saves them for GIS tools or Google Earth. "View in 3D" shows them on the ground in 3D.' },
     { id: 'map-waterscan', tab: 'map-tab', target: 'a[title="Find streams, rivers, lakes and ponds"]',
       title: 'Water Scan',
       text: 'Water Scan, under Sink Scan, finds the creeks, streams, rivers, lakes and ponds from the LiDAR elevation, the way GIS software does: it works out where water flows and how much land drains to each spot. Pick the smallest stream to find, then scan the map view or drag a box.' },
     { id: 'map-waterscan-results', tab: 'map-tab', target: 'a[title="Find streams, rivers, lakes and ponds"]',
       title: 'Water Scan results',
       text: 'Tap any stream or lake for its length or size, stream order, and where it ends: joining a bigger stream, flowing into a lake, or sinking into a closed depression - handy in karst. "Download Shapefiles" gives both layers for ArcGIS or QGIS; GeoJSON is there too.' },
+    { id: 'map-waterscan-sinks', tab: 'map-tab', target: 'a[title="Find streams, rivers, lakes and ponds"]', title: 'Streams that disappear',
+      text: 'In karst, a stream that ends in a closed depression often sinks underground. Those spots are worth a look for a cave entrance, and Water Scan marks them for you.' },
     { id: 'map-3d-scans', tab: 'map-tab', target: 'a[title="3D terrain view"]',
       title: 'See both scans in 3D',
       text: 'To see sinkholes and water together in 3D: 1) tap Sink Scan and scan the map view (or drag a box); 2) tap Water Scan, under it, and scan the same area; 3) tap the 3D button and choose the same area. The possible sinkholes show as red pins and the streams, lakes and ponds are painted on the ground in blue, each with its own on/off box.' },
@@ -94,66 +142,132 @@
       text: 'Out in the field? This button shows where you are on the map (your browser asks first). Handy for walking to an entrance.' },
     { id: 'map-terrain', tab: 'map-tab', target: '.mc-group:has(#mc-terrain-title)', title: 'Reading the ground',
       text: 'The Multi-Angle Hillshade and Slope layers make sinks, bluffs and depressions stand out. Contour Lines draws elevation lines: drag its slider to turn them on.' },
+    { id: 'map-slope', tab: 'map-tab', target: '#slope-layer', title: 'Slope',
+      text: 'The Slope layer colours the ground by how steep it is. Sinkhole walls and stream banks show up as yellow-to-red rings and lines. Use the Transparency slider to see the map underneath.' },
+    { id: 'map-contours', tab: 'map-tab', target: '#contour-slider', title: 'Contour lines',
+      text: 'Drag this slider to pick the spacing of the contour lines, and choose a line colour that shows up on your background. Closed rings of contours usually mean a depression.' },
     { id: 'map-markers', tab: 'map-tab', target: '.mc-group:has(#mc-caves-title)', title: 'Cave markers',
       text: 'Make the cave markers and their labels bigger or smaller, fade the labels, or hide the markers altogether. Your choices are saved to your account.' },
     { id: 'map-heatmap', tab: 'map-tab', target: '.mc-group:has(#mc-heatmap-title)', title: 'Heatmap',
       text: 'The heatmap shows where caves cluster, so the cave-rich areas stand out at a glance. Pick the colour style you like best.' },
-    { id: 'map-overlays', tab: 'map-tab', target: '.cave-maps-controls', title: 'Cave map overlays',
+    { id: 'map-overlays', tab: 'map-tab', requires: ['tool:cave-map-overlays', 'files'], target: '.cave-maps-controls', title: 'Cave map overlays',
       text: 'Lay a cave map over the Interactive Map to see the passages above ground. Add as many as you like, then "Clear All Maps" when you\'re done.' },
+    { id: 'map-overlays-download', tab: 'map-tab', requires: ['tool:cave-map-overlays', 'files'], target: '.cave-maps-controls', title: 'Saving overlays',
+      text: 'The download button next to your active overlays saves the cave map files you have on the map, ready for your own GIS or GPS software.' },
     { id: 'map-legend', tab: 'map-tab', target: '.map-legend', title: 'Legend',
       text: 'Not sure what a marker colour means? The legend under the map explains each one.' },
-    { id: 'map-georef', tab: 'map-tab', target: '[data-map-tool="georeferencer"]', title: 'Map Georeferencer',
+    { id: 'map-georef', tab: 'map-tab', requires: ['tool:georeferencer'], target: '[data-map-tool="georeferencer"]', title: 'Map Georeferencer',
       text: 'Have a scanned or PDF cave map? The Map Georeferencer lines it up with the real world, so it can be added as an overlay.' },
-    { id: 'map-upload', tab: 'map-tab', target: '#cave-map-upload-panel', staff: true, title: 'Uploading cave maps',
+    { id: 'map-upload', tab: 'map-tab', requires: ['tool:cave-map-upload', 'files'], target: '#cave-map-upload-panel', staff: true, title: 'Uploading cave maps',
       text: 'Upload georeferenced cave maps here. Add the cave ID so the map is linked to its cave and shows on its profile.' },
 
     // ---- Cave Database ----
     { id: 'db-search', tab: 'cave-database', target: '#database-search',
       title: 'Cave Database',
-      text: 'Search by cave name or ID, and narrow the list with the filters. Open a cave to see its full profile.' },
+      text: 'Every cave in the survey in one table. Search by cave name or ID, and narrow the list with the filters.' },
+    { id: 'db-profile', tab: 'cave-database', requires: ['tab:cave-profile'], target: '#cave-database-scroll-wrapper', title: 'Opening a cave',
+      text: 'Tap a cave\'s name to open its full profile: everything about it on one page, with trip reports, photos and maps.' },
     { id: 'db-filters', tab: 'cave-database', target: 'div:has(> #database-filter-county)', title: 'Filters',
       text: 'Narrow the list by county, cave type, entry status and entrance type. The filters work together, so you can find, say, every land cave in Marion County.' },
+    { id: 'db-entrance', tab: 'cave-database', target: '#database-filter-entrance-type', title: 'Entrance types',
+      text: 'Looking for a walk-in, a crawl or a pit? The entrance type filter finds caves by how you get in, which tells you what gear to bring.' },
+    { id: 'db-pages', tab: 'cave-database', target: '#cave-database-pagination', needsTarget: true, title: 'More caves',
+      text: 'The table shows a page at a time. Use the page buttons to go through it, or show every cave at once.' },
     { id: 'db-export', tab: 'cave-database', target: 'div:has(> button[onclick="exportToCSV()"])',
       title: 'Exports',
       text: 'Export the caves you are viewing as a spreadsheet (CSV or Excel) or GPX for a GPS. Each export is marked with an Export ID linked to your account, so please keep cave locations private.' },
-    { id: 'db-onmap', tab: 'cave-database', target: '.view-all-caves-on-map', title: 'See them on the map',
+    { id: 'db-gpx', tab: 'cave-database', target: 'button[onclick="exportToGPX()"]', title: 'Caves on your GPS',
+      text: 'Export GPX puts the caves as waypoints on a handheld GPS or phone apps like Gaia GPS. Filter the list first so you only carry the caves you need.' },
+    { id: 'db-onmap', tab: 'cave-database', requires: ['tab:map-tab'], target: '.view-all-caves-on-map', title: 'See them on the map',
       text: '"View All Caves on Map" jumps to the Interactive Map with the caves plotted, for a look at where they are.' },
 
+    // ---- Cave Profile (opened from a cave, not a tab) ----
+    { id: 'cp-intro', tab: 'cave-profile', needsTarget: true, target: '#cave-profile .cp-title', title: 'Cave Profile',
+      text: 'Everything the site holds about one cave, on one page: the record, its location and history, trip reports and photos, and its maps.' },
+    { id: 'cp-badges', tab: 'cave-profile', needsTarget: true, target: '#cave-profile .cp-title', title: 'At a glance',
+      text: 'Under the name are its type, county, entry status and number of entrances. Hazards show as red badges, so check them before a trip.' },
+    { id: 'cp-nav', tab: 'cave-profile', needsTarget: true, target: '#cave-profile .cp-nav', title: 'Jumping around',
+      text: 'Tap Overview, Location, Survey Details, Narratives & Photos or Maps & GIS to jump to that part. The numbers show how many trip reports and maps it has.' },
+    { id: 'cp-actions', tab: 'cave-profile', needsTarget: true, target: '#cave-profile .cp-actions', title: 'Profile buttons',
+      text: 'View on Map shows the cave on the Interactive Map. Edit lets you suggest corrections. Add Narrative opens the Narrative tab so you can write a trip report.' },
+    { id: 'cp-download', tab: 'cave-profile', needsTarget: true, target: '#cave-profile [data-cp="download"]', title: 'Download a profile',
+      text: 'Download saves the cave\'s details as a text file to take with you. Like every export, it\'s marked with an Export ID linked to your account.' },
+    { id: 'cp-location', tab: 'cave-profile', needsTarget: true, target: '#cave-profile #cp-location', title: 'Location history',
+      text: 'The Location card shows the coordinates, how accurate they are, and every time the pin was moved: who moved it, when, and how far.' },
+    { id: 'cp-survey', tab: 'cave-profile', needsTarget: true, target: '#cave-profile #cp-survey', title: 'Survey details',
+      text: 'Length, depth, geology, map status, equipment needed, exploration possibilities and every entrance are listed here.' },
+    { id: 'cp-narratives', tab: 'cave-profile', needsTarget: true, target: '#cave-profile #cp-narratives', title: 'Trip reports and photos',
+      text: 'Everyone\'s trip reports for this cave, newest first. Tap "Read more" to open one, and tap a photo to see it full size.' },
+    { id: 'cp-maps', tab: 'cave-profile', requires: ['files'], needsTarget: true, target: '#cave-profile #cp-maps', title: 'Maps & GIS',
+      text: 'The cave\'s maps, georeferenced images and shapefiles. "Show on map" lays one over the Interactive Map, and Download saves a copy.' },
+    { id: 'cp-find', tab: 'cave-profile', needsTarget: true, target: '#cave-profile .cp-find', title: 'Another cave',
+      text: 'Type a name or ID here to jump straight to another cave\'s profile. ← Back takes you to where you were.' },
+
     // ---- Statistics ----
+    { id: 'stats-cards', tab: 'statistics', target: '#stats-grid', title: 'The numbers',
+      text: 'These cards sum up the whole database: counties, cave types, hazards, geology, the discovery timeline, top contributors and more.' },
     { id: 'stats-layout', tab: 'statistics', target: '#stats-customize-toggle-btn',
       title: 'Your own layout',
       text: 'Tap Customize Layout to hide the cards you don\'t need and drag the rest into the order you like, then Save Layout. Your layout is saved to your account.' },
-    { id: 'stats-cards', tab: 'statistics', target: '#statistics h4', title: 'The numbers',
-      text: 'These cards sum up the whole database: counties, cave types, hazards, geology, the discovery timeline, top contributors and more.' },
+    { id: 'stats-reset', tab: 'statistics', target: '#stats-customize-toggle-btn', title: 'Start over',
+      text: 'Hid a card you want back? Customize Layout → Reset to Default brings every card back in the original order.' },
+    { id: 'stats-coverage', tab: 'statistics', target: '#stats-grid', title: 'Where help is needed',
+      text: 'The Documentation Coverage card shows how many caves still need a map, coordinates or a trip report. It\'s a good list of ways to help.' },
+    { id: 'stats-contributors', tab: 'statistics', target: '#stats-grid', title: 'Top contributors',
+      text: 'Top Contributors credits the members who have sent the most caves and corrections. Every approved submission counts.' },
 
     // ---- Edit Cave Data ----
-    { id: 'edit-mine', tab: 'edit-cave-tab', target: '#my-submissions-section', needsTarget: true, title: 'Your submissions',
+    { id: 'edit-mine', tab: 'edit-cave-tab', requires: ['write'], target: '#my-submissions-section', needsTarget: true, title: 'Your submissions',
       text: 'Everything you\'ve sent that\'s waiting for review is listed here. Made a mistake? Tap Edit to reopen it in the form, fix it and tap Update Submission, or tap Delete to take it back. Only you can do this, and only until a webmaster or admin reviews it.' },
-    { id: 'edit-proposals', tab: 'edit-cave-tab', target: '#edit-cave-select',
+    { id: 'edit-proposals', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-cave-select',
       title: 'Suggesting changes',
       text: 'Choose a cave to correct its details, or tap New Cave to add one. Use "Select location on Interactive Map" to place it exactly. Changes are sent to the webmasters for review before they appear.' },
-    { id: 'edit-search', tab: 'edit-cave-tab', target: '#edit-cave-search', title: 'Finding the cave',
+    { id: 'edit-new', tab: 'edit-cave-tab', requires: ['write'], target: '#new-cave-btn', title: 'Reporting a new cave',
+      text: 'Found a cave that isn\'t in the survey? Tap New Cave, fill in what you know and send it. Even a name, a location and a note is a good start: others can add the rest.' },
+    { id: 'edit-search', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-cave-search', title: 'Finding the cave',
       text: 'Type part of a cave\'s name or its ID here and tap Search, then choose it from the list below.' },
-    { id: 'edit-location', tab: 'edit-cave-tab', target: '#pick-location-btn', title: 'Placing the entrance',
+    { id: 'edit-location', tab: 'edit-cave-tab', requires: ['write', 'tab:map-tab'], target: '#pick-location-btn', title: 'Placing the entrance',
       text: 'Tap "Select location on Interactive Map", then tap the entrance on the map. The latitude and longitude fill in for you.' },
-    { id: 'edit-accuracy', tab: 'edit-cave-tab', target: '#edit-location-accuracy', title: 'How accurate?',
+    { id: 'edit-accuracy', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-location-accuracy', title: 'How accurate?',
       text: 'Say how accurate the coordinates are (5 feet from LiDAR, 10 feet, and so on) so other cavers know how much to trust them.' },
-    { id: 'edit-hazards', tab: 'edit-cave-tab', target: '.checkbox-group:has(#hazard-bad-air)', title: 'Hazards',
+    { id: 'edit-entrances', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-num-entrances', title: 'More than one way in',
+      text: 'If the cave has other entrances, enter how many here and a row appears for each one, with its own location, type and elevation.' },
+    { id: 'edit-access', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-entry-status', title: 'Who owns it?',
+      text: 'Entry status says whether the cave is on public land, private property, needs permission, is gated, and so on. Add the owner or managing agency in Owner/Entity Info if you know it.' },
+    { id: 'edit-equipment', tab: 'edit-cave-tab', requires: ['write'], target: '.checkbox-group:has(#edit-equipment-B)', title: 'What to bring',
+      text: 'Tick the gear the cave needs (rope, ladder, wetsuit, boat...) so the next group comes prepared.' },
+    { id: 'edit-mapping', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-map-status', title: 'Mapping and geology',
+      text: 'Record how the cave was mapped and whether a map is in progress, plus its geological formation and topographic province if you know them.' },
+    { id: 'edit-dimensions', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-length', title: 'How big?',
+      text: 'Fill in the horizontal length, vertical extent, water depth and deepest pitch in feet, from a survey or your best estimate (say which in the notes).' },
+    { id: 'edit-exploration', tab: 'edit-cave-tab', requires: ['write'], target: '.checkbox-group:has(#edit-exploration-B)', title: 'Room to explore?',
+      text: 'Think it goes further? Tick the exploration possibilities: a possible dig, a climb, a pit, water too high... It helps others find projects.' },
+    { id: 'edit-hazards', tab: 'edit-cave-tab', requires: ['write'], target: '.checkbox-group:has(#hazard-bad-air)', title: 'Hazards',
       text: 'Tick any hazards (bad air, unstable rock, histoplasmosis...) and add notes. They\'re shown on the cave\'s profile to keep the next caver safe.' },
-    { id: 'edit-reporter', tab: 'edit-cave-tab', target: '#edit-reporter-name', title: 'Credit where it\'s due',
+    { id: 'edit-notes', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-notes', title: 'Notes',
+      text: 'Anything that doesn\'t fit elsewhere goes in Notes: how to find the entrance, where your information came from, or what you changed and why.' },
+    { id: 'edit-reporter', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-reporter-name', title: 'Credit where it\'s due',
       text: 'Add your name and NSS number so the Survey can credit you for the report.' },
 
     // ---- Cave Maps ----
-    { id: 'maps-browse', tab: 'cave-maps-section', target: '#cave-maps-search',
+    { id: 'maps-browse', tab: 'cave-maps-section', requires: ['files'], target: '#cave-maps-search',
       title: 'Cave Maps',
-      text: 'Search the collection by cave name and open or download a map. To lay a map over the Interactive Map, use "Add Cave Map Overlay" on the map tab.' },
-    { id: 'maps-pick', tab: 'cave-maps-section', target: '#cave-maps-dropdown', title: 'Previewing a map',
+      text: 'Search the collection by cave name, then pick a map to preview it.' },
+    { id: 'maps-pick', tab: 'cave-maps-section', requires: ['files'], target: '#cave-maps-dropdown', title: 'Previewing a map',
       text: 'Pick a map from this list to see a preview, then use Download to save a copy.' },
+    { id: 'maps-overlay', tab: 'cave-maps-section', requires: ['files', 'tool:cave-map-overlays', 'tab:map-tab'], target: '#cave-maps-search', title: 'Maps on the map',
+      text: 'To lay a cave map over the satellite or LiDAR view, use "Add Cave Map Overlay" on the Interactive Map tab.' },
 
     // ---- Narrative ----
     { id: 'narratives', tab: 'narrative-tab', target: '#narrative-cave-select',
       title: 'Narratives and trip reports',
-      text: 'Pick a cave to read its narratives and trip reports, or add your own. Untick "Show only caves with narratives" to see every cave.' },
+      text: 'Pick a cave to read its narratives and trip reports. Untick "Show only caves with narratives" to see every cave.' },
+    { id: 'narr-write', tab: 'narrative-tab', requires: ['write'], target: '#narrative-cave-select', title: 'Writing a trip report',
+      text: 'Choose a cave and scroll to "Your Narrative" to write your own: what you saw, who went, conditions, anything the next caver should know. Tap Save Your Narrative when you\'re done; you can come back and change it any time.' },
+    { id: 'narr-format', tab: 'narrative-tab', requires: ['write'], target: '#narrative-cave-select', title: 'Formatting',
+      text: 'The toolbar over your narrative adds headings, bold, colours, lists and links, so a long trip report stays easy to read.' },
+    { id: 'narr-photos', tab: 'narrative-tab', requires: ['write', 'files'], target: '#narrative-cave-select', title: 'Adding photos',
+      text: 'Under your narrative, choose photos to add (several at once is fine). They show with your trip report and on the cave\'s profile. You can delete your own photos later.' },
     { id: 'narr-recent', tab: 'narrative-tab', target: '#narrative-log-container', title: 'What\'s new',
       text: 'Recent Narrative Activity lists the latest trip reports from everyone. Tap it to see them all.' },
     { id: 'narr-search', tab: 'narrative-tab', target: '#narrative-search', title: 'Finding a cave',
@@ -162,6 +276,8 @@
     // ---- Approved Submissions ----
     { id: 'approved', tab: 'approved-submissions', target: '#approved-submissions h3', title: 'Approved Submissions',
       text: 'New caves and changes that the webmasters have accepted are listed here, so you can see what\'s been added to the survey.' },
+    { id: 'approved-mine', tab: 'approved-submissions', target: '#approved-submissions h3', title: 'Was mine approved?',
+      text: 'Look here for your own submissions once they\'ve been reviewed, with who approved them and when.' },
 
     // ---- Site Updates ----
     { id: 'updates-feedback', tab: 'site-updates',
@@ -169,6 +285,10 @@
       text: 'Every change to the site is listed here. Use "Request a feature" or "Report a bug" to tell the webmasters what you need; you can follow your requests here.' },
     { id: 'updates-bug', tab: 'site-updates', target: 'button.fb-bug', title: 'Reporting a bug',
       text: 'Say what you did, what you expected, and what happened instead. A screenshot helps a lot. You\'ll see its progress here: new, planned, in progress, done.' },
+    { id: 'updates-feature', tab: 'site-updates', target: 'button.fb-feature', title: 'Asking for a feature',
+      text: 'Describe what you\'d like to do and why it would help. The webmasters may reply right here, and you\'ll see when it\'s planned or done.' },
+    { id: 'updates-list', tab: 'site-updates', target: '#site-updates-list', title: 'The change list',
+      text: 'The newest changes are at the top. Each entry says what changed, so you can try the new things.' },
 
     // ---- Staff ----
     { id: 'pending-review', tab: 'pending-submissions', staff: true,
@@ -237,6 +357,7 @@
   let clippyBorn = 0;      // when the current Clippy popped up
   let pointingAt = null;   // the feature Clippy is standing beside
   let asking = false;      // showing tips because someone asked (Ask Clippy)
+  let site = null;         // GET /api/site-status: what the webmasters have turned off
 
   const token = () => sessionStorage.getItem('sessionToken');
   const isStaff = () => window.FCSRole && FCSRole.isAdminOrWebmaster();
@@ -636,7 +757,33 @@
   }
 
   function tipsFor(tab) {
-    return TIPS.filter(t => t.tab === tab && (!t.staff || isStaff()) && (!t.needsTarget || targetShown(t)));
+    return TIPS.filter(t => t.tab === tab && (!t.staff || isStaff()) && featuresOn(t) && (!t.needsTarget || targetShown(t)));
+  }
+  // Is everything this tip is about turned on? (see `requires` above)
+  function featureOn(req) {
+    if (!site) return true;
+    const [kind, name] = req.split(':');
+    if (kind === 'tab') return !(site.hiddenTabs || []).includes(name);
+    if (kind === 'tool') return !(site.hiddenMapTools || []).includes(name);
+    if (req === 'donate') return !site.donateHidden;
+    if (req === 'write') return !site.readOnlyMode || isStaff();
+    if (req === 'files') return !site.disableLargeFiles;
+    return true;
+  }
+  function featuresOn(tip) {
+    const own = /^(\*|any|cave-popup)$/.test(tip.tab) ? [] : ['tab:' + tip.tab];
+    return own.concat(tip.requires || []).every(featureOn);
+  }
+  // portal.html passes on each /api/site-status it loads, so a change made
+  // in Website Management reaches people who are already logged in
+  function setSiteStatus(status) {
+    if (status && typeof status === 'object') site = status;
+  }
+  async function loadSiteStatus() {
+    try {
+      const res = await fetch('/api/site-status');
+      if (res.ok) setSiteStatus(await res.json());
+    } catch (err) { /* keep the last one */ }
   }
   // A needsTarget tip is only offered while what it's about is on the page
   // (the Donate button, a member's own submissions...), and stays unread
@@ -704,7 +851,10 @@
     asking = true;
     // a cave popup open on the map: its tips come first
     const popupOpen = !!document.querySelector('.leaflet-popup .cave-popup');
-    queue = (popupOpen ? order(tipsFor('cave-popup')) : []).concat(order(tab ? tipsFor(tab) : []), order(tipsFor('any')));
+    // a cave profile has no tab of its own: while one is open, its tips
+    const profileOpen = !!document.querySelector('#cave-profile.active');
+    const here = profileOpen ? 'cave-profile' : tab;
+    queue = (popupOpen ? order(tipsFor('cave-popup')) : []).concat(order(here ? tipsFor(here) : []), order(tipsFor('any')));
     showNext();
   }
 
@@ -733,7 +883,10 @@
     hide();
     queue = [];
     try {
-      const res = await fetch('/api/tips-preferences', { headers: { Authorization: 'Bearer ' + token() } });
+      const [res] = await Promise.all([
+        fetch('/api/tips-preferences', { headers: { Authorization: 'Bearer ' + token() } }),
+        loadSiteStatus(),
+      ]);
       prefs = res.ok ? await res.json() : null;
     } catch (err) {
       prefs = null;
@@ -770,5 +923,5 @@
     setTimeout(showNext, 500);
   }
 
-  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, ask, onContext, TIPS };
+  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, ask, onContext, setSiteStatus, tipsFor, TIPS };
 })();

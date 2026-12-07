@@ -9090,7 +9090,7 @@ const KNOWN_STATS_CARD_IDS = new Set([
 // already read, saved on the account so a tip isn't shown again on another
 // device. Turning tips back on shows them all again.
 const TIP_ID = /^[a-z0-9-]{1,40}$/;
-const MAX_SEEN_TIPS = 200;
+const MAX_SEEN_TIPS = 400;
 function tipsView(user) {
   const t = user.tipsPreferences || {};
   return { enabled: t.enabled !== false, seen: Array.isArray(t.seen) ? t.seen : [] };

@@ -164,6 +164,7 @@
       if (!response.ok) throw new Error(data.error || 'Could not load this cave');
       current = data;
       render(panel, data);
+      if (window.FCSTips && FCSTips.onContext) FCSTips.onContext('cave-profile');
     } catch (err) {
       panel.innerHTML = '';
       const body = document.createElement('div');

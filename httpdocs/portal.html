@@ -1409,11 +1409,11 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=10"></script>
+<script src="js/tips.js?v=11"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=12"></script>
 <!-- Cave Profile page -->
-<script src="js/cave-profile.js?v=5"></script>
+<script src="js/cave-profile.js?v=6"></script>
 <!-- "Who's online" notice for webmaster/admin/Treasurer -->
 <script src="js/active-sessions.js?v=2"></script>
 
@@ -5256,6 +5256,7 @@ function loadFcsDatabaseTable() {
         const status = await parseJsonResponse(response);
         renderSiteBanner(status);
         applyDonateVisibility(status);
+        if (window.FCSTips && FCSTips.setSiteStatus) FCSTips.setSiteStatus(status);
         return status;
       } catch (error) {
         console.error('Error loading site status:', error);
