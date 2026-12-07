@@ -104,7 +104,7 @@
       text: 'Type part of a cave\'s name and tap Search: the map zooms to it. Clear shows every cave again.' },
     { id: 'map-unmapped', tab: 'map-tab', target: '#map-filter-map-status', title: 'Caves that need a map',
       text: 'Looking for a project? Set Map Status to "Needs a Map (Unmapped)" to see the caves nobody has surveyed yet.' },
-    { id: 'map-popup', tab: 'map-tab', target: '#map-container', title: 'Cave popups',
+    { id: 'map-popup', tab: 'map-tab', leadsTo: 'cave-popup', target: '#map-container', title: 'Cave popups',
       text: 'Tap any cave marker to open its popup: the cave\'s details and buttons for doing more with it. Open one and I\'ll show you around it.' },
     { id: 'map-basemaps', tab: 'map-tab', target: '.basemap-options',
       title: 'Map backgrounds',
@@ -914,13 +914,25 @@
   });
 
   // Something on the page that has its own tips was opened (e.g. a cave's
-  // popup on the map): show its unread ones, unless Clippy is busy
+  // popup on the map): its tips come next. If Clippy is already out (often
+  // still saying "open one and I'll show you around it"), they take over
+  // straight away and the tip on screen waits its turn behind them.
   function onContext(ctx) {
-    if (!loggedIn || !prefs || !prefs.enabled || showing || queue.length) return;
-    const list = unread(tipsFor(ctx));
+    if (!loggedIn || !prefs || (!prefs.enabled && !asking)) return;
+    if (showing && showing.tab === ctx) return;   // already going through them
+    const list = asking ? tipsFor(ctx) : unread(tipsFor(ctx));
     if (!list.length) return;
-    queue = list;
-    setTimeout(showNext, 500);
+    const ids = new Set(list.map(t => t.id));
+    const rest = queue.filter(t => !ids.has(t.id));
+    if (showing) {
+      // the tip that asked for this has done its job; any other one comes back after
+      if (showing.leadsTo === ctx) markSeen(showing);
+      else rest.unshift(showing);
+      hideBubble();
+    }
+    clearTimeout(waitTimer);
+    queue = list.concat(rest);
+    waitTimer = setTimeout(showNext, 400);
   }
 
   window.FCSTips = { startAfterLogin, stop, toggleFromMenu, ask, onContext, setSiteStatus, tipsFor, TIPS };
