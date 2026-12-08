@@ -34,6 +34,13 @@
   //   tip's own tab counts too; 'tool:<id>' a hidden map tool; 'donate' the
   //   Donate button; 'write' submitting (off in read-only mode, except for
   //   staff); 'files' photo and map file transfers.
+  // lesson: tips that make up one lesson (e.g. 'layers'). Once one comes up,
+  //   the rest of the lesson follows in order, each with its step number.
+  // demo: what "Show me" does, step by step, with the page's own controls
+  //   (so it's saved like any change the member makes; "Undo" puts back what
+  //   was there before): { at, click: true } clicks a button, { at, check }
+  //   ticks or unticks a box, { at, value } slides a slider (or sets a colour
+  //   or a list); { look: true } shows the map.
   const TIPS = [
     { id: 'welcome', tab: '*', title: 'Welcome',
       text: 'Hi! I\'m Clippy. It looks like you\'re exploring the site! I\'ll pop up with a tip or two the first times you open each part of it. Tap the 📎 in the corner any time to ask me for tips, or turn tips off here or from the ⚙️ menu.' },
@@ -106,11 +113,6 @@
       text: 'Looking for a project? Set Map Status to "Needs a Map (Unmapped)" to see the caves nobody has surveyed yet.' },
     { id: 'map-popup', tab: 'map-tab', leadsTo: 'cave-popup', target: '#map-container', title: 'Cave popups',
       text: 'Tap any cave marker to open its popup: the cave\'s details and buttons for doing more with it. Open one and I\'ll show you around it.' },
-    { id: 'map-basemaps', tab: 'map-tab', target: '.basemap-options',
-      title: 'Map backgrounds',
-      text: 'Switch between satellite imagery, the USGS topo map, a LiDAR hillshade (great for spotting sinkholes) and a street map. The terrain and marker settings below the map are saved to your account.' },
-    { id: 'map-topo', tab: 'map-tab', target: '#topo-basemap', title: 'Topo map',
-      text: 'The USGS Topo Map shows contour lines, creeks and old place names, handy for planning a walk to an entrance.' },
     { id: 'map-zoom', tab: 'map-tab', target: '#map-container', title: 'Moving the map',
       text: 'Drag to move, scroll or pinch to zoom, or use the + and - buttons. The scale bar in the bottom-left corner shows distance in feet and metres.' },
     { id: 'map-3d', tab: 'map-tab', target: 'a[title="3D terrain view"]',
@@ -140,16 +142,44 @@
       text: 'To see sinkholes and water together in 3D: 1) tap Sink Scan and scan the map view (or drag a box); 2) tap Water Scan, under it, and scan the same area; 3) tap the 3D button and choose the same area. The possible sinkholes show as red pins and the streams, lakes and ponds are painted on the ground in blue, each with its own on/off box.' },
     { id: 'map-location', tab: 'map-tab', target: '#location-control-btn', title: 'Where am I?',
       text: 'Out in the field? This button shows where you are on the map (your browser asks first). Handy for walking to an entrance.' },
-    { id: 'map-terrain', tab: 'map-tab', target: '.mc-group:has(#mc-terrain-title)', title: 'Reading the ground',
-      text: 'The Multi-Angle Hillshade and Slope layers make sinks, bluffs and depressions stand out. Contour Lines draws elevation lines: drag its slider to turn them on.' },
-    { id: 'map-slope', tab: 'map-tab', target: '#slope-layer', title: 'Slope',
-      text: 'The Slope layer colours the ground by how steep it is. Sinkhole walls and stream banks show up as yellow-to-red rings and lines. Use the Transparency slider to see the map underneath.' },
-    { id: 'map-contours', tab: 'map-tab', target: '#contour-slider', title: 'Contour lines',
-      text: 'Drag this slider to pick the spacing of the contour lines, and choose a line colour that shows up on your background. Closed rings of contours usually mean a depression.' },
-    { id: 'map-markers', tab: 'map-tab', target: '.mc-group:has(#mc-caves-title)', title: 'Cave markers',
-      text: 'Make the cave markers and their labels bigger or smaller, fade the labels, or hide the markers altogether. Your choices are saved to your account.' },
-    { id: 'map-heatmap', tab: 'map-tab', target: '.mc-group:has(#mc-heatmap-title)', title: 'Heatmap',
-      text: 'The heatmap shows where caves cluster, so the cave-rich areas stand out at a glance. Pick the colour style you like best.' },
+    // ---- Map layers: a lesson, shown step by step (see `lesson` and `demo` above) ----
+    { id: 'layers-intro', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Map layers',
+      text: 'The map is built in layers, like sheets of tracing paper: a background at the bottom, then see-through layers on top - hillshade, slope, contour lines, the heatmap and the cave markers. Mixing them is how you read the ground. I\'ll walk you through each one, then a few good mixes. Tap "Show me" and I\'ll set it up for you; "Undo" puts your own settings back.' },
+    { id: 'layers-basemap', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Pick a background',
+      text: 'Start with the background (the basemap). Satellite Imagery shows trees, roads and buildings. USGS Topo Map has contour lines, creeks, trails and place names. USGS DEM Hillshade is the bare ground from LiDAR, with the trees taken away. Street Map is roads and towns. Only one background shows at a time.',
+      demo: [{ at: '#topo-basemap', click: true }, { look: true }, { at: '#hillshade-basemap', click: true }, { look: true }, { at: '#satellite-basemap', click: true }, { look: true }] },
+    { id: 'layers-hillshade', tab: 'map-tab', lesson: 'layers', target: '.mc-name:has(#multi-angle-hillshade)', title: 'Multi-Angle Hillshade',
+      text: 'Multi-Angle Hillshade shades the bare ground as if lit from several directions at once, so every sink, bluff and ridge shows - even under thick woods. It sits on top of whichever background you picked.',
+      demo: [{ at: '#satellite-basemap', click: true }, { at: '#multi-angle-hillshade', check: true }, { at: '#hillshade-opacity', value: 0 }, { look: true }] },
+    { id: 'layers-transparency', tab: 'map-tab', lesson: 'layers', target: '#hillshade-opacity', title: 'See through the hillshade',
+      text: 'The Transparency slider sets how much of the background shows through: 0% is solid shading, 100% is none. Around 40-60% over Satellite shows the trees and roads and the shape of the ground beneath them at the same time.',
+      demo: [{ at: '#multi-angle-hillshade', check: true }, { at: '#hillshade-opacity', value: 0 }, { look: true }, { at: '#hillshade-opacity', value: 50 }, { look: true }] },
+    { id: 'layers-slope', tab: 'map-tab', lesson: 'layers', target: '.mc-name:has(#slope-layer)', title: 'Slope',
+      text: 'The Slope layer colours the ground by how steep it is, from pale (flat) to red (steep). Sinkhole walls and stream banks show up as yellow-to-red rings and lines. It has its own Transparency slider, so it mixes with the hillshade underneath.',
+      demo: [{ at: '#slope-layer', check: true }, { at: '#slope-opacity', value: 40 }, { look: true }] },
+    { id: 'layers-contours', tab: 'map-tab', lesson: 'layers', target: '#contour-slider', title: 'Contour lines',
+      text: 'Drag the Contour Lines slider to the right for lines closer together, from 100 ft apart down to 3 inches. Florida is flat, so 1-2 ft lines show the sinks best: a closed ring of lines, with smaller rings inside it, is usually a depression. Pick a line colour that stands out: yellow or orange on Satellite, blue or black on the hillshade.',
+      demo: [{ at: '#contour-slider', value: 17 }, { at: '#contour-color', value: '#ffd000' }, { look: true }] },
+    { id: 'layers-markers', tab: 'map-tab', lesson: 'layers', target: '.mc-group:has(#mc-caves-title)', title: 'Cave markers',
+      text: 'The cave markers sit on top of everything. When you\'re reading the ground, make them smaller and set Label Size to 0 so the names don\'t cover the sinks. Untick Show Waypoints to hide them altogether.',
+      demo: [{ at: '#toggle-waypoints', check: true }, { at: '#waypoint-size', value: 5 }, { at: '#label-size', value: 0 }, { look: true }] },
+    { id: 'layers-heatmap', tab: 'map-tab', lesson: 'layers', target: '.mc-group:has(#mc-heatmap-title)', title: 'Heatmap',
+      text: 'The Waypoints Heatmap glows where caves cluster, so the cave-rich areas stand out at a glance. Turn its Opacity down to see the ground through it, and pick the colour style you like.',
+      demo: [{ at: '#waypoints-heatmap', check: true }, { at: '#heatmap-opacity', value: 45 }, { look: true }] },
+    { id: 'layers-mix-woods', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Mix 1: under the trees',
+      text: 'Satellite + Multi-Angle Hillshade at about 50%. The hillshade shows sinks hidden under the tree canopy, and the photo shows the roads, fences and buildings around them - handy for working out how to get there.',
+      demo: [{ at: '#satellite-basemap', click: true }, { at: '#multi-angle-hillshade', check: true }, { at: '#hillshade-opacity', value: 50 }, { at: '#slope-layer', check: false }, { at: '#contour-slider', value: 0 }, { at: '#waypoints-heatmap', check: false }, { look: true }] },
+    { id: 'layers-mix-sinks', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Mix 2: hunting for sinks',
+      text: 'USGS DEM Hillshade + Slope at about 40% + Contour Lines at 2 ft in blue. Sinkholes jump out as rings of yellow-to-red slope with closed contour rings inside. Zoom in on anything round and check it in 3D or with Sink Scan.',
+      demo: [{ at: '#hillshade-basemap', click: true }, { at: '#slope-layer', check: true }, { at: '#slope-opacity', value: 40 }, { at: '#contour-slider', value: 17 }, { at: '#contour-color', value: '#0055ff' }, { at: '#waypoints-heatmap', check: false }, { look: true }] },
+    { id: 'layers-mix-trip', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Mix 3: planning a trip',
+      text: 'USGS Topo Map + Multi-Angle Hillshade at about 70% + the cave markers with their names. The topo gives you trails, creeks and place names, the hillshade the lie of the land, and the markers where the entrances are.',
+      demo: [{ at: '#topo-basemap', click: true }, { at: '#multi-angle-hillshade', check: true }, { at: '#hillshade-opacity', value: 70 }, { at: '#slope-layer', check: false }, { at: '#contour-slider', value: 0 }, { at: '#toggle-waypoints', check: true }, { at: '#waypoint-size', value: 7 }, { at: '#label-size', value: 11 }, { at: '#waypoints-heatmap', check: false }, { look: true }] },
+    { id: 'layers-mix-karst', tab: 'map-tab', lesson: 'layers', target: '.mc-group:has(#mc-heatmap-title)', title: 'Mix 4: where to look next',
+      text: 'USGS DEM Hillshade + the Heatmap at about 45% + small markers without names. Compare the hottest spots with the sink-pocked ground around them: the same kind of ground nearby, with no caves on it yet, is a good place to go looking.',
+      demo: [{ at: '#hillshade-basemap', click: true }, { at: '#slope-layer', check: false }, { at: '#contour-slider', value: 0 }, { at: '#waypoints-heatmap', check: true }, { at: '#heatmap-opacity', value: 45 }, { at: '#waypoint-size', value: 5 }, { at: '#label-size', value: 0 }, { look: true }] },
+    { id: 'layers-saved', tab: 'map-tab', lesson: 'layers', target: '.mc-group:has(#mc-terrain-title)', title: 'Your layers are saved',
+      text: 'Whatever mix you leave the map in is saved to your account, so it\'s the same next time on any device. To get back to a plain map, untick the layers and set Contour Lines to None. Ask me (the 📎 button) any time to go through this again.' },
     { id: 'map-overlays', tab: 'map-tab', requires: ['tool:cave-map-overlays', 'files'], target: '.cave-maps-controls', title: 'Cave map overlays',
       text: 'Lay a cave map over the Interactive Map to see the passages above ground. Add as many as you like, then "Clear All Maps" when you\'re done.' },
     { id: 'map-overlays-download', tab: 'map-tab', requires: ['tool:cave-map-overlays', 'files'], target: '.cave-maps-controls', title: 'Saving overlays',
@@ -407,6 +437,12 @@
       .fcs-tip button.fcs-tip-x:hover { background: rgba(0,0,0,.06); color: #0f172a; }
       .fcs-tip button.fcs-tip-ok { background: #2a4d69; color: #fff; border: 1px solid #2a4d69; }
       .fcs-tip button.fcs-tip-ok:hover { background: #1e3a52; }
+      .fcs-tip button.fcs-tip-show { background: #f59e0b; color: #1f2937; border: 1px solid #b45309; }
+      .fcs-tip button.fcs-tip-show:hover { background: #fbbf24; }
+      .fcs-tip button.fcs-tip-undo { background: #fff; color: #1f2937; border: 1px solid #94a3b8; }
+      .fcs-tip button.fcs-tip-undo:hover { background: #f1f5f9; }
+      .fcs-tip button:disabled { opacity: .55; cursor: default; }
+      .fcs-tip-step { margin: 2px 12px 0; font-size: 11.5px; font-weight: 600; color: #92400e; text-transform: uppercase; letter-spacing: .03em; }
       .fcs-tip-credit { margin: 0 12px 8px; font-size: 10.5px; color: #6b7280; }
       .fcs-tip-credit a { color: #6b7280; }
       /* The ring around what a tip is about: drawn in Clippy's own layer over
@@ -700,6 +736,93 @@
     return a;
   }
 
+  // ---- "Show me": Clippy works the page's own controls (see `demo` above) ----
+  // The ring goes on a box's label, which is easier to see than the box itself
+  const ringFor = (node) => (node.type === 'checkbox' && node.closest('label')) || node;
+  async function pointTo(wrap, node) {
+    if (node) {
+      const r = node.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > viewH() - 40) {
+        node.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+        await wait(reducedMotion() ? 50 : 550);
+      }
+    }
+    pointingAt = node;
+    highlight(wrap, node);
+    follow();
+    await wait(reducedMotion() ? 50 : 450);
+  }
+  // Tells the page a control changed, just as if the member had changed it
+  function fire(node, type) { node.dispatchEvent(new Event(type, { bubbles: true })); }
+  async function slideTo(node, to) {
+    const from = +node.value, steps = reducedMotion() ? 1 : 14;
+    for (let i = 1; i <= steps; i++) {
+      node.value = String(Math.round(from + (to - from) * i / steps));
+      fire(node, 'input');
+      if (i < steps) await wait(35);
+    }
+    fire(node, 'change');
+  }
+  async function applyStep(node, step) {
+    if (step.click) { node.click(); return; }
+    if ('check' in step) {
+      if (node.checked !== step.check) { node.checked = step.check; fire(node, 'change'); }
+      return;
+    }
+    if ('value' in step) {
+      if (node.type === 'range') { if (+node.value !== +step.value) await slideTo(node, +step.value); return; }
+      if (String(node.value).toLowerCase() !== String(step.value).toLowerCase()) {
+        node.value = step.value; fire(node, 'input'); fire(node, 'change');
+      }
+    }
+  }
+  const demoNode = (sel) => { try { return document.querySelector(sel); } catch (err) { return null; } };
+  async function runDemo(tip, wrap, home) {
+    for (const step of tip.demo) {
+      if (showing !== tip) return;
+      if (step.look) {
+        const m = document.getElementById('map-container');
+        if (m && visible(m)) { await pointTo(wrap, m); await wait(reducedMotion() ? 300 : 900); }
+        continue;
+      }
+      const node = demoNode(step.at);
+      if (!node || !visible(ringFor(node))) continue;   // a control that isn't on the page
+      await pointTo(wrap, ringFor(node));
+      if (showing !== tip) return;
+      await applyStep(node, step);
+      await wait(reducedMotion() ? 100 : 450);
+    }
+    if (showing === tip) await pointTo(wrap, home);
+  }
+  // What the controls a demo touches were set to, so "Undo" can put them back
+  function demoSnapshot(demo) {
+    const snap = { basemap: null, controls: [] };
+    const seen = new Set();
+    for (const step of demo) {
+      if (step.look) continue;
+      const node = demoNode(step.at);
+      if (!node) continue;
+      if (step.click) {
+        if (!snap.basemap) { const a = document.querySelector('.basemap-options .basemap-btn.active'); snap.basemap = a ? a.id : null; }
+        continue;
+      }
+      if (seen.has(node)) continue;
+      seen.add(node);
+      snap.controls.push(node.type === 'checkbox' ? { node, check: node.checked } : { node, value: node.value });
+    }
+    // switching the background can switch the hillshade on, so its box is always put back too
+    const hs = document.getElementById('multi-angle-hillshade');
+    if (snap.basemap && hs && !seen.has(hs)) snap.controls.push({ node: hs, check: hs.checked });
+    return snap;
+  }
+  async function demoRestore(snap) {
+    if (snap.basemap) {
+      const b = document.getElementById(snap.basemap);
+      if (b && !b.classList.contains('active')) b.click();
+    }
+    for (const c of snap.controls) await applyStep(c.node, 'check' in c ? { check: c.check } : { value: c.value });
+  }
+
   // Shows the next tip in the queue, once nothing else is in the way
   async function showNext() {
     clearTimeout(waitTimer);
@@ -733,6 +856,14 @@
     const ok = el('button', 'fcs-tip-ok', left ? `Next tip (${left} more)` : 'Got it');
     ok.type = 'button';
     if (prefs.enabled) foot.appendChild(off);
+    let showMe = null, undo = null;
+    if (tip.demo) {
+      showMe = el('button', 'fcs-tip-show', 'Show me');
+      showMe.type = 'button'; showMe.title = 'Clippy sets the map up this way, one control at a time';
+      undo = el('button', 'fcs-tip-undo', 'Undo');
+      undo.type = 'button'; undo.title = 'Puts back the settings you had before'; undo.hidden = true;
+      foot.appendChild(undo); foot.appendChild(showMe);
+    }
     foot.appendChild(ok);
     // The model's licence (CC BY 4.0) asks for this credit
     const credit = el('div', 'fcs-tip-credit');
@@ -743,7 +874,10 @@
     credit.appendChild(document.createTextNode('), '));
     credit.appendChild(link('CC BY 4.0', CREDIT.licence));
     credit.appendChild(document.createTextNode(', animated for this site.'));
-    card.appendChild(head); card.appendChild(el('p', null, tip.text)); card.appendChild(foot); card.appendChild(credit);
+    card.appendChild(head);
+    const step = lessonStep(tip);
+    if (step) card.appendChild(el('div', 'fcs-tip-step', step));
+    card.appendChild(el('p', null, tip.text)); card.appendChild(foot); card.appendChild(credit);
 
     let target = null;
     try { target = tip.target ? document.querySelector(tip.target) : null; } catch (err) { target = null; } // (an older browser without :has())
@@ -790,6 +924,26 @@
     const onKey = (e) => { if (e.key === 'Escape' && showing === tip && !document.querySelector('.terrain3d-overlay')) closeAll(); };
     x.addEventListener('click', closeAll);
     ok.addEventListener('click', () => { done(); setTimeout(showNext, 250); });
+    if (showMe) {
+      let before = null;
+      showMe.addEventListener('click', async () => {
+        showMe.disabled = true; undo.disabled = true;
+        if (!before) before = demoSnapshot(tip.demo);
+        await runDemo(tip, wrap, target);
+        if (showing !== tip) return;
+        showMe.disabled = false; undo.disabled = false;
+        showMe.textContent = 'Show me again'; undo.hidden = false;
+      });
+      undo.addEventListener('click', async () => {
+        if (!before) return;
+        showMe.disabled = true; undo.disabled = true;
+        await demoRestore(before);
+        before = null;
+        if (showing !== tip) return;
+        pointTo(wrap, target);
+        showMe.disabled = false; showMe.textContent = 'Show me'; undo.hidden = true;
+      });
+    }
     off.addEventListener('click', () => { done(); setEnabled(false); });
     document.addEventListener('keydown', onKey);
   }
@@ -835,12 +989,37 @@
   const unread = (list) => list.filter(t => !prefs.seen.includes(t.id));
   const activeTab = () => { const a = document.querySelector('.tab.active'); return a ? a.getAttribute('data-tab') : null; };
 
+  // A lesson's tips stay together, in order: wherever the first of them
+  // comes in a list, the rest of the lesson (from `pool`) follows it, and
+  // none of them comes anywhere else
+  function keepLessons(list, pool) {
+    const out = [], done = new Set();
+    for (const t of list) {
+      if (!t.lesson) { out.push(t); continue; }
+      if (done.has(t.lesson)) continue;
+      done.add(t.lesson);
+      const all = pool.filter(x => x.lesson === t.lesson);
+      // start from this step (a lesson half read picks up where it left off)
+      out.push(...all.slice(Math.max(0, all.indexOf(t))));
+    }
+    return out;
+  }
+  // "Map layers · step 2 of 13"
+  const LESSON_NAMES = { layers: 'Map layers' };
+  function lessonStep(tip) {
+    if (!tip.lesson) return null;
+    const all = TIPS.filter(t => t.lesson === tip.lesson && (!t.staff || isStaff()) && featuresOn(t));
+    const i = all.indexOf(tip);
+    return i < 0 ? null : `${LESSON_NAMES[tip.lesson] || 'Lesson'} · step ${i + 1} of ${all.length}`;
+  }
+
   // A tab was opened: a few of its unread tips replace whatever was waiting
   function onTab(tab) {
     if (asking) { asking = false; hideBubble(); queue = []; dismissClippy(); }
     if (!prefs || !prefs.enabled) return;
     hideBubble();
-    queue = unread(tipsFor(tab)).slice(0, AUTO_PER_VISIT);
+    const mine = unread(tipsFor(tab));
+    queue = keepLessons(mine.slice(0, AUTO_PER_VISIT), mine);
     if (!queue.length) { dismissClippy(); return; }
     // The map's own buttons (3D, Sink Scan) are drawn a moment after the tab opens
     setTimeout(showNext, tab === 'map-tab' ? 1200 : 400);
@@ -875,7 +1054,8 @@
   // for the tab that's open
   function loginQueue() {
     const tab = activeTab();
-    return unread(tipsFor('*')).concat(unread(tipsFor('any')).slice(0, 1), tab ? unread(tipsFor(tab)).slice(0, AUTO_PER_VISIT) : []);
+    const mine = tab ? unread(tipsFor(tab)) : [];
+    return unread(tipsFor('*')).concat(unread(tipsFor('any')).slice(0, 1), keepLessons(mine.slice(0, AUTO_PER_VISIT), mine));
   }
 
   // Ask Clippy (the 📎 button or the ⚙️ menu): every tip for the tab that's
@@ -892,7 +1072,8 @@
     // a cave profile has no tab of its own: while one is open, its tips
     const profileOpen = !!document.querySelector('#cave-profile.active');
     const here = profileOpen ? 'cave-profile' : tab;
-    queue = (popupOpen ? order(tipsFor('cave-popup')) : []).concat(order(here ? tipsFor(here) : []), order(tipsFor('any')));
+    const mine = here ? tipsFor(here) : [];
+    queue = (popupOpen ? order(tipsFor('cave-popup')) : []).concat(keepLessons(order(mine), mine), order(tipsFor('any')));
     showNext();
   }
 
