@@ -28,7 +28,7 @@
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
 <link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
- <link rel="stylesheet" href="styles.css?v=14">
+ <link rel="stylesheet" href="styles.css?v=15">
 <!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
@@ -1409,7 +1409,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=13"></script>
+<script src="js/tips.js?v=14"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=12"></script>
 <!-- Cave Profile page -->
@@ -2938,6 +2938,8 @@
           if (cave.hazards.notes) hazardsText += ` (${cave.hazards.notes})`;
         }
         hazardsText = escapeStatsHtml(hazardsText);
+        // a cave with a hazard gets its popup in the hazard colour (see .hazard-popup in styles.css)
+        const hazardous = caveHasHazard(cave);
 
         const safeName = escapeStatsHtml(cave.name);
         const safeType = escapeStatsHtml(cave.type);
@@ -3052,7 +3054,7 @@
 
               <!-- Safety Information -->
               <div style="margin-bottom: 10px;">
-                <p><strong>Hazardous Conditions:</strong> <span style="color: ${hazardsText === 'None reported' ? 'green' : 'red'};">${hazardsText}</span></p>
+                <p><strong>Hazardous Conditions:</strong> <span class="${hazardous ? 'hazard-text' : ''}" style="color: ${hazardsText === 'None reported' ? 'green' : 'red'};">${hazardsText}</span></p>
               </div>
 
               <!-- Reporter Information -->
@@ -3074,7 +3076,7 @@
               <button onclick="closePopup()">Close</button>
             </div>
           </div>
-        `);
+        `, hazardous ? { className: 'hazard-popup' } : undefined);
 
         // Add always-visible tooltip label
         marker.bindTooltip(`${safeId} – ${safeName}`, {
@@ -3495,6 +3497,17 @@ function createGeologyCard() {
       }
     });
   }, 100);
+}
+
+// Whether a cave has a hazardous condition: any of the hazard boxes ticked on Edit Cave Data, or
+// (older records) a hazard named in its hazard text - the same rule as the Hazard Statistics card.
+function caveHasHazard(cave) {
+  if (!cave) return false;
+  const h = cave.hazards;
+  if (h) return !!(h.badAir || h.unstable || h.casualties || h.histoplasmosis);
+  if (!cave.hazardousConditions) return false;
+  const t = String(cave.hazardousConditions).toLowerCase();
+  return /air|oxygen|unstable|collapse|casualt|death|histo/.test(t);
 }
 
 // Create Hazard Stats Card
@@ -8146,6 +8159,8 @@ window.addEventListener('error', function(e) {
           if (cave.hazards.notes) hazardsText += ` (${cave.hazards.notes})`;
         }
         hazardsText = escapeStatsHtml(hazardsText);
+        // a cave with a hazard gets its popup in the hazard colour (see .hazard-popup in styles.css)
+        const hazardous = caveHasHazard(cave);
 
         const safeName = escapeStatsHtml(cave.name);
         const safeType = escapeStatsHtml(cave.type);
@@ -8260,7 +8275,7 @@ window.addEventListener('error', function(e) {
 
               <!-- Safety Information -->
               <div style="margin-bottom: 10px;">
-                <p><strong>Hazardous Conditions:</strong> <span style="color: ${hazardsText === 'None reported' ? 'green' : 'red'};">${hazardsText}</span></p>
+                <p><strong>Hazardous Conditions:</strong> <span class="${hazardous ? 'hazard-text' : ''}" style="color: ${hazardsText === 'None reported' ? 'green' : 'red'};">${hazardsText}</span></p>
               </div>
 
               <!-- Reporter Information -->
@@ -8282,7 +8297,7 @@ window.addEventListener('error', function(e) {
               <button onclick="closePopup()">Close</button>
             </div>
           </div>
-        `);
+        `, hazardous ? { className: 'hazard-popup' } : undefined);
 
         // Add always-visible tooltip label
         marker.bindTooltip(`${safeId} – ${safeName}`, {

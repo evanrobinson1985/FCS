@@ -397,6 +397,23 @@ input[type="file"] {
       margin-bottom: 5px;
     }
 
+    /* A cave with a hazardous condition: its popup is in the hazard colour - the same orange as the
+       Hazardous Conditions box on Edit Cave Data (the class is set in portal.html, caveHasHazard) */
+    .leaflet-popup.hazard-popup .leaflet-popup-content-wrapper,
+    .leaflet-popup.hazard-popup .leaflet-popup-tip {
+      background: #df7721;
+      color: #1a1a1a;
+    }
+    .leaflet-popup.hazard-popup .leaflet-popup-content-wrapper { box-shadow: 0 3px 14px rgba(0, 0, 0, 0.5); }
+    .hazard-popup .cave-popup h3,
+    .hazard-popup .cave-popup .popup-actions { border-color: rgba(0, 0, 0, 0.3); }
+    .hazard-popup .cave-popup .popup-actions { background: transparent; }
+    .hazard-popup .cave-popup .hazard-text { color: #4a0d00 !important; font-weight: 700; }
+    .hazard-popup .cave-popup-content::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.35); }
+    .hazard-popup .cave-popup-content::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.45); }
+    .hazard-popup a.leaflet-popup-close-button { color: #1a1a1a !important; }
+    .hazard-popup .cave-popup a:not([class*="btn"]) { color: #10306b !important; }
+
     /* Statistics Page Styles */
     .stats-grid {
       display: grid;

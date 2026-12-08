@@ -65,7 +65,7 @@
     { id: 'gen-landowners', tab: 'any', title: 'Respect the landowner',
       text: 'Many caves are on private land. Check a cave\'s entry status before you go: "Permission required", "Forbidden by owner", "Locked or gated" and the rest are on every cave\'s popup and profile.' },
     { id: 'gen-safety', tab: 'any', title: 'Cave safely',
-      text: 'Hazards like bad air, unstable rock and histoplasmosis are shown in red on a cave\'s popup and profile. Always tell someone where you\'re going and when you\'ll be back.' },
+      text: 'Hazards like bad air, unstable rock and histoplasmosis are shown in red on a cave\'s popup and profile, and a cave with a hazard has its whole popup in orange. Always tell someone where you\'re going and when you\'ll be back.' },
     { id: 'gen-feedback', tab: 'any', target: '.tab[data-tab="site-updates"]', title: 'Ideas and problems',
       text: 'Found something broken, or wish the site did something? Open Site Updates and use "Report a bug" or "Request a feature". The webmasters read every one.' },
     { id: 'gen-phone', tab: 'any', title: 'In the field',
@@ -84,7 +84,7 @@
     // ---- A cave's popup on the map (offered the first time one is opened,
     // and by Ask Clippy while one is open) ----
     { id: 'popup-details', tab: 'cave-popup', needsTarget: true, target: '.leaflet-popup .cave-popup h3', title: 'Reading a cave popup',
-      text: 'This is the cave\'s record: its ID and name, type, county, coordinates and how accurate they are, who owns the land, entry status, size, equipment needed and any hazards (shown in red). Scroll inside the popup to see it all.' },
+      text: 'This is the cave\'s record: its ID and name, type, county, coordinates and how accurate they are, who owns the land, entry status, size, equipment needed and any hazards (shown in red - and if the cave has one, the whole popup is orange). Scroll inside the popup to see it all.' },
     { id: 'popup-profile', tab: 'cave-popup', requires: ['tab:cave-profile'], needsTarget: true, target: '.leaflet-popup .popup-actions .cp-entry', title: 'Full Profile',
       text: 'Full Profile opens everything the site has on this cave on one page: its details, location history, trip reports and photos, and its maps.' },
     { id: 'popup-narrative', tab: 'cave-popup', requires: ['tab:narrative-tab'], needsTarget: true, target: '.leaflet-popup .popup-actions .btn-view-map', title: 'Trip reports',
