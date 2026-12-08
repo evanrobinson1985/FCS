@@ -594,6 +594,44 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
 
+  // ---------- Florida sinkhole reports ----------
+  // Ties each state subsidence report in a scanned area to the depression it
+  // lies in. A report inside a depression's outline matches it. Otherwise it
+  // matches the nearest depression whose edge is within REPORT_REACH_M,
+  // which allows for GPS error and for a parcel centre lying off the hole.
+  // Reports located only to a section or township can't be tied to any one
+  // depression, so they are listed but never matched.
+  const REPORT_REACH_M = { gps: 15, parcel: 40 };
+  function insideOutline(pt, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [ai, bi] = ring[i], [aj, bj] = ring[j];
+      if ((ai > pt.lat) !== (aj > pt.lat) && pt.lng < (bj - bi) * (pt.lat - ai) / (aj - ai) + bi) inside = !inside;
+    }
+    return inside;
+  }
+  function matchReports(found, reports) {
+    for (const f of found) f.reports = [];
+    for (const r of reports) {
+      r.match = null;
+      if (!r.precise) continue;
+      const reach = /parcel/i.test(r.accuracy || '') ? REPORT_REACH_M.parcel : REPORT_REACH_M.gps;
+      let best = null, bestScore = Infinity;
+      for (const f of found) {
+        let score;
+        if (f.outline && f.outline.length > 2 && insideOutline(r, f.outline)) score = -1 / Math.max(1, f.areaM2); // smallest containing basin wins
+        else score = metersBetween(r, f) - f.diamM / 2;
+        if (score < bestScore) { bestScore = score; best = f; }
+      }
+      if (best && bestScore <= reach) { r.match = best; best.reports.push(r); }
+    }
+  }
+  // A depression a report confirms or hasn't ruled out is always shown, whatever the filters say.
+  const isReported = (f) => !!(f.reports && f.reports.some((r) => r.verified !== 'N'));
+  const REPORT_LABEL = { Y: 'Confirmed sinkhole', N: 'Checked: not a sinkhole', U: 'Reported, not verified' };
+  const REPORT_COLOR = { Y: '#c0262d', N: '#7a7f87', U: '#e08a1e' };
+  const REPORTED_RING = '#7c3aed';
+
   // ---------- the map control ----------
   function attachControl(map, options) {
     if (typeof L === 'undefined' || !map || !window.Terrain3D || !Terrain3D.elevation) return null;
@@ -862,7 +900,17 @@
     function buildResultsView(b, ui, sectionCount) {
       const all = [];
       let skippedKnown = 0, timer = null, isDone = false;
-      results = { all, shown: [], bounds: b };
+      let reportsHere = [];   // Florida sinkhole reports inside the scanned area
+      let reportsOpen = null; // whether the member opened or closed the reports list
+      results = { all, shown: [], bounds: b, reports: reportsHere };
+      if (window.ReportedSinkholes && ReportedSinkholes.load) {
+        ReportedSinkholes.load().then((list) => {
+          // copies, so the matches made here don't leak into the map layer's own list
+          reportsHere = list.filter((r) => r.lat <= b.n && r.lat >= b.s && r.lng >= b.w && r.lng <= b.e).map((r) => Object.assign({}, r));
+          results.reports = reportsHere;
+          refresh();
+        }).catch(() => { /* the layer is switched off on this site, or the state service is down: scan without it */ });
+      }
       outlines = L.layerGroup().addTo(map);
       layer.addTo(map);
 
@@ -951,7 +999,9 @@
 
       function applyFilter() {
         try { localStorage.setItem('sinkscan-filter', JSON.stringify(filter)); } catch (_) { /* ignore; Infinity is saved as null */ }
+        matchReports(all, reportsHere);
         results.shown = all.filter((f) => {
+          if (isReported(f)) return true;
           const dFt = f.depthM * FT, wFt = f.diamM * FT;
           return dFt >= filter.depthMin && dFt <= filter.depthMax && wFt >= filter.widthMin && wFt <= filter.widthMax &&
             !(filter.skipDitches && isDitch(f)) && !(filter.skipStraight && hasStraightSide(f)) && !(filter.skipRoads && alongRoad(f)) &&
@@ -960,12 +1010,27 @@
         const shown = results.shown;
         ui.title.textContent = `${shown.length} possible sinkhole${shown.length === 1 ? '' : 's'}` + (shown.length !== all.length ? ` (of ${all.length})` : '') + (isDone ? '' : '…');
         layer.clearLayers(); outlines.clearLayers();
-        shown.slice(0, MAX_MARKERS).forEach((f) => {
-          if (!f.marker) {
-            f.marker = L.circleMarker([f.lat, f.lng], { radius: Math.max(5, Math.min(14, 4 + f.diamM / 15)), color: '#fff', weight: 2, fillColor: '#dc2626', fillOpacity: 0.9 });
-            f.marker.bindPopup(() => popupFor(f));
+        const markerFor = (f) => {
+          const reported = f.reports && f.reports.length > 0;
+          if (!f.marker || f.markerReported !== reported) {
+            f.marker = L.circleMarker([f.lat, f.lng], { radius: Math.max(5, Math.min(14, 4 + f.diamM / 15)) + (reported ? 2 : 0), color: reported ? REPORTED_RING : '#fff', weight: reported ? 4 : 2, fillColor: '#dc2626', fillOpacity: 0.9 });
+            f.marker.bindPopup(() => popupFor(f), { maxWidth: 300 });
+            f.markerReported = reported;
           }
-          layer.addLayer(f.marker);
+          return f.marker;
+        };
+        // reported ones first, so the marker cap never drops them
+        shown.filter((f) => f.reports && f.reports.length).concat(shown.filter((f) => !(f.reports && f.reports.length)).slice(0, MAX_MARKERS))
+          .forEach((f) => layer.addLayer(markerFor(f)));
+        // reports with no depression found under them get a marker of their own
+        const unmatched = reportsHere.filter((r) => !r.match);
+        unmatched.forEach((r) => {
+          if (!r.marker) {
+            const col = REPORT_COLOR[r.verified] || REPORT_COLOR.U;
+            r.marker = L.circleMarker([r.lat, r.lng], { radius: 7, color: REPORTED_RING, weight: 3, dashArray: r.precise ? null : '3 3', fillColor: col, fillOpacity: 0.85 });
+            r.marker.bindPopup(() => reportPopup(r), { maxWidth: 300 });
+          }
+          layer.addLayer(r.marker);
         });
         shown.slice(0, MAX_OUTLINES).forEach((f) => {
           if (!f.shape) {
@@ -975,11 +1040,32 @@
           outlines.addLayer(f.shape);
         });
         list.textContent = '';
-        [bCsv, bGeo].forEach((x) => { x.disabled = !shown.length; });
+        [bCsv, bGeo].forEach((x) => { x.disabled = !shown.length && !reportsHere.length; });
+        if (reportsHere.length) {
+          const rbox = el('details', 'border:1px solid #ddd6fe;background:#f5f3ff;border-radius:6px;padding:4px 8px;margin-bottom:6px;');
+          rbox.open = reportsOpen == null ? reportsHere.length <= 5 : reportsOpen;
+          rbox.addEventListener('toggle', () => { reportsOpen = rbox.open; });
+          const matched = reportsHere.filter((r) => r.match).length;
+          rbox.appendChild(el('summary', 'font-weight:700;font-size:12px;color:#5b21b6;cursor:pointer;', `Florida sinkhole reports in this area: ${reportsHere.length}` + (matched ? ` (${matched} in a depression found)` : '')));
+          reportsHere.slice().sort((p, q) => (p.verified === 'Y' ? 0 : 1) - (q.verified === 'Y' ? 0 : 1) || String(q.date).localeCompare(String(p.date))).slice(0, MAX_LISTED).forEach((r) => {
+            const row = el('div'); row.className = 'ss-row';
+            row.appendChild(el('div', `font-weight:600;color:${REPORT_COLOR[r.verified] || REPORT_COLOR.U};`, `${REPORT_LABEL[r.verified] || REPORT_LABEL.U}${r.date ? ', reported ' + r.date : ''}`));
+            const where = r.match ? `In depression #${r.match.n} (${ft(r.match.depthM)} ft deep, ${ft(r.match.diamM)} ft across)`
+              : r.precise ? 'No depression found here in the elevation data: it may have been filled or repaired, or be too small to show'
+              : 'Only roughly located: ' + (r.accuracy || '').replace(/^Located to /, '');
+            const sub = el('div', null, where); sub.className = 'ss-sub'; row.appendChild(sub);
+            row.addEventListener('click', () => {
+              map.setView([r.match ? r.match.lat : r.lat, r.match ? r.match.lng : r.lng], Math.max(map.getZoom(), 17));
+              (r.match ? r.match.marker : r.marker).openPopup();
+            });
+            rbox.appendChild(row);
+          });
+          list.appendChild(rbox);
+        }
         if (!shown.length) list.appendChild(el('div', 'font-size:12px;', all.length ? 'None match these filters - try widening the depth or width range.' : (isDone ? 'No closed depressions in this area.' : 'None found yet.')));
         shown.slice(0, MAX_LISTED).forEach((f) => {
           const row = el('div'); row.className = 'ss-row';
-          row.appendChild(el('div', 'font-weight:600;color:#b91c1c;', `#${f.n}  ${ft(f.depthM)} ft deep, ${ft(f.diamM)} ft across`));
+          row.appendChild(el('div', 'font-weight:600;color:#b91c1c;', `#${f.n}  ${ft(f.depthM)} ft deep, ${ft(f.diamM)} ft across` + (f.reports && f.reports.length ? ` · ${f.reports.some((r) => r.verified === 'Y') ? 'confirmed sinkhole report' : 'sinkhole report'}` : '')));
           const sub = el('div', null, describe(f)); sub.className = 'ss-sub'; row.appendChild(sub);
           row.addEventListener('click', () => { map.setView([f.lat, f.lng], Math.max(map.getZoom(), 17)); f.marker.openPopup(); });
           list.appendChild(row);
@@ -1044,7 +1130,8 @@
     const MAX_3D_PINS = 250;
     function pins() {
       if (!results) return [];
-      return results.shown.slice(0, MAX_3D_PINS).map((f) => ({ lat: f.lat, lng: f.lng, color: '#dc2626', label: `#${f.n} · ${ft(f.depthM)} ft deep`, kind: 'sinkhole' }));
+      const reportPins = (results.reports || []).filter((r) => !r.match).map((r) => ({ lat: r.lat, lng: r.lng, color: REPORTED_RING, label: `${REPORT_LABEL[r.verified] || REPORT_LABEL.U}${r.date ? ' · ' + r.date.slice(0, 4) : ''}`, kind: 'sinkhole' }));
+      return results.shown.slice(0, MAX_3D_PINS).map((f) => ({ lat: f.lat, lng: f.lng, color: f.reports && f.reports.length ? REPORTED_RING : '#dc2626', label: `#${f.n} · ${ft(f.depthM)} ft deep` + (f.reports && f.reports.length ? ' · reported' : ''), kind: 'sinkhole' })).concat(reportPins);
     }
     function open3D() {
       if (!results || !Terrain3D.open) return;
@@ -1098,7 +1185,38 @@
           .catch(() => { copy.textContent = 'Select the text to copy'; });
       });
       c.appendChild(copy); box.appendChild(c);
-      box.appendChild(el('div', 'margin-top:6px;font-size:11px;color:#64748b;', 'A candidate from elevation data only - check it on the ground or on imagery, with the landowner’s permission.'));
+      if (f.reports && f.reports.length) {
+        f.reports.forEach((r) => box.appendChild(reportDetails(r)));
+      } else {
+        box.appendChild(el('div', 'margin-top:6px;font-size:11px;color:#64748b;', 'A candidate from elevation data only - check it on the ground or on imagery, with the landowner’s permission.'));
+      }
+      return box;
+    }
+
+    // A Florida sinkhole report's details, for inside a depression's popup or one of its own.
+    function reportDetails(r) {
+      const wrap = el('div', `margin-top:8px;padding:6px 8px;border-left:4px solid ${REPORTED_RING};background:#f5f3ff;border-radius:4px;color:#1f2937;`);
+      wrap.appendChild(el('div', 'font-weight:700;color:#5b21b6;', 'Florida sinkhole report'));
+      if (window.ReportedSinkholes && ReportedSinkholes.popupFor) {
+        const d = ReportedSinkholes.popupFor(r);
+        d.classList.remove('cave-popup');
+        d.style.cssText = 'font-size:12px;';
+        const h = d.querySelector('h3'); if (h) h.style.cssText = `font-size:13px;margin:2px 0;color:${REPORT_COLOR[r.verified] || REPORT_COLOR.U};`;
+        d.querySelectorAll('p').forEach((p) => { p.style.margin = '1px 0'; });
+        wrap.appendChild(d);
+      } else {
+        wrap.appendChild(el('div', null, `${REPORT_LABEL[r.verified] || REPORT_LABEL.U}${r.date ? ', reported ' + r.date : ''} (FDEP report ${r.ref})`));
+      }
+      return wrap;
+    }
+    function reportPopup(r) {
+      const box = el('div', 'font:13px system-ui,sans-serif;min-width:190px;');
+      box.appendChild(reportDetails(r));
+      box.appendChild(el('div', 'margin-top:6px;font-size:11px;color:#64748b;', r.precise
+        ? 'Sink Scan found no closed depression here. It may have been filled or repaired before the elevation survey, or be too small or shallow to show.'
+        : 'This report is only roughly located, so the hole may be some way from this point.'));
+      const coords = `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}`;
+      box.appendChild(el('code', 'display:block;margin-top:4px;font-size:12px;', coords));
       return box;
     }
 
@@ -1109,11 +1227,24 @@
         roundness: +f.circularity.toFixed(2), straight_side_ft: ft(f.straightRunM),
         road_edge_share: f.roadShare == null ? '' : +f.roadShare.toFixed(2),
         flat_bottom: f.flatBottom, ditch_shaped: isDitch(f), straight_sided: hasStraightSide(f), along_road: alongRoad(f), in_creek: inCreek(f), sinking_stream: sinkingStream(f),
-      }));
+        ...reportCols(f.reports && f.reports[0]),
+      })).concat(((results && results.reports) || []).filter((r) => !r.match).map((r) => ({
+        number: '', latitude: r.lat, longitude: r.lng, depth_ft: '', width_ft: '', area_sqft: '', roundness: '', straight_side_ft: '',
+        road_edge_share: '', flat_bottom: '', ditch_shaped: '', straight_sided: '', along_road: '', in_creek: '', sinking_stream: '',
+        ...reportCols(r),
+      })));
+    }
+    function reportCols(r) {
+      return {
+        fdep_report: r ? r.ref : '', fdep_status: r ? (REPORT_LABEL[r.verified] || REPORT_LABEL.U) : '', fdep_date: r ? (r.date || '') : '',
+        fdep_size_ft: r && (r.lengthFt || r.widthFt || r.depthFt) ? `${r.lengthFt || '?'} x ${r.widthFt || '?'} x ${r.depthFt || '?'} deep` : '',
+        fdep_location: r ? r.accuracy : '',
+      };
     }
     function stamp() { return new Date().toISOString().slice(0, 10); }
     function exportCsv(found) {
-      const rows = rowsOf(found), cols = Object.keys(rows[0]);
+      const rows = rowsOf(found); if (!rows.length) return;
+      const cols = Object.keys(rows[0]);
       const esc = (v) => { const s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
       download(`sinkhole-scan-${stamp()}.csv`, [cols.join(',')].concat(rows.map((r) => cols.map((k) => esc(r[k])).join(','))).join('\n'), 'text/csv');
     }
@@ -1128,5 +1259,5 @@
     return { control, clear: clearResults, results: () => results, pins };
   }
 
-  window.SinkholeScan = { attachControl, analyze, SCAN_FLOOR, isDitch, hasStraightSide, alongRoad, inCreek, sinkingStream, roadIndex, alongRoadShare };
+  window.SinkholeScan = { attachControl, analyze, SCAN_FLOOR, isDitch, hasStraightSide, alongRoad, inCreek, sinkingStream, roadIndex, alongRoadShare, matchReports, isReported };
 })();

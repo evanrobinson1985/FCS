@@ -1,0 +1,160 @@
+// "Reported sinkholes" map layer: Florida's Subsidence Incident Reports
+// (FDEP / Florida Geological Survey), from /api/subsidence-reports.
+//
+// Red: a geologist confirmed it was a sinkhole. Grey: confirmed it was
+// not. Amber: never checked, which is most of them. Reports located only
+// roughly (to a section or township) are drawn faint with a dashed edge.
+(function () {
+  'use strict';
+
+  const COLORS = { Y: '#c0262d', N: '#7a7f87', U: '#e08a1e' };
+  const LABELS = {
+    Y: 'Confirmed sinkhole',
+    N: 'Checked: not a sinkhole',
+    U: 'Reported, not verified',
+  };
+
+  let getMap = () => null;
+  let layer = null;       // L.layerGroup of the markers
+  let reports = null;     // the downloaded list
+  let loading = null;
+  let on = false;
+  let confirmedOnly = false;
+  let renderer = null;
+
+  function statusEl() { return document.getElementById('reported-sinkholes-status'); }
+  function setStatus(text) { const el = statusEl(); if (el) el.textContent = text || ''; }
+
+  function load() {
+    if (reports) return Promise.resolve(reports);
+    if (!loading) {
+      setStatus('Loading reports…');
+      loading = fetch('/api/subsidence-reports', {
+        headers: { 'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken') },
+      })
+        .then((r) => r.json().then((body) => {
+          if (!r.ok) throw new Error(body && body.error || 'Could not load the reports.');
+          reports = Array.isArray(body.reports) ? body.reports : [];
+          return reports;
+        }))
+        .finally(() => { loading = null; });
+    }
+    return loading;
+  }
+
+  function size(r) {
+    const parts = [];
+    if (r.lengthFt || r.widthFt) parts.push((r.lengthFt || '?') + ' × ' + (r.widthFt || '?') + ' ft across');
+    if (r.depthFt) parts.push(r.depthFt + ' ft deep');
+    return parts.join(', ');
+  }
+
+  // Built from DOM nodes, never HTML strings: the text comes from a public
+  // service, not from us.
+  function popupFor(r) {
+    const box = document.createElement('div');
+    box.className = 'cave-popup reported-sinkhole-popup';
+    const h = document.createElement('h3');
+    h.textContent = LABELS[r.verified] || LABELS.U;
+    h.style.color = COLORS[r.verified] || COLORS.U;
+    box.appendChild(h);
+    const line = (label, value) => {
+      if (!value) return;
+      const p = document.createElement('p');
+      const b = document.createElement('strong');
+      b.textContent = label + ': ';
+      p.appendChild(b);
+      p.appendChild(document.createTextNode(value));
+      box.appendChild(p);
+    };
+    line('Reported', r.date || 'date unknown');
+    line('County', r.county ? r.county.charAt(0) + r.county.slice(1).toLowerCase() : '');
+    line('Size', size(r));
+    line('Repaired', r.repaired && r.repaired !== 'Unknown' ? r.repaired : '');
+    line('Shape', r.shape);
+    line('Side slope', r.slopeDeg ? r.slopeDeg + '°' + (r.slopeDeg >= 80 ? ' (near-vertical)' : '') : '');
+    line('How fast', r.rate);
+    line('Water in it', r.water ? r.water + (r.waterDepthFt != null ? ', ' + r.waterDepthFt + ' ft below the ground' : '') : '');
+    line('Limestone visible', r.limestone);
+    line('Cave visible', r.cave);
+    line('Property damage', r.damage);
+    line('Soil', r.soil ? r.soil.charAt(0) + r.soil.slice(1).toLowerCase() : '');
+    line('Drainage nearby', r.drainage);
+    line('Location', r.accuracy);
+    line('FDEP report', r.ref);
+    const note = document.createElement('p');
+    note.className = 'reported-sinkhole-note';
+    note.textContent = r.verified === 'U'
+      ? 'Most reports were never checked by a geologist. Many turn out to be other things, such as settling, leaks or erosion.'
+      : 'Source: Florida Geological Survey subsidence incident reports.';
+    box.appendChild(note);
+    return box;
+  }
+
+  function draw() {
+    const map = getMap();
+    if (!map || !reports || typeof L === 'undefined') return;
+    if (!renderer) renderer = L.canvas({ padding: 0.5 });
+    if (!layer) layer = L.layerGroup();
+    layer.clearLayers();
+    let shown = 0;
+    // Unverified first so confirmed reports sit on top.
+    const order = { U: 0, N: 1, Y: 2 };
+    const list = reports
+      .filter((r) => !confirmedOnly || r.verified === 'Y')
+      .sort((a, b) => (order[a.verified] || 0) - (order[b.verified] || 0));
+    for (const r of list) {
+      const color = COLORS[r.verified] || COLORS.U;
+      const m = L.circleMarker([r.lat, r.lng], {
+        renderer,
+        radius: r.verified === 'Y' ? 6 : 4.5,
+        color: r.verified === 'Y' ? '#ffffff' : color,
+        weight: r.verified === 'Y' ? 1.5 : 1,
+        dashArray: r.precise ? null : '2 3',
+        fillColor: color,
+        fillOpacity: r.precise ? 0.85 : 0.35,
+        opacity: r.precise ? 1 : 0.6,
+      });
+      m.bindPopup(() => popupFor(r), { maxWidth: 280 });
+      layer.addLayer(m);
+      shown++;
+    }
+    if (on && !map.hasLayer(layer)) layer.addTo(map);
+    const confirmed = reports.filter((r) => r.verified === 'Y').length;
+    if (on) setStatus(confirmedOnly
+      ? shown + ' confirmed sinkholes'
+      : shown.toLocaleString() + ' reports, ' + confirmed + ' confirmed');
+  }
+
+  function setOn(value) {
+    on = !!value;
+    const map = getMap();
+    if (!on) {
+      if (layer && map && map.hasLayer(layer)) map.removeLayer(layer);
+      setStatus('');
+      return;
+    }
+    load().then(() => { if (on) draw(); }).catch((err) => {
+      setStatus(err.message);
+      const box = document.getElementById('reported-sinkholes');
+      if (box) box.checked = false;
+      on = false;
+    });
+  }
+
+  function init(options) {
+    if (options && typeof options.getMap === 'function') getMap = options.getMap;
+    const box = document.getElementById('reported-sinkholes');
+    const only = document.getElementById('reported-sinkholes-confirmed');
+    if (box) {
+      box.addEventListener('change', () => setOn(box.checked));
+      if (box.checked) setOn(true);
+    }
+    if (only) {
+      confirmedOnly = only.checked;
+      only.addEventListener('change', () => { confirmedOnly = only.checked; if (reports) draw(); });
+    }
+  }
+
+  window.ReportedSinkholes = { init, setOn, load, popupFor, size, COLORS, LABELS };
+})();

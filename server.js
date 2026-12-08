@@ -26,6 +26,7 @@ const bcrypt = require("bcryptjs");
 const dues = require("./lib/dues");
 const { checkEmail } = require("./lib/email-check");
 const githubUpdates = require("./lib/github-updates");
+const subsidenceReports = require("./lib/subsidence-reports");
 const attackDetect = require("./lib/attack-detect");
 const scrapeGuard = require("./lib/scrape-guard");
 const { createSnapshotStore } = require("./lib/snapshots");
@@ -1406,7 +1407,7 @@ const DEFAULT_SITE_CONFIG = {
 // user/role management. Keep this in sync with the data-tab values in
 // portal.html's tab bar.
 // Parts of the Interactive Map tab a webmaster can hide from everyone else (not from webmasters).
-const HIDEABLE_MAP_TOOLS = ["cave-map-overlays", "cave-map-upload", "georeferencer"];
+const HIDEABLE_MAP_TOOLS = ["cave-map-overlays", "cave-map-upload", "georeferencer", "reported-sinkholes"];
 
 const HIDEABLE_TABS = [
   "pending-submissions",
@@ -4575,6 +4576,57 @@ const COUNTY_BOUNDS_FILE = path.join(__dirname, "config", "florida-county-bounds
 app.get("/api/county-bounds", (req, res) => {
   res.set("Cache-Control", "public, max-age=86400");
   res.sendFile(COUNTY_BOUNDS_FILE);
+});
+
+// Florida's Subsidence Incident Reports (FDEP / Florida Geological Survey)
+// for the map's "Reported sinkholes" layer. Fetched from the state's public
+// service at most once a day and kept in DATA_DIR, so the map still works
+// from the last copy when the service is down. Only non-personal fields are
+// kept: see lib/subsidence-reports.js.
+const SUBSIDENCE_CACHE_FILE = path.join(DATA_DIR, "subsidence-reports.json");
+const SUBSIDENCE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+let subsidenceCache = null;   // { fetchedAt, reports }
+let subsidenceRefresh = null; // in-flight download, shared by callers
+function loadSubsidenceCache() {
+  if (subsidenceCache) return subsidenceCache;
+  try {
+    const c = JSON.parse(fs.readFileSync(SUBSIDENCE_CACHE_FILE, "utf8"));
+    if (c && Array.isArray(c.reports)) subsidenceCache = c;
+  } catch { /* none yet */ }
+  return subsidenceCache;
+}
+function refreshSubsidenceReports() {
+  if (!subsidenceRefresh) {
+    subsidenceRefresh = subsidenceReports.fetchAllReports()
+      .then((reports) => {
+        if (!reports.length) throw new Error("no reports returned");
+        subsidenceCache = { fetchedAt: Date.now(), reports };
+        try { writeFileAtomicSync(SUBSIDENCE_CACHE_FILE, JSON.stringify(subsidenceCache)); } catch (e) { console.error("Subsidence cache write failed:", e.message); }
+        return subsidenceCache;
+      })
+      .finally(() => { subsidenceRefresh = null; });
+  }
+  return subsidenceRefresh;
+}
+app.get("/api/subsidence-reports", authenticateToken, async (req, res) => {
+  if (req.user.role !== "webmaster" && (siteConfig.hiddenMapTools || []).includes("reported-sinkholes")) {
+    return res.status(403).json({ error: "The Reported sinkholes layer is turned off on this site." });
+  }
+  let c = loadSubsidenceCache();
+  const stale = !c || Date.now() - c.fetchedAt > SUBSIDENCE_MAX_AGE_MS;
+  if (stale) {
+    if (c) {
+      // Answer now from the old copy; refresh in the background.
+      refreshSubsidenceReports().catch((e) => console.error("Subsidence refresh failed:", e.message));
+    } else {
+      try { c = await refreshSubsidenceReports(); } catch (e) {
+        console.error("Subsidence download failed:", e.message);
+        return res.status(502).json({ error: "The state's sinkhole report service isn't answering right now. Try again later." });
+      }
+    }
+  }
+  res.set("Cache-Control", "private, max-age=3600");
+  res.json({ fetchedAt: new Date(c.fetchedAt).toISOString(), source: "Florida Department of Environmental Protection, Florida Geological Survey: Subsidence Incident Reports", reports: c.reports });
 });
 
 app.get("/api/states", (req, res) => {
@@ -9197,6 +9249,7 @@ app.post("/api/map-preferences", authenticateToken, express.json(), (req, res) =
       sanitized.waypointSize = prefs.waypointSize;
     }
     if (typeof prefs.waypointsHeatmap === "boolean") sanitized.waypointsHeatmap = prefs.waypointsHeatmap;
+    if (typeof prefs.reportedSinkholes === "boolean") sanitized.reportedSinkholes = prefs.reportedSinkholes;
     if (isPercent(prefs.heatmapOpacity)) sanitized.heatmapOpacity = prefs.heatmapOpacity;
     if (["classic", "vivid"].includes(prefs.heatmapGradient)) sanitized.heatmapGradient = prefs.heatmapGradient;
     if (typeof prefs.contourInterval === "number" && prefs.contourInterval >= 0 && prefs.contourInterval <= 21) {

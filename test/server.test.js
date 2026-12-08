@@ -2556,6 +2556,47 @@ describe("website management: site status, banner, and maintenance mode", () => 
     });
   });
 
+  describe("Florida sinkhole reports", () => {
+    const cacheFile = () => path.join(process.env.DATA_DIR, "subsidence-reports.json");
+    before(() => {
+      // a fresh cached copy, so the test never calls the state's service
+      fs.writeFileSync(cacheFile(), JSON.stringify({ fetchedAt: Date.now(), reports: [
+        { ref: "1-1", date: "2001-02-03", verified: "Y", lat: 28.5, lng: -82.4, county: "CITRUS", accuracy: "GPS location", precise: true },
+      ] }));
+    });
+
+    test("needs a login", async () => {
+      assert.equal((await request(app).get("/api/subsidence-reports")).status, 401);
+    });
+
+    test("a member gets the cached reports", async () => {
+      const token = await login("member1", MEMBER_PASSWORD);
+      const res = await request(app).get("/api/subsidence-reports").set("Authorization", `Bearer ${token}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.body.reports.length, 1);
+      assert.equal(res.body.reports[0].verified, "Y");
+    });
+
+    test("hiding the layer blocks members but not webmasters", async () => {
+      const wm = await login("webmaster1", WEBMASTER_PASSWORD);
+      await request(app).post("/api/site-config").set("Authorization", `Bearer ${wm}`).send({ hiddenMapTools: ["reported-sinkholes"] });
+      try {
+        const member = await login("member1", MEMBER_PASSWORD);
+        assert.equal((await request(app).get("/api/subsidence-reports").set("Authorization", `Bearer ${member}`)).status, 403);
+        assert.equal((await request(app).get("/api/subsidence-reports").set("Authorization", `Bearer ${wm}`)).status, 200);
+      } finally {
+        await request(app).post("/api/site-config").set("Authorization", `Bearer ${wm}`).send({ hiddenMapTools: [] });
+      }
+    });
+
+    test("the layer switch is saved with the map preferences", async () => {
+      const token = await login("member1", MEMBER_PASSWORD);
+      await request(app).post("/api/map-preferences").set("Authorization", `Bearer ${token}`).send({ reportedSinkholes: true });
+      const res = await request(app).get("/api/map-preferences").set("Authorization", `Bearer ${token}`);
+      assert.equal(res.body.reportedSinkholes ?? res.body.preferences?.reportedSinkholes, true);
+    });
+  });
+
   describe("Map Georeferencer login check", () => {
     test("is served at /map-georeferencer", async () => {
       const res = await request(app).get("/map-georeferencer");

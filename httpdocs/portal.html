@@ -28,7 +28,7 @@
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
 <link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
- <link rel="stylesheet" href="styles.css?v=15">
+ <link rel="stylesheet" href="styles.css?v=16">
 <!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
@@ -753,6 +753,17 @@
       </select>
     </div>
   </section>
+
+  <section class="mc-group" data-map-tool="reported-sinkholes" aria-labelledby="mc-sinkreports-title">
+    <h4 class="mc-title" id="mc-sinkreports-title">Reported sinkholes</h4>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="reported-sinkholes" type="checkbox"/> Show Florida Sinkhole Reports</label>
+      <label class="mc-setting"><span><input id="reported-sinkholes-confirmed" type="checkbox"/> Confirmed sinkholes only</span></label>
+      <div class="mc-key" aria-hidden="true"><span class="rs-dot" style="background:#c0262d"></span>confirmed <span class="rs-dot" style="background:#e08a1e"></span>not verified <span class="rs-dot" style="background:#7a7f87"></span>not a sinkhole</div>
+      <div class="mc-key" id="reported-sinkholes-status" aria-live="polite"></div>
+      <div class="mc-key">Florida Geological Survey reports. Faint, dashed dots are only roughly located.</div>
+    </div>
+  </section>
 </div>
 <div id="map-container"></div>
 <div class="map-legend">
@@ -1404,7 +1415,8 @@
 <!-- 3D terrain view (Interactive Map "3D" button); needs geotiff.js above -->
 <script src="js/terrain3d.js?v=15"></script>
 <!-- "Sink Scan" button on the Interactive Map: finds possible sinkholes in LiDAR elevation (needs terrain3d.js) -->
-<script src="js/sinkhole-scan.js?v=14"></script>
+<script src="js/reported-sinkholes.js?v=1"></script>
+<script src="js/sinkhole-scan.js?v=15"></script>
 <script src="js/water-scan.js?v=9"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
@@ -2260,6 +2272,7 @@
       // NEW CODE: Initialize heatmap after map and terrain controls are set up
       setTimeout(function() {
         initializeHeatmap();
+        if (window.ReportedSinkholes) ReportedSinkholes.init({ getMap: () => map });
 
         // If checkbox is checked on page load, show the heatmap
         const heatmapCheckbox = document.getElementById('waypoints-heatmap');
@@ -5500,6 +5513,7 @@ function loadFcsDatabaseTable() {
       { id: 'cave-map-overlays', label: 'Add Cave Map Overlay (and the active overlays list)' },
       { id: 'cave-map-upload', label: 'Upload Cave Maps' },
       { id: 'georeferencer', label: 'Map Georeferencer link (and the georeferencer page itself)' },
+      { id: 'reported-sinkholes', label: 'Reported sinkholes layer (Florida subsidence reports)' },
     ];
 
     function renderMapToolVisibilityList(hiddenMapTools) {
@@ -7758,6 +7772,7 @@ window.addEventListener('error', function(e) {
         showWaypoints: getChecked('toggle-waypoints'),
         waypointSize: getNumber('waypoint-size'),
         waypointsHeatmap: getChecked('waypoints-heatmap'),
+        reportedSinkholes: getChecked('reported-sinkholes'),
         heatmapOpacity: getNumber('heatmap-opacity'),
         heatmapGradient: getString('heatmap-gradient-style'),
         contourInterval: getNumber('contour-slider'),
@@ -7844,6 +7859,7 @@ window.addEventListener('error', function(e) {
           if (el) el.value = prefs.heatmapGradient;
         }
         applyMapPreferenceCheckbox('waypoints-heatmap', prefs.waypointsHeatmap);
+        applyMapPreferenceCheckbox('reported-sinkholes', prefs.reportedSinkholes);
 
         if (typeof prefs.contourColor === 'string') {
           const el = document.getElementById('contour-color');
@@ -7874,6 +7890,7 @@ window.addEventListener('error', function(e) {
         'slope-layer', 'slope-opacity',
         'toggle-waypoints', 'waypoint-size',
         'waypoints-heatmap', 'heatmap-opacity', 'heatmap-gradient-style',
+        'reported-sinkholes',
         'contour-slider', 'contour-color',
         'label-size', 'label-opacity',
       ];

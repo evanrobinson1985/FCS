@@ -934,6 +934,8 @@ input[type="file"] {
     .mc-select { width: 100%; padding: 5px; margin-top: 2px; }
     .mc-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #64748b; margin-top: 4px; }
     .mc-key .mc-key-end { margin-left: auto; }
+    .rs-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 4px; }
+    .reported-sinkhole-note { font-size: 11px; color: #64748b; font-style: italic; }
     .mc-ramp { display: inline-block; flex: 1; max-width: 120px; height: 8px; border-radius: 2px; }
     .mc-ramp-slope { background: linear-gradient(90deg, #9a9a9a, #f5e663, #e0902b, #8b2e16); }
     /* a layer that's switched off: its settings are dimmed (still adjustable, ready for when it's on) */
