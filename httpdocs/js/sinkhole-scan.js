@@ -75,10 +75,10 @@
   // through it; so does a channel leaving a pit that lies down in a valley (its rim a metre or more
   // below the ground around). One channel in open country, and none leaving, is a stream that runs
   // in and stops there - a sinking stream (swallet).
-  const CREEK_SPREAD_DEG = 90, VALLEY_M = 1;
-  const inCreek = (f) => !!f.channel && ((f.channel.channels >= 2 && f.channel.spreadDeg >= CREEK_SPREAD_DEG) ||
-    (f.channel.channels >= 1 && f.channel.valleyM >= VALLEY_M));
-  const sinkingStream = (f) => !!f.channel && f.channel.channels === 1 && !inCreek(f);
+  const CREEK_SPREAD_DEG = 90, VALLEY_M = 1, VALLEY_OPEN_DEG = 30;
+  const inCreek = (f) => { const c = f.channel; return !!c && c.outlets >= 1 &&
+    ((c.channels >= 2 && c.spreadDeg >= CREEK_SPREAD_DEG) || (c.valleyM >= VALLEY_M && c.openDeg >= VALLEY_OPEN_DEG)); };
+  const sinkingStream = (f) => !!f.channel && f.channel.channels >= 1 && !f.channel.outlets && !inCreek(f);
   // US Census TIGERweb: primary and secondary roads, local roads, railroads (all public roads in the US)
   const ROADS_URL = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer';
   const ROAD_LAYERS = [2, 6, 8, 9];
@@ -325,39 +325,51 @@
     // channel leaves the pool on two sides (where the creek comes in and where it goes on). Around a
     // sinkhole the ground rises on every side; where one stream runs in and none leaves, it's a
     // sinking stream (swallet) - well worth a look.
-    // A channel is told by incision, as Water Scan does: the ground lies clearly below the ground
-    // around it (the mean of rings 10 m and 25 m out). The pit is circled at two distances past its
-    // edge; a direction counts as a channel where both are incised and no higher than its rim.
-    const RING_K = 12, R1 = 10 / res, R2 = 25 / res, INCISED_M = 0.5, DIRS = 36;
-    const ringPts = [];
-    for (const R of [R1, R2]) for (let k = 0; k < RING_K; k++) { const a = 2 * Math.PI * k / RING_K; ringPts.push([Math.round(R * Math.cos(a)), Math.round(R * Math.sin(a))]); }
-    function incisionAt(x, y) {
-      if (x < 0 || y < 0 || x >= W || y >= H || dem[y * W + x] < ND) return null;
-      let s = 0, n = 0;
-      for (const [ox, oy] of ringPts) {
-        const qx = x + ox, qy = y + oy; if (qx < 0 || qy < 0 || qx >= W || qy >= H) continue;
-        const v = dem[qy * W + qx]; if (v < ND) continue; s += v; n++;
+    // A channel is told by its banks: the ground a few metres to either side of it (across the line
+    // out from the pit) lies clearly higher. Measuring across, not against the ground all round, keeps
+    // the sloping side of a bigger hollow - one a small sinkhole often sits in - from passing for a
+    // channel. The pit is circled at two distances past its edge; a direction counts as a channel
+    // where both have banks and lie not far above its rim.
+    const BANK_M = 0.5, DIRS = 36, BANK_OFFS = [3 / res, 6 / res, 10 / res];
+    const zAt = (x, y) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return null;
+      const v = dem[y * W + x]; return v < ND ? null : v;
+    };
+    // how far the ground at (x, y) lies below its lower bank, looking across direction a
+    function bankDepth(x, y, a, z) {
+      const px = -Math.sin(a), py = Math.cos(a);
+      let left = -Infinity, right = -Infinity;
+      for (const o of BANK_OFFS) {
+        const l = zAt(x + px * o, y + py * o), r = zAt(x - px * o, y - py * o);
+        if (l === null || r === null) return null;
+        if (l > left) left = l; if (r > right) right = r;
       }
-      return n >= RING_K ? s / n - dem[y * W + x] : null;
+      return Math.min(left, right) - z;
     }
     function channelsAround(cx, cy, radius, rim) {
       const dists = [radius + 8 / res, radius + 20 / res];
       const dirs = [];   // angles (in steps of 360/DIRS degrees) where a channel leaves the pit
+      const outDir = []; // ...and whether the water leaves by it (the ground falls away below the rim)
       for (let k = 0; k < DIRS; k++) {
-        const a = 2 * Math.PI * k / DIRS; let ok = true, seen = 0;
+        const a = 2 * Math.PI * k / DIRS; let ok = true, below = true, prev = Infinity;
         for (const D of dists) {
           // the lowest point across a short arc, so a winding channel isn't missed between rays
           let best = null;
           for (const da of [-0.5, 0, 0.5]) {
             const aa = a + da * 2 * Math.PI / DIRS, x = Math.round(cx + D * Math.cos(aa)), y = Math.round(cy + D * Math.sin(aa));
-            const inc = incisionAt(x, y); if (inc === null) continue;
-            if (!best || dem[y * W + x] < best.z) best = { z: dem[y * W + x], inc };
+            const z = zAt(x, y); if (z === null) continue;
+            if (!best || z < best.z) best = { x, y, z };
           }
-          if (!best) { ok = false; continue; }
-          seen++;
-          if (best.inc < INCISED_M || best.z > rim + 0.5) ok = false;
+          if (!best) { ok = false; break; }
+          const bank = bankDepth(best.x, best.y, a, best.z);
+          // (a creek climbs gently upstream: up to half a metre above the rim near the pit, a metre further out)
+          if (bank === null || bank < BANK_M || best.z > rim + (D === dists[0] ? 0.5 : 1)) { ok = false; break; }
+          // water leaves by it: no higher than the rim, and still falling away from the pit
+          if (best.z > rim + 0.02 || best.z > prev) below = false;
+          prev = best.z;
         }
-        if (ok && seen === dists.length) dirs.push(k);
+        if (ok) { dirs.push(k); outDir[k] = below; }
       }
       // separate channels: runs of neighbouring directions count once
       const groups = [];
@@ -369,16 +381,22 @@
       for (let i = 0; i < mid.length; i++) for (let j = i + 1; j < mid.length; j++) {
         let d = Math.abs(mid[i] - mid[j]); if (d > Math.PI) d = 2 * Math.PI - d; if (d > spread) spread = d;
       }
+      // channels the water leaves by (the rest run in)
+      const outlets = groups.filter((g) => g.some((k) => outDir[k])).length;
       // how far the rim lies below the ground 30-60 m beyond the pit: about nothing for a sinkhole
-      // in open country, metres for a pool down in a creek's valley
-      let vs = 0, vn = 0;
-      for (const D of [radius + 30 / res, radius + 60 / res]) for (let k = 0; k < DIRS; k++) {
-        const a = 2 * Math.PI * k / DIRS, x = Math.round(cx + D * Math.cos(a)), y = Math.round(cy + D * Math.sin(a));
-        if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        const v = dem[y * W + x]; if (v < ND) continue; vs += v; vn++;
+      // in open country, metres for a pool down in a creek's valley. A valley is open along its
+      // floor, though: a small sinkhole inside a bigger hollow has higher ground on every side.
+      let vs = 0, vn = 0, open = 0;
+      for (let k = 0; k < DIRS; k++) {
+        const a = 2 * Math.PI * k / DIRS; let low = false;
+        for (const D of [radius + 30 / res, radius + 45 / res, radius + 60 / res]) {
+          const z = zAt(cx + D * Math.cos(a), cy + D * Math.sin(a)); if (z === null) continue;
+          vs += z; vn++; if (z <= rim + 0.3) low = true;
+        }
+        if (low) open++;
       }
       const valleyM = vn >= DIRS ? vs / vn - rim : 0;
-      return { channels: groups.length, spreadDeg: Math.round(spread * 180 / Math.PI), valleyM: Math.round(valleyM * 100) / 100 };
+      return { channels: groups.length, outlets, spreadDeg: Math.round(spread * 180 / Math.PI), valleyM: Math.round(valleyM * 100) / 100, openDeg: open * 360 / DIRS };
     }
 
     const keep = [];
