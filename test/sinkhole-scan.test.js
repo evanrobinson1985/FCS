@@ -152,3 +152,45 @@ test("road overlay: a depression running along a road is marked, one away from i
   assert.equal(S.alongRoad({ roadShare: ditch }), true);
   assert.equal(S.alongRoad({ roadShare: null }), false, "no road map: nothing marked");
 });
+
+// A creek: a channel 2 m deep and 6 m wide winding across gently sloping ground (from x = 0 to
+// x = 400, falling with x), with a scour pool in its bed. Optionally the creek stops at the pool.
+function creekTerrain(W, H, { pool, stopsAt = null, sinkholes = [] }) {
+  let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const z = new Float32Array(W * H);
+  const centre = (x) => 200 + 25 * Math.sin(x / 60);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 30 - 0.01 * x + (rnd() - 0.5) * 0.06;
+    const d = Math.abs(y - centre(x));
+    if ((stopsAt === null || x <= stopsAt) && d < 3) v -= 2 * (1 - (d / 3) ** 2) + 0.2;
+    const pd = Math.hypot(x - pool.x, y - centre(pool.x));
+    if (pd < pool.r) v -= pool.depth * (1 - (pd / pool.r) ** 2);
+    for (const k of sinkholes) { const q = Math.hypot(x - k.x, y - k.y); if (q < k.r) v -= k.depth * (1 - (q / k.r) ** 2); }
+    z[y * W + x] = v;
+  }
+  return z;
+}
+const { inCreek, sinkingStream } = ctx.window.SinkholeScan;
+
+test("a pool in a creek bed is marked as in a creek; a sinkhole beside it isn't", () => {
+  const W = 400, H = 400;
+  const z = creekTerrain(W, H, { pool: { x: 200, r: 6, depth: 1.5 }, sinkholes: [{ x: 120, y: 330, r: 12, depth: 3 }] });
+  const r = analyze(z, W, H, 1, opts);
+  const pool = r.found.find((f) => Math.abs(f.x - 200) < 8);
+  const sink = near(r.found, 120, 330);
+  assert.ok(pool, "the pool is found");
+  assert.ok(sink, "the sinkhole is found");
+  assert.equal(inCreek(pool), true, `pool: ${JSON.stringify(pool.channel)}`);
+  assert.equal(inCreek(sink), false, `sinkhole: ${JSON.stringify(sink.channel)}`);
+  assert.equal(sinkingStream(sink), false);
+});
+
+test("a stream that runs into a sinkhole and stops is a possible sinking stream, not a creek pool", () => {
+  const W = 400, H = 400;
+  const z = creekTerrain(W, H, { pool: { x: 220, r: 10, depth: 3 }, stopsAt: 220 });
+  const r = analyze(z, W, H, 1, opts);
+  const sink = r.found.find((f) => Math.abs(f.x - 220) < 10);
+  assert.ok(sink, "the sinkhole is found");
+  assert.equal(inCreek(sink), false, JSON.stringify(sink.channel));
+  assert.equal(sinkingStream(sink), true, JSON.stringify(sink.channel));
+});

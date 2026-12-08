@@ -26,7 +26,10 @@
  *        the depression is wide - a dug basin, field edge or embankment;
  *      - roads: the US Census road and railroad map (TIGERweb) is overlaid,
  *        and depressions that run along a road are marked - roadside ditches,
- *        and low ground split in two by a road embankment.
+ *        and low ground split in two by a road embankment;
+ *      - creeks: pools in a creek bed (a stream channel leaves them on two
+ *        sides, or leaves one lying down in a valley). A channel running in
+ *        with none leaving is marked as a possible sinking stream instead.
  *      Each of those is a filter in the results, on by default, that can be
  *      turned off to see everything.
  * Steps 2-4 (apart from the road check) run in a background worker, so the page
@@ -68,6 +71,14 @@
   const isDitch = (f) => (f.narrow && f.elong >= 2) || f.elong > 4 || f.circularity < 0.2;
   const hasStraightSide = (f) => f.straightRunM >= Math.max(20, STRAIGHT_SHARE * f.diamM);
   const alongRoad = (f) => f.roadShare != null && f.roadShare >= ROAD_SHARE;
+  // Creeks (see "creeks" in analyze): channels leaving a pit on two different sides mean a creek runs
+  // through it; so does a channel leaving a pit that lies down in a valley (its rim a metre or more
+  // below the ground around). One channel in open country, and none leaving, is a stream that runs
+  // in and stops there - a sinking stream (swallet).
+  const CREEK_SPREAD_DEG = 90, VALLEY_M = 1;
+  const inCreek = (f) => !!f.channel && ((f.channel.channels >= 2 && f.channel.spreadDeg >= CREEK_SPREAD_DEG) ||
+    (f.channel.channels >= 1 && f.channel.valleyM >= VALLEY_M));
+  const sinkingStream = (f) => !!f.channel && f.channel.channels === 1 && !inCreek(f);
   // US Census TIGERweb: primary and secondary roads, local roads, railroads (all public roads in the US)
   const ROADS_URL = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer';
   const ROAD_LAYERS = [2, 6, 8, 9];
@@ -308,6 +319,68 @@
       }
       return out;
     }
+    // ---- creeks ----
+    // A creek bed holds many small closed pools in LiDAR (scour holes, a log or culvert damming the
+    // flow, the water surface itself). What gives them away is the ground around them: a stream
+    // channel leaves the pool on two sides (where the creek comes in and where it goes on). Around a
+    // sinkhole the ground rises on every side; where one stream runs in and none leaves, it's a
+    // sinking stream (swallet) - well worth a look.
+    // A channel is told by incision, as Water Scan does: the ground lies clearly below the ground
+    // around it (the mean of rings 10 m and 25 m out). The pit is circled at two distances past its
+    // edge; a direction counts as a channel where both are incised and no higher than its rim.
+    const RING_K = 12, R1 = 10 / res, R2 = 25 / res, INCISED_M = 0.5, DIRS = 36;
+    const ringPts = [];
+    for (const R of [R1, R2]) for (let k = 0; k < RING_K; k++) { const a = 2 * Math.PI * k / RING_K; ringPts.push([Math.round(R * Math.cos(a)), Math.round(R * Math.sin(a))]); }
+    function incisionAt(x, y) {
+      if (x < 0 || y < 0 || x >= W || y >= H || dem[y * W + x] < ND) return null;
+      let s = 0, n = 0;
+      for (const [ox, oy] of ringPts) {
+        const qx = x + ox, qy = y + oy; if (qx < 0 || qy < 0 || qx >= W || qy >= H) continue;
+        const v = dem[qy * W + qx]; if (v < ND) continue; s += v; n++;
+      }
+      return n >= RING_K ? s / n - dem[y * W + x] : null;
+    }
+    function channelsAround(cx, cy, radius, rim) {
+      const dists = [radius + 8 / res, radius + 20 / res];
+      const dirs = [];   // angles (in steps of 360/DIRS degrees) where a channel leaves the pit
+      for (let k = 0; k < DIRS; k++) {
+        const a = 2 * Math.PI * k / DIRS; let ok = true, seen = 0;
+        for (const D of dists) {
+          // the lowest point across a short arc, so a winding channel isn't missed between rays
+          let best = null;
+          for (const da of [-0.5, 0, 0.5]) {
+            const aa = a + da * 2 * Math.PI / DIRS, x = Math.round(cx + D * Math.cos(aa)), y = Math.round(cy + D * Math.sin(aa));
+            const inc = incisionAt(x, y); if (inc === null) continue;
+            if (!best || dem[y * W + x] < best.z) best = { z: dem[y * W + x], inc };
+          }
+          if (!best) { ok = false; continue; }
+          seen++;
+          if (best.inc < INCISED_M || best.z > rim + 0.5) ok = false;
+        }
+        if (ok && seen === dists.length) dirs.push(k);
+      }
+      // separate channels: runs of neighbouring directions count once
+      const groups = [];
+      for (const k of dirs) { const g = groups[groups.length - 1]; if (g && k - g[g.length - 1] <= 2) g.push(k); else groups.push([k]); }
+      if (groups.length > 1 && groups[0][0] === 0 && groups[groups.length - 1][groups[groups.length - 1].length - 1] >= DIRS - 2) groups[0] = groups.pop().concat(groups[0]);
+      const mid = groups.map((g) => { let sx = 0, sy = 0; for (const k of g) { sx += Math.cos(2 * Math.PI * k / DIRS); sy += Math.sin(2 * Math.PI * k / DIRS); } return Math.atan2(sy, sx); });
+      // the widest angle between two channels (a creek runs in one side and out roughly the other)
+      let spread = 0;
+      for (let i = 0; i < mid.length; i++) for (let j = i + 1; j < mid.length; j++) {
+        let d = Math.abs(mid[i] - mid[j]); if (d > Math.PI) d = 2 * Math.PI - d; if (d > spread) spread = d;
+      }
+      // how far the rim lies below the ground 30-60 m beyond the pit: about nothing for a sinkhole
+      // in open country, metres for a pool down in a creek's valley
+      let vs = 0, vn = 0;
+      for (const D of [radius + 30 / res, radius + 60 / res]) for (let k = 0; k < DIRS; k++) {
+        const a = 2 * Math.PI * k / DIRS, x = Math.round(cx + D * Math.cos(a)), y = Math.round(cy + D * Math.sin(a));
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const v = dem[y * W + x]; if (v < ND) continue; vs += v; vn++;
+      }
+      const valleyM = vn >= DIRS ? vs / vn - rim : 0;
+      return { channels: groups.length, spreadDeg: Math.round(spread * 180 / Math.PI), valleyM: Math.round(valleyM * 100) / 100 };
+    }
+
     const keep = [];
     for (const r of pits) {
       const area0 = r.cells * cellArea, diam0 = 2 * Math.sqrt(area0 / Math.PI);
@@ -375,6 +448,7 @@
         depthM: m.maxDepth, areaM2: area, diamM: diam, volumeM3: m.volume * cellArea,
         elong, flatBottom, spillM: m.spill, outline: simplify(ring),
         circularity, straightRunM, narrow, trimmedM2: (r.cells - m.cells) * cellArea,
+        channel: channelsAround(mx, my, diam / 2 / res, m.spill),
       });
     }
     keep.sort((a, b) => b.depthM - a.depthM);
@@ -511,7 +585,7 @@
     const getWater = (options && options.getWater) || (() => null);   // Water Scan results, for the 3D view
     // the results filter; kept between scans (and in this browser) so it's set the way you like it
     // (min/max in feet; Infinity = no upper limit, saved as null)
-    let filter = { depthMin: 2, depthMax: Infinity, widthMin: 15, widthMax: Infinity, skipDitches: true, skipStraight: true, skipRoads: true };
+    let filter = { depthMin: 2, depthMax: Infinity, widthMin: 15, widthMax: Infinity, skipDitches: true, skipStraight: true, skipRoads: true, skipCreeks: true };
     try {
       const saved = JSON.parse(localStorage.getItem('sinkscan-filter') || 'null');
       if (saved && typeof saved === 'object') {
@@ -523,6 +597,7 @@
         if (typeof saved.skipDitches === 'boolean') filter.skipDitches = saved.skipDitches;
         if (typeof saved.skipStraight === 'boolean') filter.skipStraight = saved.skipStraight;
         if (typeof saved.skipRoads === 'boolean') filter.skipRoads = saved.skipRoads;
+        if (typeof saved.skipCreeks === 'boolean') filter.skipCreeks = saved.skipCreeks;
       }
     } catch (_) { /* ignore */ }
     const E = Terrain3D.elevation;
@@ -831,6 +906,7 @@
       toggle('skipDitches', 'Long and narrow (ditches)', 'Narrower than about 23 ft all the way along, or much longer than wide');
       toggle('skipStraight', 'Straight-sided (dug ponds, borrow pits, embankments)', 'A straight side nearly as long as the depression is wide - natural sinkholes have curved rims');
       toggle('skipRoads', 'Along a road or railroad (roadside ditches, road-dammed low spots)', 'At least a fifth of its edge runs alongside a road or railroad on the US Census road map (within 50 ft and parallel to it)');
+      toggle('skipCreeks', 'In a creek bed (pools along a stream)', 'A stream channel leaves it on two sides, or it lies down in a creek valley with a channel leaving it. Pools like these form in creek beds behind logs, culverts and scour holes');
       ui.body.appendChild(fbox);
 
       const tools = el('div', 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;');
@@ -860,7 +936,8 @@
         results.shown = all.filter((f) => {
           const dFt = f.depthM * FT, wFt = f.diamM * FT;
           return dFt >= filter.depthMin && dFt <= filter.depthMax && wFt >= filter.widthMin && wFt <= filter.widthMax &&
-            !(filter.skipDitches && isDitch(f)) && !(filter.skipStraight && hasStraightSide(f)) && !(filter.skipRoads && alongRoad(f));
+            !(filter.skipDitches && isDitch(f)) && !(filter.skipStraight && hasStraightSide(f)) && !(filter.skipRoads && alongRoad(f)) &&
+            !(filter.skipCreeks && inCreek(f));
         });
         const shown = results.shown;
         ui.title.textContent = `${shown.length} possible sinkhole${shown.length === 1 ? '' : 's'}` + (shown.length !== all.length ? ` (of ${all.length})` : '') + (isDone ? '' : '…');
@@ -972,6 +1049,8 @@
       if (isDitch(f)) bits.push('ditch-shaped');
       if (hasStraightSide(f)) bits.push('straight-sided');
       if (alongRoad(f)) bits.push('along a road');
+      if (inCreek(f)) bits.push('in a creek bed');
+      if (sinkingStream(f)) bits.push('a stream runs into it');
       bits.push(`${f.lat.toFixed(5)}, ${f.lng.toFixed(5)}`);
       return bits.join(' · ');
     }
@@ -988,6 +1067,8 @@
       if (isDitch(f)) line('Long and narrow: probably a ditch');
       if (hasStraightSide(f)) line(`Straight side ${ft(f.straightRunM)} ft long: probably dug, or shaped by a field edge or embankment`);
       if (alongRoad(f)) line(`Runs along a road or railroad (${Math.round(f.roadShare * 100)}% of its edge): probably a roadside ditch or low ground dammed by the road`);
+      if (inCreek(f)) line('In a creek bed: a stream channel runs in and on out of it, so it is probably a pool in the creek');
+      if (sinkingStream(f)) line('A stream channel runs into it and none leaves: possibly a sinking stream (swallet) - worth a look');
       const coords = `${f.lat.toFixed(6)}, ${f.lng.toFixed(6)}`;
       const c = el('div', 'margin-top:6px;display:flex;align-items:center;gap:6px;');
       c.appendChild(el('code', 'font-size:12px;', coords));
@@ -1009,7 +1090,7 @@
         depth_ft: +(f.depthM * FT).toFixed(1), width_ft: +(f.diamM * FT).toFixed(0), area_sqft: Math.round(f.areaM2 * FT * FT),
         roundness: +f.circularity.toFixed(2), straight_side_ft: ft(f.straightRunM),
         road_edge_share: f.roadShare == null ? '' : +f.roadShare.toFixed(2),
-        flat_bottom: f.flatBottom, ditch_shaped: isDitch(f), straight_sided: hasStraightSide(f), along_road: alongRoad(f),
+        flat_bottom: f.flatBottom, ditch_shaped: isDitch(f), straight_sided: hasStraightSide(f), along_road: alongRoad(f), in_creek: inCreek(f), sinking_stream: sinkingStream(f),
       }));
     }
     function stamp() { return new Date().toISOString().slice(0, 10); }
@@ -1029,5 +1110,5 @@
     return { control, clear: clearResults, results: () => results, pins };
   }
 
-  window.SinkholeScan = { attachControl, analyze, SCAN_FLOOR, isDitch, hasStraightSide, alongRoad, roadIndex, alongRoadShare };
+  window.SinkholeScan = { attachControl, analyze, SCAN_FLOOR, isDitch, hasStraightSide, alongRoad, inCreek, sinkingStream, roadIndex, alongRoadShare };
 })();
