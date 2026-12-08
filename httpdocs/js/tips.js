@@ -36,7 +36,7 @@
   //   staff); 'files' photo and map file transfers.
   // lesson: tips that make up one lesson (e.g. 'layers'). Once one comes up,
   //   the rest of the lesson follows in order, each with its step number.
-  // demo: what "Show me" does, step by step, with the page's own controls
+  // demo: what "Show me" does, one step per tap, with the page's own controls
   //   (so it's saved like any change the member makes; "Undo" puts back what
   //   was there before): { at, click: true } clicks a button, { at, check }
   //   ticks or unticks a box, { at, value } slides a slider (or sets a colour
@@ -144,7 +144,7 @@
       text: 'Out in the field? This button shows where you are on the map (your browser asks first). Handy for walking to an entrance.' },
     // ---- Map layers: a lesson, shown step by step (see `lesson` and `demo` above) ----
     { id: 'layers-intro', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Map layers',
-      text: 'The map is built in layers, like sheets of tracing paper: a background at the bottom, then see-through layers on top - hillshade, slope, contour lines, the heatmap and the cave markers. Mixing them is how you read the ground. I\'ll walk you through each one, then a few good mixes. Tap "Show me" and I\'ll set it up for you; "Undo" puts your own settings back.' },
+      text: 'The map is built in layers, like sheets of tracing paper: a background at the bottom, then see-through layers on top - hillshade, slope, contour lines, the heatmap and the cave markers. Mixing them is how you read the ground. I\'ll walk you through each one, then a few good mixes. Tap "Show me" and I\'ll set it up for you one step at a time - tap again for each next step. "Undo" puts your own settings back.' },
     { id: 'layers-basemap', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Pick a background',
       text: 'Start with the background (the basemap). Satellite Imagery shows trees, roads and buildings. USGS Topo Map has contour lines, creeks, trails and place names. USGS DEM Hillshade is the bare ground from LiDAR, with the trees taken away. Street Map is roads and towns. Only one background shows at a time.',
       demo: [{ at: '#topo-basemap', click: true }, { look: true }, { at: '#hillshade-basemap', click: true }, { look: true }, { at: '#satellite-basemap', click: true }, { look: true }] },
@@ -159,7 +159,7 @@
       demo: [{ at: '#slope-layer', check: true }, { at: '#slope-opacity', value: 40 }, { look: true }] },
     { id: 'layers-contours', tab: 'map-tab', lesson: 'layers', target: '#contour-slider', title: 'Contour lines',
       text: 'Drag the Contour Lines slider to the right for lines closer together, from 100 ft apart down to 3 inches. Florida is flat, so 1-2 ft lines show the sinks best: a closed ring of lines, with smaller rings inside it, is usually a depression. Pick a line colour that stands out: yellow or orange on Satellite, blue or black on the hillshade.',
-      demo: [{ at: '#contour-slider', value: 17 }, { at: '#contour-color', value: '#ffd000' }, { look: true }] },
+      demo: [{ at: '#contour-slider', value: 17 }, { at: '#contour-color', value: '#ffd000', say: 'yellow' }, { look: true }] },
     { id: 'layers-markers', tab: 'map-tab', lesson: 'layers', target: '.mc-group:has(#mc-caves-title)', title: 'Cave markers',
       text: 'The cave markers sit on top of everything. When you\'re reading the ground, make them smaller and set Label Size to 0 so the names don\'t cover the sinks. Untick Show Waypoints to hide them altogether.',
       demo: [{ at: '#toggle-waypoints', check: true }, { at: '#waypoint-size', value: 5 }, { at: '#label-size', value: 0 }, { look: true }] },
@@ -171,7 +171,7 @@
       demo: [{ at: '#satellite-basemap', click: true }, { at: '#multi-angle-hillshade', check: true }, { at: '#hillshade-opacity', value: 50 }, { at: '#slope-layer', check: false }, { at: '#contour-slider', value: 0 }, { at: '#waypoints-heatmap', check: false }, { look: true }] },
     { id: 'layers-mix-sinks', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Mix 2: hunting for sinks',
       text: 'USGS DEM Hillshade + Slope at about 40% + Contour Lines at 2 ft in blue. Sinkholes jump out as rings of yellow-to-red slope with closed contour rings inside. Zoom in on anything round and check it in 3D or with Sink Scan.',
-      demo: [{ at: '#hillshade-basemap', click: true }, { at: '#slope-layer', check: true }, { at: '#slope-opacity', value: 40 }, { at: '#contour-slider', value: 17 }, { at: '#contour-color', value: '#0055ff' }, { at: '#waypoints-heatmap', check: false }, { look: true }] },
+      demo: [{ at: '#hillshade-basemap', click: true }, { at: '#slope-layer', check: true }, { at: '#slope-opacity', value: 40 }, { at: '#contour-slider', value: 17 }, { at: '#contour-color', value: '#0055ff', say: 'blue' }, { at: '#waypoints-heatmap', check: false }, { look: true }] },
     { id: 'layers-mix-trip', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Mix 3: planning a trip',
       text: 'USGS Topo Map + Multi-Angle Hillshade at about 70% + the cave markers with their names. The topo gives you trails, creeks and place names, the hillshade the lie of the land, and the markers where the entrances are.',
       demo: [{ at: '#topo-basemap', click: true }, { at: '#multi-angle-hillshade', check: true }, { at: '#hillshade-opacity', value: 70 }, { at: '#slope-layer', check: false }, { at: '#contour-slider', value: 0 }, { at: '#toggle-waypoints', check: true }, { at: '#waypoint-size', value: 7 }, { at: '#label-size', value: 11 }, { at: '#waypoints-heatmap', check: false }, { look: true }] },
@@ -442,6 +442,8 @@
       .fcs-tip button.fcs-tip-undo { background: #fff; color: #1f2937; border: 1px solid #94a3b8; }
       .fcs-tip button.fcs-tip-undo:hover { background: #f1f5f9; }
       .fcs-tip button:disabled { opacity: .55; cursor: default; }
+      .fcs-tip-did { margin: -2px 12px 8px; padding: 5px 8px; border-radius: 6px; background: #fef3c7; color: #78350f; font-size: 13px; font-weight: 600; }
+      .fcs-tip-did[hidden] { display: none; }
       .fcs-tip-step { margin: 2px 12px 0; font-size: 11.5px; font-weight: 600; color: #92400e; text-transform: uppercase; letter-spacing: .03em; }
       .fcs-tip-credit { margin: 0 12px 8px; font-size: 10.5px; color: #6b7280; }
       .fcs-tip-credit a { color: #6b7280; }
@@ -759,7 +761,7 @@
     for (let i = 1; i <= steps; i++) {
       node.value = String(Math.round(from + (to - from) * i / steps));
       fire(node, 'input');
-      if (i < steps) await wait(35);
+      if (i < steps) await wait(45);
     }
     fire(node, 'change');
   }
@@ -777,22 +779,56 @@
     }
   }
   const demoNode = (sel) => { try { return document.querySelector(sel); } catch (err) { return null; } };
-  async function runDemo(tip, wrap, home) {
-    for (const step of tip.demo) {
-      if (showing !== tip) return;
-      if (step.look) {
-        const m = document.getElementById('map-container');
-        if (m && visible(m)) { await pointTo(wrap, m); await wait(reducedMotion() ? 300 : 900); }
-        continue;
-      }
-      const node = demoNode(step.at);
-      if (!node || !visible(ringFor(node))) continue;   // a control that isn't on the page
-      await pointTo(wrap, ringFor(node));
-      if (showing !== tip) return;
-      await applyStep(node, step);
-      await wait(reducedMotion() ? 100 : 450);
+  // What a demo step did, in words, for the bubble ("Ticked Slope")
+  function labelOf(node) {
+    const lab = (node.id && document.querySelector(`label[for="${node.id}"]`)) || node.closest('label');
+    return lab ? lab.textContent.trim() : (node.textContent || '').trim();
+  }
+  function describeStep(node, step) {
+    if (step.look) return 'Have a look at the map.';
+    if (step.click) return `Picked ${node.textContent.trim()}.`;
+    if ('check' in step) return `${step.check ? 'Ticked' : 'Unticked'} ${labelOf(node)}.`;
+    if (node.type === 'range') {
+      const shown = node.id && document.getElementById(node.id === 'contour-slider' ? 'contour-value' : node.id + '-value');
+      let lab = node.id === 'contour-slider' ? 'Contour Lines' : labelOf(node);
+      // "Transparency" alone could be any layer's: name the layer too
+      const layer = node.parentElement && node.parentElement.querySelector('.mc-name');
+      if (/^(transparency|opacity)$/i.test(lab) && layer) lab = `${layer.textContent.trim()} ${lab.toLowerCase()}`;
+      return `Set ${lab} to ${shown ? shown.textContent.trim() : node.value}.`;
     }
-    if (showing === tip) await pointTo(wrap, home);
+    return step.say ? `Set ${labelOf(node)} to ${step.say}.` : `Set ${labelOf(node)}.`;
+  }
+  // The demo steps that can be done here: a control that isn't on the page
+  // (or a map that isn't showing) is left out, and so is one that wouldn't
+  // change anything - a box that's already ticked, a slider already there -
+  // unless an earlier step (picking a background) may have changed it
+  function demoSteps(tip) {
+    const picksBackground = tip.demo.some(st => st.click);
+    return tip.demo.filter(step => {
+      if (step.look) { const m = document.getElementById('map-container'); return !!(m && visible(m)); }
+      const node = demoNode(step.at);
+      if (!node || !visible(ringFor(node))) return false;
+      if (step.click) return !node.classList.contains('active') || tip.demo.filter(st => st.click).length > 1;
+      if (picksBackground && node.id === 'multi-angle-hillshade') return true;
+      if ('check' in step) return node.checked !== step.check;
+      if ('value' in step) return String(node.value).toLowerCase() !== String(step.value).toLowerCase();
+      return true;
+    }).filter((step, i, list) => !(step.look && (i === 0 || list[i - 1].look)));   // no "look" with nothing before it
+  }
+  // One step of a demo: Clippy points at the control, then changes it
+  async function runDemoStep(tip, wrap, step) {
+    if (step.look) {
+      const m = document.getElementById('map-container');
+      await pointTo(wrap, m);
+      return describeStep(m, step);
+    }
+    const node = demoNode(step.at);
+    if (!node) return '';
+    await pointTo(wrap, ringFor(node));
+    if (showing !== tip) return '';
+    await wait(reducedMotion() ? 50 : 300);
+    await applyStep(node, step);
+    return describeStep(node, step);
   }
   // What the controls a demo touches were set to, so "Undo" can put them back
   function demoSnapshot(demo) {
@@ -925,23 +961,46 @@
     x.addEventListener('click', closeAll);
     ok.addEventListener('click', () => { done(); setTimeout(showNext, 250); });
     if (showMe) {
-      let before = null;
+      // "Show me" does one step per tap: the member moves it on with the same button
+      let before = null, steps = null, at = 0;
+      const did = el('div', 'fcs-tip-did');
+      did.setAttribute('aria-live', 'polite');
+      did.hidden = true;
+      card.insertBefore(did, foot);
+      const label = () => {
+        if (!steps || at >= steps.length) { showMe.textContent = steps ? 'Show me again' : 'Show me'; return; }
+        showMe.textContent = `Next step (${at + 1} of ${steps.length})`;
+      };
       showMe.addEventListener('click', async () => {
+        if (!steps || at >= steps.length) {
+          steps = demoSteps(tip); at = 0;
+          if (!before) before = demoSnapshot(tip.demo);
+        }
+        if (!steps.length || steps.every(st => st.look)) {
+          did.textContent = 'Your map is already set up this way - have a look.'; did.hidden = false;
+          steps = null; label(); follow();
+          return;
+        }
         showMe.disabled = true; undo.disabled = true;
-        if (!before) before = demoSnapshot(tip.demo);
-        await runDemo(tip, wrap, target);
+        const text = await runDemoStep(tip, wrap, steps[at]);
         if (showing !== tip) return;
-        showMe.disabled = false; undo.disabled = false;
-        showMe.textContent = 'Show me again'; undo.hidden = false;
+        at++;
+        did.textContent = at >= steps.length ? `${text} That's it - tap "Next tip" when you're ready.` : text;
+        did.hidden = !text;
+        showMe.disabled = false; undo.disabled = false; undo.hidden = false;
+        label();
+        follow();
       });
       undo.addEventListener('click', async () => {
         if (!before) return;
         showMe.disabled = true; undo.disabled = true;
         await demoRestore(before);
-        before = null;
+        before = null; steps = null; at = 0;
         if (showing !== tip) return;
-        pointTo(wrap, target);
-        showMe.disabled = false; showMe.textContent = 'Show me'; undo.hidden = true;
+        did.textContent = 'Put your settings back the way they were.'; did.hidden = false;
+        await pointTo(wrap, target);
+        showMe.disabled = false; undo.hidden = true;
+        label();
       });
     }
     off.addEventListener('click', () => { done(); setEnabled(false); });
