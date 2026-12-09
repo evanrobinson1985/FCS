@@ -579,8 +579,13 @@
     if (showing) standFor(showing, pointingAt);
     if (pointingAt) lookAt(...Object.values(await moveClippy(wrap, onScreen(pointingAt))), onScreen(pointingAt));
   }
-  function standFor(tip, target) {
-    if (clippyLive && window.FCSClippy && FCSClippy.stand) FCSClippy.stand(helperId() === 'sallie' && !target);
+  // Sallie stands up on her back legs for every tip (she only goes down on
+  // all fours to scamper from one spot to the next); Clippy always stands
+  let upright = false;
+  function standFor() { setUpright(helperId() === 'sallie'); }
+  function setUpright(on) {
+    upright = on;
+    if (clippyLive && window.FCSClippy && FCSClippy.stand) FCSClippy.stand(on);
   }
   const switchLabel = () => `Switch to ${HELPERS[otherId()].name} ${HELPERS[otherId()].icon}`;
 
@@ -759,11 +764,15 @@
     stage.style.left = spot.x + 'px';
     stage.style.top = spot.y + 'px';
     if (Math.hypot(spot.x - from.x, spot.y - from.y) > 24 && !reducedMotion()) {
+      // Sallie drops onto all fours to scamper over, then stands back up
+      const scamper = upright && helperId() === 'sallie';
+      if (scamper) { setUpright(false); await wait(450); }
       if (clippyLive && window.FCSClippy) {
         FCSClippy.lookToward(0, 0);
         FCSClippy.play('travel', Math.sign(spot.x - from.x));
       }
       await wait(950);
+      if (scamper) setUpright(true);
     }
     return { spot, S };
   }
@@ -1030,8 +1039,7 @@
     }
     card.remove();
     // Clippy hops over to it, then the bubble appears and he points it out.
-    // Sallie stands up on her back legs to talk to you, and goes down on all
-    // fours to show you something on the page.
+    // Sallie stands up on her back legs to talk to you.
     pointingAt = target;
     standFor(tip, target);
     const { spot, S } = await moveClippy(wrap, onScreen(target));
