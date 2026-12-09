@@ -33,7 +33,7 @@
  * or 'sallie'.
  */
 import {
-  WebGLRenderer, Scene, PerspectiveCamera, HemisphereLight, DirectionalLight,
+  Vector4, Matrix4, Quaternion, WebGLRenderer, Scene, PerspectiveCamera, HemisphereLight, DirectionalLight,
   Box3, Vector3, SRGBColorSpace, Group,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -178,50 +178,112 @@ function apply(p) {
 // sits on her head): the neck her head and shoulders turn about, and the
 // hips her tail swings from.
 const SAL = {
-  neck: [-0.42, 0.24, 0.42],
+  neck: [-0.42, 0.24, 0.55],
   hip: [-0.34, 0.18, -0.3],
-  // where she pivots to stand up: just in front of her back legs, at her belly
-  standAt: [-0.38, 0.1, -0.12],
+  // where she turns up when she stands: her hips, where her back legs join
+  standAt: [-0.3, 0.2, -0.6],
+  // each front leg (left, right): where its shoulder, elbow and foot are in
+  // the scan, and which way its upper arm and forearm should point when she
+  // stands (lying flat: -z is down her body once she is up, -y toward her belly)
+  arms: [
+    { shoulder: [-0.56, 0.2, 0.42], elbow: [-0.7, 0.15, 0.4], foot: [-0.65, 0.016, 0.66], upper: [-0.25, 1, -1], fore: [-0.1, -1, -0.6] },
+    { shoulder: [-0.27, 0.22, 0.36], elbow: [-0.1, 0.1, 0.32], foot: [-0.1, 0.017, 0.45], upper: [0.25, 1, -1], fore: [0.1, -1, -0.6] },
+  ],
+  // where her head tips forward to look ahead when she stands
+  standNeck: [-0.42, 0.3, 0.64],
   helmet: [-0.406,0.5,0.598],
 };
-// How far each move turns her: head and shoulders (radians), tail swing, and
-// her side-to-side sway as she walks (in model units)
+// How far each move turns her: head (radians), tail swing, and her
+// side-to-side sway as she walks (in model units)
 const SAL_LOOK_YAW = 0.5, SAL_LOOK_PITCH = 0.25, SAL_RAISE = 0.28, SAL_TAIL = 0.55, SAL_WAVE = 0.05;
-// Standing: how far her front swings up (radians), and how far her head tips back down to face you
-const SAL_STAND = 1.25, SAL_STAND_HEAD = 0.75;
+// Standing up like a person: her body swings up straight from her hips
+// (turning over just BEND model units there), on her back legs with her
+// tail on the ground behind for balance; her head tips forward again to
+// look ahead, and her front legs swing back to hang at her sides like arms
+const SAL_STAND = 1.4, SAL_STAND_HEAD = 1.25, SAL_STAND_BEND = 0.2;
 const SALLIE_GLSL = `
 uniform mat4 uNode; uniform mat4 uNodeInv;
 uniform float uYaw; uniform float uPitch; uniform float uTail; uniform float uWave; uniform float uPhase; uniform float uRigid;
-uniform float uStand;
+uniform float uStand; uniform float uArms; uniform float uHeadUp; uniform vec3 uStandNeck;
+uniform vec3 uShL; uniform vec3 uShR; uniform vec4 uArmL; uniform vec4 uArmR;
 uniform vec3 uNeck; uniform vec3 uHip; uniform vec3 uAnchor; uniform vec3 uStandAt;
+const float BEND = ${SAL_STAND_BEND.toFixed(3)};
 mat2 salRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
-// how much of a head turn a point takes: all of it in front of the neck
-float salFront(vec3 q) { return uRigid > 0.5 ? 1.0 : smoothstep(uNeck.z - 0.14, uNeck.z + 0.1, q.z); }
+// the middle of her body, side to side, at z (she curves a little: her
+// hips are further to her right than her shoulders)
+float salMid(float z) { return -0.41 + 0.23 * max(0.0, 0.1 - z); }
+// her back legs: well out to either side of her body, low down, behind her middle
+float salLeg(vec3 q) {
+  if (uRigid > 0.5) return 0.0;
+  return smoothstep(0.18, 0.24, abs(q.x - salMid(q.z))) * smoothstep(-0.05, -0.15, q.z) * smoothstep(0.24, 0.16, q.y);
+}
+// her front legs: out to either side of her shoulders, low down (not the
+// end of her tail, curled round on her right)
+float salArm(vec3 q) {
+  if (uRigid > 0.5) return 0.0;
+  // (anything this far forward that is down near the ground is a front
+  // foot, however close in to her body: her belly is higher than that)
+  float beside = max(smoothstep(0.15, 0.2, abs(q.x - salMid(q.z))), smoothstep(0.14, 0.1, q.y) * smoothstep(0.26, 0.32, q.z));
+  return beside * smoothstep(0.1, 0.18, q.z) * smoothstep(0.92, 0.85, q.z) * smoothstep(0.32, 0.26, q.y) * smoothstep(0.08, 0.02, q.x);
+}
+// turn v about a unit axis by angle a
+vec3 salSpin(vec3 v, vec3 ax, float a) { float c = cos(a), s = sin(a); return v * c + cross(ax, v) * s + ax * dot(ax, v) * (1.0 - c); }
+// her head, in front of her neck (not her front legs), tipping forward as she stands
+float salHead(vec3 q) { return uRigid > 0.5 ? 1.0 : smoothstep(uStandNeck.z - 0.06, uStandNeck.z + 0.08, q.z) * (1.0 - salArm(q)); }
+// how much of a head turn a point takes: all of it in front of the neck (not the arms)
+float salFront(vec3 q) { return uRigid > 0.5 ? 1.0 : smoothstep(uNeck.z - 0.1, uNeck.z + 0.08, q.z) * (1.0 - salArm(q)); }
 // how much of a tail swing: none at the hips, all of it at the tip (the
 // tail runs back from her hips and curls round to her right side)
-float salUp(vec3 q) { return uRigid > 0.5 ? 1.0 : smoothstep(uStandAt.z - 0.02, uStandAt.z + 0.22, q.z); }
 float salTail(vec3 q) {
   if (uRigid > 0.5) return 0.0;
   float back = smoothstep(uHip.z - 0.12, uHip.z - 0.45, q.z);
   float side = smoothstep(-0.25, 0.1, q.x) * smoothstep(0.3, 0.05, q.z);
   return clamp(max(back, side), 0.0, 1.0) * clamp(length(q.xz - uHip.xz) / 1.1, 0.0, 1.0);
 }
-vec3 salBend(vec3 q, vec3 w) {
-  float wf = salFront(w);
+// Standing up: her whole body, hips to helmet, turns up as one straight
+// piece through uStand radians about uStandAt (where her back legs join her
+// hips). Her back legs stay planted, so they are what pivots; her tail bends
+// just behind her hips so it stays on the ground for balance.
+// ang: how far this point turned.
+vec3 salStandUp(vec3 q, out float ang) {
+  ang = 0.0;
+  if (uStand < 0.001) return q;
+  // her back legs, and the end of her tail curled round beside her, stay
+  // where they are on the ground
+  float keep = max(salLeg(q), smoothstep(0.02, 0.08, q.x) * smoothstep(0.24, 0.16, q.y));
+  float a = uStand * smoothstep(uStandAt.z - BEND, uStandAt.z - 0.02, q.z) * (1.0 - keep);
+  if (a <= 0.0) return q;
+  float dz = q.z - uStandAt.z, dy = q.y - uStandAt.y, c = cos(a), sn = sin(a);
+  float y = uStandAt.y + dz * sn + dy * c;
+  // the bit of tail behind her hips bends down onto the ground, not into it
+  y = max(y, min(q.y, 0.02));
+  ang = a;
+  return vec3(q.x, y, uStandAt.z + dz * c - dy * sn);
+}
+vec3 salBend(vec3 q, vec3 w, out float ang) {
+  float wf = salFront(w), wa = salArm(w);
   // walking: a sideways wave down her body, bigger toward the tail
   q.x += uWave * sin(w.z * 6.0 - uPhase) * (0.35 + 0.65 * smoothstep(uNeck.z, uHip.z - 0.6, w.z)) * (1.0 - 0.7 * wf);
   vec2 h = salRot(uTail * salTail(w)) * (q.xz - uHip.xz); q.xz = uHip.xz + h;
+  // front legs swing back along her sides (each its own way: in the scan
+  // her left one reaches forward and her right one is already back a bit)
+  bool left = w.x < salMid(w.z);
+  vec3 sh = left ? uShL : uShR; vec4 turn = left ? uArmL : uArmR;
+  q = sh + salSpin(q - sh, turn.xyz, turn.w * uArms * wa);
+  float wh = salHead(w) * uHeadUp;
+  vec2 hz = salRot(-wh) * vec2(q.y - uStandNeck.y, q.z - uStandNeck.z); q.y = uStandNeck.y + hz.x; q.z = uStandNeck.z + hz.y;
   vec2 yz = salRot(-uPitch * wf) * vec2(q.y - uNeck.y, q.z - uNeck.z); q.y = uNeck.y + yz.x; q.z = uNeck.z + yz.y;
   vec2 xz = salRot(uYaw * wf) * (q.xz - uNeck.xz); q.xz = uNeck.xz + xz;
-  // standing up: everything in front of her back legs swings up about them,
-  // her back legs and tail stay on the ground to stand on
-  vec2 up = salRot(uStand * salUp(w)) * vec2(q.y - uStandAt.y, q.z - uStandAt.z); q.y = uStandAt.y + up.x; q.z = uStandAt.z + up.y;
-  return q;
+  return salStandUp(q, ang);
 }
-vec3 salTurn(vec3 n, float wf, float wu) {
-  vec2 yz = salRot(-uPitch * wf) * n.yz; n.yz = yz;
-  vec2 xz = salRot(uYaw * wf) * n.xz; n.xz = xz;
-  vec2 up = salRot(uStand * wu) * n.yz; n.yz = up;
+vec3 salTurn(vec3 n, vec3 w, float ang) {
+  float wf = salFront(w);
+  vec4 turn = w.x < salMid(w.z) ? uArmL : uArmR;
+  n = salSpin(n, turn.xyz, turn.w * uArms * salArm(w));
+  n.yz = salRot(-salHead(w) * uHeadUp) * n.yz;
+  n.yz = salRot(-uPitch * wf) * n.yz;
+  n.xz = salRot(uYaw * wf) * n.xz;
+  n.yz = salRot(ang) * n.yz;
   return n;
 }
 `;
@@ -237,24 +299,48 @@ function sallieMaterial(mesh, toModel, uniforms, rigid) {
         {
           vec3 qn = (uNode * vec4(position, 1.0)).xyz;
           vec3 wn = uRigid > 0.5 ? uAnchor : qn;
-          objectNormal = normalize(mat3(uNodeInv) * salTurn(normalize(mat3(uNode) * objectNormal), salFront(wn), salUp(wn)));
+          float angN;
+          salBend(qn, wn, angN);
+          objectNormal = normalize(mat3(uNodeInv) * salTurn(normalize(mat3(uNode) * objectNormal), wn, angN));
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
           vec3 q = (uNode * vec4(position, 1.0)).xyz;
           vec3 w = uRigid > 0.5 ? uAnchor : q;
-          transformed = (uNodeInv * vec4(salBend(q, w), 1.0)).xyz;
+          float ang;
+          transformed = (uNodeInv * vec4(salBend(q, w, ang), 1.0)).xyz;
         }`);
   };
   mat.customProgramCacheKey = () => 'sallie-bend';
   mesh.material = mat;
 }
 
+// The turn (unit axis, angle) that swings a front leg, as one piece, from
+// where it is in the scan so that its upper arm hangs down her side and
+// its forearm (still bent at the elbow) reaches forward and down
+function armTurn(a) {
+  const v = (p) => new Vector3().fromArray(p);
+  const frame = (up, fore) => {
+    const u = up.clone().normalize();
+    const f = fore.clone().sub(u.clone().multiplyScalar(fore.dot(u))).normalize();
+    return new Matrix4().makeBasis(u, f, new Vector3().crossVectors(u, f));
+  };
+  const from = frame(v(a.elbow).sub(v(a.shoulder)), v(a.foot).sub(v(a.elbow)));
+  const to = frame(v(a.upper), v(a.fore));
+  const q = new Quaternion().setFromRotationMatrix(to.multiply(from.transpose()));
+  const ang = 2 * Math.acos(Math.min(1, Math.abs(q.w))), sgn = q.w < 0 ? -1 : 1;
+  const sn = Math.sqrt(Math.max(1e-9, 1 - q.w * q.w));
+  return new Vector4(sgn * q.x / sn, sgn * q.y / sn, sgn * q.z / sn, ang);
+}
+
 function setupSallie(model) {
   const v3 = (a) => new Vector3(a[0], a[1], a[2]);
   const uniforms = {
     uYaw: { value: 0 }, uPitch: { value: 0 }, uTail: { value: 0 }, uWave: { value: 0 }, uPhase: { value: 0 }, uStand: { value: 0 },
-    uStandAt: { value: v3(SAL.standAt) },
+    uStandAt: { value: v3(SAL.standAt) }, uArms: { value: 0 },
+    uHeadUp: { value: 0 }, uStandNeck: { value: v3(SAL.standNeck) },
+    uShL: { value: v3(SAL.arms[0].shoulder) }, uShR: { value: v3(SAL.arms[1].shoulder) },
+    uArmL: { value: armTurn(SAL.arms[0]) }, uArmR: { value: armTurn(SAL.arms[1]) },
     uNeck: { value: v3(SAL.neck) }, uHip: { value: v3(SAL.hip) }, uAnchor: { value: v3(SAL.helmet) },
   };
   model.updateMatrixWorld(true);
@@ -275,9 +361,11 @@ function applySallie(p, secs) {
   state.stand += (state.standGoal - state.stand) * 0.06;
   const up = easeInOut(clamp01(state.stand));
   u.uStand.value = SAL_STAND * up;
+  u.uArms.value = up;
   // while standing, her head tips forward again to face you
   u.uYaw.value = SAL_LOOK_YAW * p.eyeYaw;
-  u.uPitch.value = SAL_RAISE * Math.min(1.2, p.brow) + SAL_LOOK_PITCH * -p.eyePitch - 0.12 * clamp01(p.lid) + SAL_STAND_HEAD * up;
+  u.uPitch.value = SAL_RAISE * Math.min(1.2, p.brow) + SAL_LOOK_PITCH * -p.eyePitch - 0.12 * clamp01(p.lid);
+  u.uHeadUp.value = SAL_STAND_HEAD * up;
   // and the view eases back to fit her in, standing taller
   const c = state.cams;
   state.camera.position.lerpVectors(c.down.pos, c.up.pos, up);
@@ -353,8 +441,8 @@ async function mount(container, who) {
   camera.position.copy(camAt(r, yaw, pit, look));
   camera.lookAt(look);
   // Sallie standing up is taller: a lower, further view that fits her in
-  const standLook = new Vector3(0, sz.y * view.lookY + sz.z * 0.06, sz.z * 0.02);
-  const cams = { down: { pos: camera.position.clone(), look: look.clone() }, up: { pos: camAt(r * 0.92, yaw + 38 * Math.PI / 180, 14 * Math.PI / 180, standLook), look: standLook } };
+  const standLook = new Vector3(0, sz.y * view.lookY + sz.z * 0.2, sz.z * -0.1);
+  const cams = { down: { pos: camera.position.clone(), look: look.clone() }, up: { pos: camAt(r * 1.12, yaw + 38 * Math.PI / 180, 14 * Math.PI / 180, standLook), look: standLook } };
 
   renderer.domElement.style.cursor = 'pointer';
   renderer.domElement.addEventListener('click', () => startMove('wiggle'));

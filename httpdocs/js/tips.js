@@ -376,7 +376,7 @@
   const AUTO_PER_VISIT = 3;
 
   const MIN_VISIBLE_PX = 4;
-  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=4';
+  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=5';
   const CC_BY = 'https://creativecommons.org/licenses/by/4.0/';
   // The two helpers a member can choose between. Their models' licence
   // (CC BY 4.0) asks for the credits shown in each tip card.
