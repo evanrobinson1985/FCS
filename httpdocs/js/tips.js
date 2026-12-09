@@ -376,7 +376,7 @@
   const AUTO_PER_VISIT = 3;
 
   const MIN_VISIBLE_PX = 4;
-  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=5';
+  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=6';
   const CC_BY = 'https://creativecommons.org/licenses/by/4.0/';
   // The two helpers a member can choose between. Their models' licence
   // (CC BY 4.0) asks for the credits shown in each tip card.
@@ -387,7 +387,7 @@
       credits: [{ what: 'Clippy 3D model', by: 'Fog', author: 'https://sketchfab.com/fog_', source: 'https://sketchfab.com/3d-models/clippy-fe8e85c14ecd4f6fa5e02ea6ac296eef' }],
     },
     sallie: {
-      name: 'Sallie', icon: '🦎', still: '/assets/sallie/sallie.png', alt: 'Sallie, the salamander helper, in a climbing helmet',
+      name: 'Sallie', icon: '🦎', still: '/assets/sallie/sallie.png?v=2', alt: 'Sallie, the salamander helper, in a climbing helmet',
       hello: 'Hi! I\'m Sallie, a salamander who loves caves as much as you do.',
       credits: [
         { what: 'Salamander 3D model ("Ensatina salamander")', by: 'Fayer Wildlife 3D', author: 'https://sketchfab.com/faerbogdan99', source: 'https://sketchfab.com/3d-models/ensatina-salamander-d7e14c7257cc47e6be2366d8b9d4d097' },

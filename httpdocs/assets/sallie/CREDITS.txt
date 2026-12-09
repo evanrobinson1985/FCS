@@ -14,7 +14,8 @@ Changes: the two models are combined into sallie.glb by
 scripts/clippy/build-sallie-model.mjs. The salamander is simplified (about
 5% of its triangles, 1024 px textures, no roughness map) so it can load on a
 web page; the helmet loses its chin straps and a small stray piece, is
-simplified, scaled down and set on her head. On this site she is animated in
+simplified, scaled down and set on her head, and gets a small caving
+headlamp (made for this site) on its front. On this site she is animated in
 the browser (js/clippy.bundle.js, built from scripts/clippy/) by bending the
 model: her head turns, her tail swishes and her body sways as she walks.
 sallie.png is a still picture rendered from it.

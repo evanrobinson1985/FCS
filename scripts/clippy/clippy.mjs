@@ -39,7 +39,7 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const MODEL_URL = '/assets/clippy/clippy.glb';
-const SALLIE_URL = '/assets/sallie/sallie.glb?v=1';
+const SALLIE_URL = '/assets/sallie/sallie.glb?v=2';
 const BONES = {
   lidR: 'eyelid_upperR_18', lidL: 'eyelid_upperL_31',
   eyeR: 'eyeR_20', eyeL: 'eyeL_33',

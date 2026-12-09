@@ -23,6 +23,9 @@ if (!salPath || !helmPath) { console.error('usage: node build-sallie-model.mjs <
 // how far back from the snout its centre is (1 = the back of her head; a
 // bit more is just short of her shoulder blades), and how far down it sits
 const HELMET = { widthOfHead: 0.8, backFromSnout: 0.62, sink: 0.25, tiltDeg: -4 };
+// The headlamp on its front: how high up the helmet (0 bottom, 1 top), and
+// its radius and length (times the helmet's width)
+const HELMET_LAMP = { height: 0.52, radius: 0.2, depth: 0.2 };
 const TRIANGLE_RATIO = 0.05;
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
@@ -111,6 +114,63 @@ for (const m of helm.getRoot().listMeshes()) for (const p of m.listPrimitives())
     a.setArray(arr);
   }
   for (const sem of p.listSemantics()) if (!['POSITION', 'NORMAL', 'TEXCOORD_0'].includes(sem)) p.setAttribute(sem, null);
+}
+
+// ---- a caving headlamp on the front of the helmet ----
+// A short round lamp body with a glowing lens, pointing the way she faces
+// (+z, tipped down with the brim), its back sunk a little into the shell.
+{
+  const hpts = positions(helm);
+  const helmWm = helmW * s;
+  const midY = at[1] + helmH * HELMET_LAMP.height;
+  const front = hpts.filter((p) => Math.abs(p[0] - at[0]) < helmWm * 0.08 && Math.abs(p[1] - midY) < helmH * 0.08);
+  const fz = Math.max(...front.map((p) => p[2]));
+  const R = helmWm * HELMET_LAMP.radius, D = helmWm * HELMET_LAMP.depth;
+  const dir = [0, -st, ct];                     // forward, tipped like the brim
+  const up = [0, ct, st];                       // across the lens, up
+  const base = [at[0], midY, fz - D * 0.45];    // the back of the lamp, inside the shell
+  const buf = helm.getRoot().listBuffers()[0];
+  const mat = (name, color, emissive, rough) => helm.createMaterial(name).setBaseColorFactor([...color, 1])
+    .setEmissiveFactor(emissive).setMetallicFactor(0).setRoughnessFactor(rough);
+  const add = (name, material, pos, nrm, idx) => {
+    const prim = helm.createPrimitive().setMaterial(material)
+      .setAttribute('POSITION', helm.createAccessor().setType('VEC3').setArray(new Float32Array(pos)).setBuffer(buf))
+      .setAttribute('NORMAL', helm.createAccessor().setType('VEC3').setArray(new Float32Array(nrm)).setBuffer(buf))
+      .setIndices(helm.createAccessor().setType('SCALAR').setArray(new Uint16Array(idx)).setBuffer(buf));
+    const node = helm.createNode(name).setMesh(helm.createMesh(name).addPrimitive(prim));
+    helm.getRoot().listScenes()[0].addChild(node);
+  };
+  // a point on the ring of radius r, a distance d along the lamp
+  const N = 28;
+  const at3 = (d, r, a) => [0, 1, 2].map((k) => base[k] + dir[k] * d + r * (Math.cos(a) * [1, 0, 0][k] + Math.sin(a) * up[k]));
+  const out3 = (a) => [0, 1, 2].map((k) => Math.cos(a) * [1, 0, 0][k] + Math.sin(a) * up[k]);
+  // the body: a tube, slightly wider at the front, with a rim round the lens
+  {
+    const pos = [], nrm = [], idx = [];
+    const rings = [[0, R * 0.85], [D * 0.85, R], [D, R], [D, R * 0.8]];
+    rings.forEach(([d, r], j) => {
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        pos.push(...at3(d, r, a));
+        nrm.push(...(j === 3 ? dir : out3(a)));
+      }
+    });
+    for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < N; i++) {
+      const a = j * N + i, b = j * N + (i + 1) % N, c = (j + 1) * N + i, e = (j + 1) * N + (i + 1) % N;
+      idx.push(a, c, b, b, c, e);
+    }
+    add('lamp', mat('lamp_body', [0.12, 0.12, 0.13], [0, 0, 0], 0.45), pos, nrm, idx);
+  }
+  // the lens: a slightly domed disc that glows warm white
+  {
+    const pos = [...at3(D * 1.04, 0, 0)], nrm = [...dir], idx = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      pos.push(...at3(D * 0.99, R * 0.8, a)); nrm.push(...dir);
+      idx.push(0, 1 + i, 1 + (i + 1) % N);
+    }
+    add('lamp_lens', mat('lamp_lens', [1, 0.97, 0.85], [1, 0.93, 0.7], 0.2), pos, nrm, idx);
+  }
 }
 for (const n of helm.getRoot().listNodes()) if (n.getMesh()) { n.setName('sallie_helmet_' + n.getName()); }
 
