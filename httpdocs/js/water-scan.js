@@ -1176,8 +1176,9 @@
         areasLayer.addLayer(poly);
       }
       for (const l of results.lines) {
-        const ditch = l.ftype === 336;
-        const pl = L.polyline(l.latlngs, { renderer, color: ditch ? '#0891b2' : lineColor, weight: l.ftype === 558 ? 1.5 : 2.5, opacity: 0.9, dashArray: l.flow === 'intermittent' || l.flow === 'ephemeral' ? '6 4' : null });
+        const ditch = l.ftype === 336, under = l.ftype === 420 || l.ftype === 428;
+        const pl = L.polyline(l.latlngs, { renderer, color: under ? '#6d28d9' : ditch ? '#0891b2' : lineColor, weight: l.ftype === 558 ? 1.5 : 2.5, opacity: 0.9,
+          dashArray: under ? '2 5' : l.flow === 'intermittent' || l.flow === 'ephemeral' ? '6 4' : null });
         pl.bindPopup(() => nhdLinePopup(l));
         linesLayer.addLayer(pl);
       }
@@ -1261,7 +1262,7 @@
         const sw = el('span', `display:inline-block;width:9px;height:9px;border-radius:50%;background:${VERDICT[k].color};margin:0 4px 0 0;vertical-align:middle;`);
         key.appendChild(sw); key.appendChild(document.createTextNode(VERDICT[k].label + '   '));
       }
-      key.appendChild(el('div', null, 'Dashed lines: intermittent streams. The National Map is drawn at 1:24,000 scale, so a mapped stream end can be off by 10-40 m; the LiDAR check looks within 80 ft of it. Check on the ground or the imagery.'));
+      key.appendChild(el('div', null, 'Dashed lines: intermittent streams. Dotted purple lines: where the National Map carries a stream on underground (its route underground is only approximate). The National Map is drawn at 1:24,000 scale, so a mapped stream end can be off by 10-40 m; the LiDAR check looks within 80 ft of it. Check on the ground or the imagery.'));
       ui.body.appendChild(key);
       const list = el('div');
       if (points.length) list.appendChild(el('div', 'font-weight:700;margin-top:4px;', 'Where streams end (likely sinks first)'));
