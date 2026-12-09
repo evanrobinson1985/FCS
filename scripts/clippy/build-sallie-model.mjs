@@ -22,7 +22,7 @@ if (!salPath || !helmPath) { console.error('usage: node build-sallie-model.mjs <
 // How the helmet sits: its width across her head (times the head's width),
 // how far back from the snout its centre is (1 = the back of her head; a
 // bit more is just short of her shoulder blades), and how far down it sits
-const HELMET = { widthOfHead: 0.8, backFromSnout: 0.62, sink: 0.25, tiltDeg: -4 };
+const HELMET = { widthOfHead: 0.8, backFromSnout: 0.62, sink: 0.25, tiltDeg: -14 };
 // The headlamp on its front: how high up the helmet (0 bottom, 1 top), and
 // its radius and length (times the helmet's width)
 const HELMET_LAMP = { height: 0.52, radius: 0.2, depth: 0.2 };
