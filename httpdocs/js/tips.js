@@ -19,7 +19,8 @@
  *
  * Or by Sallie, a salamander in a climbing helmet, if the member picks her
  * (from the tip card or the ⚙️ menu; saved on the account with the tips).
- * She gives the very same tips; {name}, {icon} and the like in a tip's text
+ * She gives the very same tips, standing up on her back legs for the ones
+ * that talk to you and on all fours for the ones that point something out; {name}, {icon} and the like in a tip's text
  * become the helper's own. Her models are credited in the bubble too (see
  * httpdocs/assets/sallie/CREDITS.txt).
  *
@@ -375,7 +376,7 @@
   const AUTO_PER_VISIT = 3;
 
   const MIN_VISIBLE_PX = 4;
-  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=3';
+  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=4';
   const CC_BY = 'https://creativecommons.org/licenses/by/4.0/';
   // The two helpers a member can choose between. Their models' licence
   // (CC BY 4.0) asks for the credits shown in each tip card.
@@ -575,7 +576,11 @@
       const sw = card.querySelector('.fcs-tip-switch');
       if (sw) sw.textContent = switchLabel();
     }
+    if (showing) standFor(showing, pointingAt);
     if (pointingAt) lookAt(...Object.values(await moveClippy(wrap, onScreen(pointingAt))), onScreen(pointingAt));
+  }
+  function standFor(tip, target) {
+    if (clippyLive && window.FCSClippy && FCSClippy.stand) FCSClippy.stand(helperId() === 'sallie' && !target);
   }
   const switchLabel = () => `Switch to ${HELPERS[otherId()].name} ${HELPERS[otherId()].icon}`;
 
@@ -1024,8 +1029,11 @@
       }
     }
     card.remove();
-    // Clippy hops over to it, then the bubble appears and he points it out
+    // Clippy hops over to it, then the bubble appears and he points it out.
+    // Sallie stands up on her back legs to talk to you, and goes down on all
+    // fours to show you something on the page.
     pointingAt = target;
+    standFor(tip, target);
     const { spot, S } = await moveClippy(wrap, onScreen(target));
     if (showing !== tip || !wrap.isConnected) return;
     const r = onScreen(target);

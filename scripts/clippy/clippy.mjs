@@ -25,7 +25,7 @@
  * are CC BY 4.0, credited in the tip card (see assets/sallie/CREDITS.txt).
  *
  * window.FCSClippy = { mount(container, who) -> Promise<boolean>, play(name, arg),
- *   lookToward(dx, dy), leave() -> Promise, unmount() }. tips.js moves the
+ *   lookToward(dx, dy), stand(on), leave() -> Promise, unmount() }. tips.js moves the
  * canvas around the page; play('travel', dir) makes the trip look like a hop
  * (dir -1 left, 1 right) and lookToward() turns the eyes and a lean toward
  * the feature a tip is about (dx, dy: -1..1, screen directions; 0, 0 = ahead). mount() resolves false if WebGL or the model isn't available;
@@ -180,20 +180,26 @@ function apply(p) {
 const SAL = {
   neck: [-0.42, 0.24, 0.42],
   hip: [-0.34, 0.18, -0.3],
+  // where she pivots to stand up: just in front of her back legs, at her belly
+  standAt: [-0.38, 0.1, -0.12],
   helmet: [-0.406,0.5,0.598],
 };
 // How far each move turns her: head and shoulders (radians), tail swing, and
 // her side-to-side sway as she walks (in model units)
 const SAL_LOOK_YAW = 0.5, SAL_LOOK_PITCH = 0.25, SAL_RAISE = 0.28, SAL_TAIL = 0.55, SAL_WAVE = 0.05;
+// Standing: how far her front swings up (radians), and how far her head tips back down to face you
+const SAL_STAND = 1.25, SAL_STAND_HEAD = 0.75;
 const SALLIE_GLSL = `
 uniform mat4 uNode; uniform mat4 uNodeInv;
 uniform float uYaw; uniform float uPitch; uniform float uTail; uniform float uWave; uniform float uPhase; uniform float uRigid;
-uniform vec3 uNeck; uniform vec3 uHip; uniform vec3 uAnchor;
+uniform float uStand;
+uniform vec3 uNeck; uniform vec3 uHip; uniform vec3 uAnchor; uniform vec3 uStandAt;
 mat2 salRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 // how much of a head turn a point takes: all of it in front of the neck
 float salFront(vec3 q) { return uRigid > 0.5 ? 1.0 : smoothstep(uNeck.z - 0.14, uNeck.z + 0.1, q.z); }
 // how much of a tail swing: none at the hips, all of it at the tip (the
 // tail runs back from her hips and curls round to her right side)
+float salUp(vec3 q) { return uRigid > 0.5 ? 1.0 : smoothstep(uStandAt.z - 0.02, uStandAt.z + 0.22, q.z); }
 float salTail(vec3 q) {
   if (uRigid > 0.5) return 0.0;
   float back = smoothstep(uHip.z - 0.12, uHip.z - 0.45, q.z);
@@ -207,11 +213,15 @@ vec3 salBend(vec3 q, vec3 w) {
   vec2 h = salRot(uTail * salTail(w)) * (q.xz - uHip.xz); q.xz = uHip.xz + h;
   vec2 yz = salRot(-uPitch * wf) * vec2(q.y - uNeck.y, q.z - uNeck.z); q.y = uNeck.y + yz.x; q.z = uNeck.z + yz.y;
   vec2 xz = salRot(uYaw * wf) * (q.xz - uNeck.xz); q.xz = uNeck.xz + xz;
+  // standing up: everything in front of her back legs swings up about them,
+  // her back legs and tail stay on the ground to stand on
+  vec2 up = salRot(uStand * salUp(w)) * vec2(q.y - uStandAt.y, q.z - uStandAt.z); q.y = uStandAt.y + up.x; q.z = uStandAt.z + up.y;
   return q;
 }
-vec3 salTurn(vec3 n, float wf) {
+vec3 salTurn(vec3 n, float wf, float wu) {
   vec2 yz = salRot(-uPitch * wf) * n.yz; n.yz = yz;
   vec2 xz = salRot(uYaw * wf) * n.xz; n.xz = xz;
+  vec2 up = salRot(uStand * wu) * n.yz; n.yz = up;
   return n;
 }
 `;
@@ -227,7 +237,7 @@ function sallieMaterial(mesh, toModel, uniforms, rigid) {
         {
           vec3 qn = (uNode * vec4(position, 1.0)).xyz;
           vec3 wn = uRigid > 0.5 ? uAnchor : qn;
-          objectNormal = normalize(mat3(uNodeInv) * salTurn(normalize(mat3(uNode) * objectNormal), salFront(wn)));
+          objectNormal = normalize(mat3(uNodeInv) * salTurn(normalize(mat3(uNode) * objectNormal), salFront(wn), salUp(wn)));
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
@@ -243,7 +253,8 @@ function sallieMaterial(mesh, toModel, uniforms, rigid) {
 function setupSallie(model) {
   const v3 = (a) => new Vector3(a[0], a[1], a[2]);
   const uniforms = {
-    uYaw: { value: 0 }, uPitch: { value: 0 }, uTail: { value: 0 }, uWave: { value: 0 }, uPhase: { value: 0 },
+    uYaw: { value: 0 }, uPitch: { value: 0 }, uTail: { value: 0 }, uWave: { value: 0 }, uPhase: { value: 0 }, uStand: { value: 0 },
+    uStandAt: { value: v3(SAL.standAt) },
     uNeck: { value: v3(SAL.neck) }, uHip: { value: v3(SAL.hip) }, uAnchor: { value: v3(SAL.helmet) },
   };
   model.updateMatrixWorld(true);
@@ -260,8 +271,18 @@ function setupSallie(model) {
 function applySallie(p, secs) {
   const { holder, base, uniforms: u } = state;
   // a blink is a little dip of the head; raised eyebrows lift her head and shoulders
+  // standing up or dropping back down on all fours, eased so it's a smooth move
+  state.stand += (state.standGoal - state.stand) * 0.06;
+  const up = easeInOut(clamp01(state.stand));
+  u.uStand.value = SAL_STAND * up;
+  // while standing, her head tips forward again to face you
   u.uYaw.value = SAL_LOOK_YAW * p.eyeYaw;
-  u.uPitch.value = SAL_RAISE * Math.min(1.2, p.brow) + SAL_LOOK_PITCH * -p.eyePitch - 0.12 * clamp01(p.lid);
+  u.uPitch.value = SAL_RAISE * Math.min(1.2, p.brow) + SAL_LOOK_PITCH * -p.eyePitch - 0.12 * clamp01(p.lid) + SAL_STAND_HEAD * up;
+  // and the view eases back to fit her in, standing taller
+  const c = state.cams;
+  state.camera.position.lerpVectors(c.down.pos, c.up.pos, up);
+  state.lookAt.lerpVectors(c.down.look, c.up.look, up);
+  state.camera.lookAt(state.lookAt);
   u.uTail.value = SAL_TAIL * p.tail + 0.06 * Math.sin(secs * 0.9);
   u.uWave.value = SAL_WAVE * Math.min(1, p.walk);
   u.uPhase.value = secs * 9;
@@ -328,13 +349,17 @@ async function mount(container, who) {
   const r = Math.max(sz.x, sz.y, sz.z) * view.dist;
   const yaw = view.yaw * Math.PI / 180, pit = view.pitch * Math.PI / 180;
   const look = new Vector3(0, sz.y * view.lookY, sz.z * view.lookZ);
-  camera.position.set(r * Math.sin(yaw) * Math.cos(pit), look.y + r * Math.sin(pit), r * Math.cos(yaw) * Math.cos(pit));
+  const camAt = (rr, yw, pt, lk) => new Vector3(lk.x + rr * Math.sin(yw) * Math.cos(pt), lk.y + rr * Math.sin(pt), lk.z + rr * Math.cos(yw) * Math.cos(pt));
+  camera.position.copy(camAt(r, yaw, pit, look));
   camera.lookAt(look);
+  // Sallie standing up is taller: a lower, further view that fits her in
+  const standLook = new Vector3(0, sz.y * view.lookY + sz.z * 0.06, sz.z * 0.02);
+  const cams = { down: { pos: camera.position.clone(), look: look.clone() }, up: { pos: camAt(r * 0.92, yaw + 38 * Math.PI / 180, 14 * Math.PI / 180, standLook), look: standLook } };
 
   renderer.domElement.style.cursor = 'pointer';
   renderer.domElement.addEventListener('click', () => startMove('wiggle'));
 
-  state = { who, uniforms, renderer, scene, camera, holder, bones, moves: [], look: { x: 0, y: 0 }, lookGoal: { x: 0, y: 0 }, nextIdle: performance.now() + 2500, base: { lift: who === 'sallie' ? sz.y * 0.12 : sz.y * 0.25 }, model, gone: false };
+  state = { who, uniforms, renderer, scene, camera, cams, lookAt: look.clone(), stand: 0, standGoal: 0, holder, bones, moves: [], look: { x: 0, y: 0 }, lookGoal: { x: 0, y: 0 }, nextIdle: performance.now() + 2500, base: { lift: who === 'sallie' ? sz.y * 0.12 : sz.y * 0.25 }, model, gone: false };
   startMove('enter');
   setTimeout(() => startMove('blink'), 1200);
   state.raf = requestAnimationFrame(frame);
@@ -342,6 +367,9 @@ async function mount(container, who) {
 }
 
 function play(name, arg) { if (state) { state.gone = false; startMove(name, arg); } }
+
+// Sallie stands up on her back legs (true) or drops back on all fours (false)
+function stand(on) { if (state) state.standGoal = on ? 1 : 0; }
 
 function lookToward(dx, dy) {
   if (!state) return;
@@ -367,4 +395,4 @@ function unmount() {
   state = null;
 }
 
-window.FCSClippy = { mount, play, lookToward, leave, unmount };
+window.FCSClippy = { mount, play, lookToward, stand, leave, unmount };
