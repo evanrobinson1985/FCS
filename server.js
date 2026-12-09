@@ -9621,9 +9621,6 @@ app.post("/api/map-preferences", authenticateToken, express.json(), (req, res) =
     }
     if (typeof prefs.waypointsHeatmap === "boolean") sanitized.waypointsHeatmap = prefs.waypointsHeatmap;
     if (typeof prefs.reportedSinkholes === "boolean") sanitized.reportedSinkholes = prefs.reportedSinkholes;
-    if (typeof prefs.reportedSinkholeSize === "number" && prefs.reportedSinkholeSize >= 2 && prefs.reportedSinkholeSize <= 14) {
-      sanitized.reportedSinkholeSize = prefs.reportedSinkholeSize;
-    }
     if (isPercent(prefs.heatmapOpacity)) sanitized.heatmapOpacity = prefs.heatmapOpacity;
     if (["classic", "vivid"].includes(prefs.heatmapGradient)) sanitized.heatmapGradient = prefs.heatmapGradient;
     if (typeof prefs.contourInterval === "number" && prefs.contourInterval >= 0 && prefs.contourInterval <= 21) {

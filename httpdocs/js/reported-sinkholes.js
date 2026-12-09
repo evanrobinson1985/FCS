@@ -183,13 +183,14 @@
       : shown.toLocaleString() + ' reports, ' + confirmed + ' confirmed');
   }
 
-  // dot size, from the "Marker Size" slider (confirmed sinkholes a little bigger)
+  // dot size, from the cave markers' "Marker Size" slider: three quarters of a cave marker
+  // (confirmed sinkholes a little bigger)
   let dotSize = 5;
   const radiusFor = (r) => (r.verified === 'Y' ? dotSize + 1.5 : dotSize);
   function setSize(value) {
     const v = Number(value);
     if (!isFinite(v)) return;
-    dotSize = Math.max(2, Math.min(16, v));
+    dotSize = Math.max(2, v * 0.75);
     if (layer) layer.eachLayer((m) => { if (m._report && m.setRadius) m.setRadius(radiusFor(m._report)); });
   }
 
@@ -220,12 +221,10 @@
       box.addEventListener('change', () => setOn(box.checked));
       if (box.checked) setOn(true);
     }
-    const slider = document.getElementById('reported-sinkholes-size');
-    const sliderVal = document.getElementById('reported-sinkholes-size-value');
+    const slider = document.getElementById('waypoint-size');   // shared with the cave markers
     if (slider) {
-      const apply = () => { setSize(slider.value); if (sliderVal) sliderVal.textContent = slider.value; };
-      apply();
-      slider.addEventListener('input', apply);
+      setSize(slider.value);
+      slider.addEventListener('input', () => setSize(slider.value));
     }
     if (only) {
       confirmedOnly = only.checked;

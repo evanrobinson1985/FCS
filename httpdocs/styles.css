@@ -939,8 +939,6 @@ input[type="file"] {
     .mc-wide .mc-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; padding: 4px 0 8px; }
     .mc-wide .mc-item .mc-name, .mc-wide .mc-setting, .mc-wide .mc-key { margin: 0; }
     .rs-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 4px; }
-    .rs-size { display: inline-flex; align-items: center; gap: 6px; }
-    .rs-size .slider { width: 120px; }
     .reported-sinkhole-note { font-size: 11px; color: #64748b; font-style: italic; }
     .reported-sinkhole-source { font-size: 11px; color: #64748b; margin-top: 6px; border-top: 1px solid #e2e8f0; padding-top: 4px; }
     .reported-sinkhole-notes { margin: 6px 0 4px; padding: 6px 8px; background: #f8fafc; border-left: 3px solid #94a3b8; border-radius: 4px; max-height: 160px; overflow-y: auto; }
