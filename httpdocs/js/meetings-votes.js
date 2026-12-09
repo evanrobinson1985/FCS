@@ -389,6 +389,7 @@
     const notify = inp('checkbox');
     nl.appendChild(notify); nl.appendChild(document.createTextNode(' Email all active members about this meeting'));
     f.appendChild(nl);
+    f.appendChild(el('p', 'hint', 'Either way, every member gets a reminder email the day before (from 9 AM Florida time).'));
     const acts = el('div', 'civic-actions');
     const go = el('button', 'primary', 'Announce meeting');
     go.type = 'submit';

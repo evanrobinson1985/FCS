@@ -2432,12 +2432,11 @@ app.get("/api/meetings", authenticateToken, (req, res) => {
 });
 
 function meetingEmail(m, req, heading) {
-  const v = votes.meetingView(m, { manager: true });
   return `${heading}\n\n${m.title}\n\nWhen: ${fmtWhen(m.startsAt)}, about ${m.durationMinutes} minutes\n` +
     (m.location ? `Where: ${m.location}\n` : "") +
     (m.video !== "none" ? "Video: a \"Join video meeting\" button appears on the Meetings tab 15 minutes before the start.\n" : "") +
     (m.details ? `\n${m.details}\n` : "") +
-    `\nDetails and a calendar file are on the Meetings tab: ${siteOrigin(req)}/portal` + (v ? "" : "");
+    `\nDetails and a calendar file are on the Meetings tab: ${siteOrigin(req)}/portal`;
 }
 
 app.post("/api/meetings", authenticateToken, requireRole("webmaster"), express.json(), (req, res) => {
@@ -2465,6 +2464,7 @@ app.patch("/api/meetings/:id", authenticateToken, requireRole("webmaster"), expr
     const c = votes.cleanMeeting(b, { existing: m });
     if (c.error) return res.status(400).json({ error: c.error });
     Object.assign(m, c.value);
+    if (m.dayBeforeReminderFor && m.dayBeforeReminderFor !== m.startsAt) delete m.dayBeforeReminderFor;
   }
   m.updated = new Date().toISOString();
   m.updatedBy = req.user.username;
@@ -2538,6 +2538,37 @@ app.post("/api/civic/notices/ack", authenticateToken, express.json(), (req, res)
   saveUsers(users, { backup: false });
   res.json({ success: true });
 });
+
+// The day before a meeting, every active member gets a reminder email.
+// Checked hourly; sent once per meeting, from 9 AM Eastern (Florida time)
+// on the day before. Moving the meeting to another day sends it again.
+const easternDay = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t));
+const easternHour = (t) => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(t)));
+async function runMeetingReminders(now = Date.now()) {
+  if (easternHour(now) < 9) return { sent: 0, meetings: 0 };
+  const tomorrow = easternDay(now + 24 * 3600000); // from 9 AM, a day on is always tomorrow, even across a clock change
+  const list = loadMeetings();
+  const due = list.filter((m) => !m.cancelled && !m.dayBeforeReminderFor && easternDay(m.startsAt) === tomorrow && Date.parse(m.startsAt) > now);
+  if (!due.length) return { sent: 0, meetings: 0 };
+  // mark first, so a crash halfway can't send everyone a second copy
+  for (const m of due) m.dayBeforeReminderFor = m.startsAt;
+  saveMeetings(list);
+  const people = loadUsers().filter((u) => u.status === "active" && u.email);
+  let sent = 0;
+  for (const m of due) {
+    const text = meetingEmail(m, null, "Reminder: this meeting is tomorrow.");
+    for (const u of people) {
+      try { await sendUserEmail(u, { subject: `Florida Cave and Karst Survey - Tomorrow: ${m.title}`, text }); sent++; }
+      catch (err) { console.error(`Failed to send a meeting reminder to ${u.username}:`, err.message); }
+    }
+  }
+  return { sent, meetings: due.length };
+}
+if (process.env.NODE_ENV !== "test") {
+  setTimeout(() => runMeetingReminders().catch((e) => console.error("Meeting reminders failed:", e)), 90 * 1000).unref();
+  setInterval(() => runMeetingReminders().catch((e) => console.error("Meeting reminders failed:", e)), 60 * 60 * 1000).unref();
+}
+app.runMeetingReminders = runMeetingReminders; // for the test suite
 
 // "Add to calendar": a standard .ics file for one meeting
 app.get("/api/meetings/:id/calendar.ics", authenticateToken, (req, res) => {

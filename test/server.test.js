@@ -6153,3 +6153,24 @@ describe("vote and meeting announcements", () => {
     await request(app).delete(`/api/votes/${v.id}`).set(webmaster);
   });
 });
+
+describe("meeting reminder emails", () => {
+  test("sent once, the day before, from 9 AM Eastern; again if the meeting moves", async () => {
+    const webmaster = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const start = "2030-03-12T23:00:00Z"; // 7 PM Eastern on March 12
+    const m = (await request(app).post("/api/meetings").set(webmaster).send({ title: "Reminder test", startsAt: start, location: "Ocala" })).body.meeting;
+    const file = path.join(process.env.DATA_DIR, "meetings.json");
+    const flag = () => JSON.parse(fs.readFileSync(file, "utf8")).find((x) => x.id === m.id).dayBeforeReminderFor;
+    assert.equal((await app.runMeetingReminders(Date.parse("2030-03-11T12:00:00Z"))).meetings, 0, "7 AM Eastern: too early"); // EDT from Mar 10
+    assert.equal((await app.runMeetingReminders(Date.parse("2030-03-10T18:00:00Z"))).meetings, 0, "two days before");
+    const r = await app.runMeetingReminders(Date.parse("2030-03-11T14:00:00Z"));
+    assert.equal(r.meetings, 1);
+    assert.ok(r.sent > 0);
+    assert.equal(flag(), new Date(start).toISOString());
+    assert.equal((await app.runMeetingReminders(Date.parse("2030-03-11T20:00:00Z"))).meetings, 0, "only once");
+    await request(app).patch(`/api/meetings/${m.id}`).set(webmaster).send({ startsAt: "2030-03-14T23:00:00Z" });
+    assert.equal(flag(), undefined);
+    assert.equal((await app.runMeetingReminders(Date.parse("2030-03-13T14:00:00Z"))).meetings, 1);
+    await request(app).delete(`/api/meetings/${m.id}`).set(webmaster);
+  });
+});

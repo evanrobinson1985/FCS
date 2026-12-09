@@ -361,7 +361,7 @@
     { id: 'meet-calendar', tab: 'meetings-tab', needsTarget: true, target: '#meetings-root .civic-ics', title: 'Add it to your calendar',
       text: 'Tap Add to calendar to save the meeting to your phone or computer\'s calendar, so you get a reminder.' },
     { id: 'meet-announce', tab: 'meetings-tab', staff: true, needsTarget: true, target: '#meetings-root details.civic-form', title: 'Announcing a meeting',
-      text: 'Open "Announce a meeting": set the time, length and place. For video, let the site make a private Jitsi room, or paste a Zoom, Google Meet or Teams link. Tick the email box to tell every member.' },
+      text: 'Open "Announce a meeting": set the time, length and place. For video, let the site make a private Jitsi room, or paste a Zoom, Google Meet or Teams link. Tick the email box to tell every member now; everyone gets a reminder email the day before either way.' },
     { id: 'meet-host', tab: 'meetings-tab', staff: true, title: 'Hosting on Jitsi',
       text: 'Whoever opens a Jitsi room first may need to sign in with Google or GitHub to start it; everyone else just joins. Need a recording or transcript? Use your own Zoom or Google Meet link, and tell everyone it\'s being recorded.' },
 
