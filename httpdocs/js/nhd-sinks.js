@@ -240,7 +240,7 @@
         }
       } else how = 'flow';
       if (!inArea(end, 20)) return;                       // runs on out of the area
-      const base = { lineId: line.id, nhdId: f.id, name: f.name, kind: line.kind, flow: line.flow, lat: end[1], lng: end[0], how, other };
+      const base = { lineId: line.id, nhdId: f.id, name: f.name, kind: f.ftype === 558 ? 'stream or river' : line.kind, flow: line.flow, lat: end[1], lng: end[0], how, other };
       // the National Map itself carries it on underground (an "underground conduit": a river sink)
       if (touchesOther(end, li, 5, (o) => o.ftype === 420)) { points.push(Object.assign(base, { conduit: true })); return; }
       if (f.ftype === 558) return;   // a path through a lake or wide river: ends in water
