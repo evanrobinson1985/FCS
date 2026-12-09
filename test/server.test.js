@@ -2596,6 +2596,15 @@ describe("website management: site status, banner, and maintenance mode", () => 
       const res = await request(app).get("/api/map-preferences").set("Authorization", `Bearer ${token}`);
       assert.equal(res.body.reportedSinkholes ?? res.body.preferences?.reportedSinkholes, true);
     });
+
+    test("the dot size is saved with the map preferences, within its range", async () => {
+      const token = await login("member1", MEMBER_PASSWORD);
+      const get = async () => { const r = await request(app).get("/api/map-preferences").set("Authorization", `Bearer ${token}`); return r.body.reportedSinkholeSize ?? r.body.preferences?.reportedSinkholeSize; };
+      await request(app).post("/api/map-preferences").set("Authorization", `Bearer ${token}`).send({ reportedSinkholeSize: 9 });
+      assert.equal(await get(), 9);
+      await request(app).post("/api/map-preferences").set("Authorization", `Bearer ${token}`).send({ reportedSinkholeSize: 400 });
+      assert.notEqual(await get(), 400);
+    });
   });
 
   describe("Map Georeferencer login check", () => {

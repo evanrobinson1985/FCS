@@ -873,7 +873,8 @@
     try { const s = localStorage.getItem('waterscan-source'); if (s === 'nhd' || s === 'saved') source = NHD ? s : 'lidar'; } catch (_) { /* ignore */ }
     const pointsLayer = L.layerGroup();
     let menu = null, panel = null, cancelDraw = null, abort = null, boxLayer = null, results = null;
-    const renderer = L.canvas({ padding: 0.3 });
+    // shared with Sink Scan and the reported sinkholes layer (see sinkhole-scan.js)
+    const renderer = (window.FCSMapCanvas || (window.FCSMapCanvas = L.canvas({ padding: 0.5 })));
     const linesLayer = L.layerGroup(), areasLayer = L.layerGroup();
 
     if (!document.getElementById('waterscan-style')) {

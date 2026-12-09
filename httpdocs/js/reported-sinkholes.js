@@ -149,7 +149,8 @@
   function draw() {
     const map = getMap();
     if (!map || !reports || typeof L === 'undefined') return;
-    if (!renderer) renderer = L.canvas({ padding: 0.5 });
+    // shared with Sink Scan and Water Scan, so their results can't cover these and swallow the clicks
+    if (!renderer) renderer = (window.FCSMapCanvas || (window.FCSMapCanvas = L.canvas({ padding: 0.5 })));
     if (!layer) layer = L.layerGroup();
     layer.clearLayers();
     let shown = 0;
@@ -162,7 +163,7 @@
       const color = COLORS[r.verified] || COLORS.U;
       const m = L.circleMarker([r.lat, r.lng], {
         renderer,
-        radius: r.verified === 'Y' ? 6 : 4.5,
+        radius: radiusFor(r),
         color: r.verified === 'Y' ? '#ffffff' : color,
         weight: r.verified === 'Y' ? 1.5 : 1,
         dashArray: r.precise ? null : '2 3',
@@ -171,6 +172,7 @@
         opacity: r.precise ? 1 : 0.6,
       });
       m.bindPopup(() => popupFor(r), { maxWidth: 280 });
+      m._report = r;
       layer.addLayer(m);
       shown++;
     }
@@ -179,6 +181,16 @@
     if (on) setStatus(confirmedOnly
       ? shown + ' confirmed sinkholes'
       : shown.toLocaleString() + ' reports, ' + confirmed + ' confirmed');
+  }
+
+  // dot size, from the "Marker Size" slider (confirmed sinkholes a little bigger)
+  let dotSize = 5;
+  const radiusFor = (r) => (r.verified === 'Y' ? dotSize + 1.5 : dotSize);
+  function setSize(value) {
+    const v = Number(value);
+    if (!isFinite(v)) return;
+    dotSize = Math.max(2, Math.min(16, v));
+    if (layer) layer.eachLayer((m) => { if (m._report && m.setRadius) m.setRadius(radiusFor(m._report)); });
   }
 
   function setOn(value) {
@@ -208,11 +220,18 @@
       box.addEventListener('change', () => setOn(box.checked));
       if (box.checked) setOn(true);
     }
+    const slider = document.getElementById('reported-sinkholes-size');
+    const sliderVal = document.getElementById('reported-sinkholes-size-value');
+    if (slider) {
+      const apply = () => { setSize(slider.value); if (sliderVal) sliderVal.textContent = slider.value; };
+      apply();
+      slider.addEventListener('input', apply);
+    }
     if (only) {
       confirmedOnly = only.checked;
       only.addEventListener('change', () => { confirmedOnly = only.checked; if (reports) draw(); });
     }
   }
 
-  window.ReportedSinkholes = { init, setOn, load, popupFor, size, COLORS, LABELS, SOURCE };
+  window.ReportedSinkholes = { init, setOn, setSize, load, popupFor, size, COLORS, LABELS, SOURCE };
 })();

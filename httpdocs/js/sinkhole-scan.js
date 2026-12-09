@@ -821,7 +821,9 @@
     function hideMenu() { if (menu) menu.style.display = 'none'; }
 
     let outlines = null;   // depression shapes on the map (vector, so any size of area works)
-    const renderer = L.canvas({ padding: 0.3 });
+    // One canvas shared by every canvas-drawn map layer (Sink Scan, Water Scan, reported
+    // sinkholes): with a canvas each, the top one would catch every click and hide the others' popups
+    const renderer = (window.FCSMapCanvas || (window.FCSMapCanvas = L.canvas({ padding: 0.5 })));
 
     function clearResults() {
       if (abort) { abort.abort(); abort = null; }
