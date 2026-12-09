@@ -401,7 +401,7 @@
   // A tip's text with the helper's own name and button in it
   function tipText(text) {
     const h = helper(), o = HELPERS[otherId()];
-    const other = otherId() === 'sallie' ? 'Rather have Sallie the salamander show you around? Tap "Switch to Sallie" below.' : 'Rather have Clippy the paperclip show you around? Tap "Switch to Clippy" below.';
+    const other = otherId() === 'sallie' ? 'Rather have Sallie the salamander show you around? Switch to her from the ⚙️ menu.' : 'Rather have Clippy the paperclip show you around? Switch to him from the ⚙️ menu.';
     return String(text).replace(/\{hello\}/g, h.hello).replace(/\{name\}/g, h.name).replace(/\{icon\}/g, h.icon)
       .replace(/\{otherName\}/g, o.name).replace(/\{other\}/g, other).trim();
   }
@@ -476,9 +476,6 @@
       .fcs-tip-step { margin: 2px 12px 0; font-size: 11.5px; font-weight: 600; color: #92400e; text-transform: uppercase; letter-spacing: .03em; }
       .fcs-tip-credit { margin: 0 12px 8px; font-size: 10.5px; color: #6b7280; }
       .fcs-tip-credit a { color: #6b7280; }
-      .fcs-tip button.fcs-tip-switch { display: block; margin: 0 0 4px; padding: 0; border: none; background: none; color: #1d4ed8;
-        font: 600 12px system-ui, sans-serif; text-decoration: underline; cursor: pointer; }
-      .fcs-tip button.fcs-tip-switch:hover { color: #1e3a8a; }
       /* The ring around what a tip is about: drawn in Clippy's own layer over
          the page, not on the feature itself, so a popup or a scrolling box
          around the feature can't cut it off */
@@ -573,8 +570,6 @@
       if (p) p.textContent = tipText(showing.text);
       const credit = card.querySelector('.fcs-tip-credit');
       if (credit) fillCredit(credit);
-      const sw = card.querySelector('.fcs-tip-switch');
-      if (sw) sw.textContent = switchLabel();
     }
     if (showing) standFor(showing, pointingAt);
     if (pointingAt) lookAt(...Object.values(await moveClippy(wrap, onScreen(pointingAt))), onScreen(pointingAt));
@@ -591,9 +586,7 @@
 
   // The credits the models' licence asks for
   function fillCredit(credit) {
-    const sw = credit.querySelector('.fcs-tip-switch');
     credit.textContent = '';
-    if (sw) credit.appendChild(sw);
     const list = helper().credits;
     list.forEach((c, i) => {
       if (i) credit.appendChild(document.createTextNode('; '));
@@ -1030,11 +1023,6 @@
     // The models' licence (CC BY 4.0) asks for this credit
     const credit = el('div', 'fcs-tip-credit');
     fillCredit(credit);
-    // Clippy or Sallie: a member can swap at any tip
-    const sw = el('button', 'fcs-tip-switch', switchLabel());
-    sw.type = 'button'; sw.title = 'Choose who shows you the tips (you can switch back any time)';
-    sw.addEventListener('click', () => setHelper(otherId()));
-    credit.insertBefore(sw, credit.firstChild);
     card.appendChild(head);
     const step = lessonStep(tip);
     if (step) card.appendChild(el('div', 'fcs-tip-step', step));
