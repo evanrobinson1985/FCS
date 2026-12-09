@@ -16,12 +16,21 @@
  * way the original Office assistant moved: it pops up, blinks, looks around
  * and at the tip, raises its eyebrows, leans and bobs, and waves goodbye.
  *
- * window.FCSClippy = { mount(container) -> Promise<boolean>, play(name, arg),
+ * Sallie, the salamander in a climbing helmet, is the other helper a member
+ * can choose. Her model (assets/sallie/sallie.glb, built by
+ * build-sallie-model.mjs here) is a photo scan with no bones, so she is
+ * moved by bending the mesh in its vertex shader: her head and shoulders
+ * turn and rise, her tail swishes, and her body sways side to side as she
+ * walks, the way salamanders do. The helmet rides on her head. Both models
+ * are CC BY 4.0, credited in the tip card (see assets/sallie/CREDITS.txt).
+ *
+ * window.FCSClippy = { mount(container, who) -> Promise<boolean>, play(name, arg),
  *   lookToward(dx, dy), leave() -> Promise, unmount() }. tips.js moves the
  * canvas around the page; play('travel', dir) makes the trip look like a hop
  * (dir -1 left, 1 right) and lookToward() turns the eyes and a lean toward
  * the feature a tip is about (dx, dy: -1..1, screen directions; 0, 0 = ahead). mount() resolves false if WebGL or the model isn't available;
- * tips.js then shows a still picture instead.
+ * tips.js then shows a still picture instead. who: 'clippy' (the default)
+ * or 'sallie'.
  */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, HemisphereLight, DirectionalLight,
@@ -30,6 +39,7 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const MODEL_URL = '/assets/clippy/clippy.glb';
+const SALLIE_URL = '/assets/sallie/sallie.glb?v=1';
 const BONES = {
   lidR: 'eyelid_upperR_18', lidL: 'eyelid_upperL_31',
   eyeR: 'eyeR_20', eyeL: 'eyeL_33',
@@ -40,10 +50,10 @@ const BROW_UP = -0.5;     // eyebrow turn that raises it
 // How far the eyes turn and the body leans for lookToward(1, 1)
 const LOOK_EYE_YAW = 0.55, LOOK_EYE_PITCH = 0.3, LOOK_LEAN = -0.14, LOOK_NOD = 0.08;
 
-let modelPromise = null;
-function loadModel() {
-  if (!modelPromise) modelPromise = new GLTFLoader().loadAsync(MODEL_URL);
-  return modelPromise;
+const modelPromises = {};
+function loadModel(url) {
+  if (!modelPromises[url]) modelPromises[url] = new GLTFLoader().loadAsync(url);
+  return modelPromises[url];
 }
 
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
@@ -65,7 +75,7 @@ const MOVES = {
   // "It looks like you're..." - eyebrows up, a hop, a look at the tip
   attention: { ms: 1300, fn: (t, p) => {
     p.brow += bump(t); p.hop += 0.08 * bump(t * 2); p.eyeYaw += 0.45 * bump(t); p.eyePitch += -0.15 * bump(t);
-    p.tilt += 0.06 * bump(t);
+    p.tilt += 0.06 * bump(t); p.tail += 0.35 * Math.sin(t * Math.PI * 4) * bump(t);
   } },
   blink: { ms: 260, fn: (t, p) => { p.lid = Math.max(p.lid, bump(t)); } },
   doubleBlink: { ms: 620, fn: (t, p) => { p.lid = Math.max(p.lid, bump((t * 2) % 1)); } },
@@ -88,17 +98,25 @@ const MOVES = {
     p.tilt += -0.22 * d * bump(t); p.spin += 0.35 * d * bump(t);
     if (t >= 0.88) p.squash += 0.08 * bump((t - 0.88) / 0.12);
     p.brow += 0.5 * bump(t);
+    p.walk += bump(t);
   } },
   // "Look here!": eyebrows up and a bob toward the feature
   point: { ms: 1100, fn: (t, p) => {
     p.brow += bump(t); p.hop += 0.06 * bump(t * 2); p.squash += 0.04 * bump(t * 3);
   } },
   // Clicked: a quick shake, like being poked
-  wiggle: { ms: 800, fn: (t, p) => { p.tilt += 0.18 * Math.sin(t * Math.PI * 6) * (1 - t); p.brow += bump(t); p.lid = Math.max(p.lid, bump(t * 3) * (t < 0.34 ? 1 : 0)); } },
+  wiggle: { ms: 800, fn: (t, p) => { p.tilt += 0.18 * Math.sin(t * Math.PI * 6) * (1 - t); p.brow += bump(t); p.lid = Math.max(p.lid, bump(t * 3) * (t < 0.34 ? 1 : 0)); p.tail += 0.5 * Math.sin(t * Math.PI * 6) * (1 - t); } },
+  // Sallie: a swish of the tail
+  tailWag: { ms: 1400, fn: (t, p) => { p.tail += 0.45 * Math.sin(t * Math.PI * 4) * bump(t); } },
+  // Sallie: a few steps on the spot, swaying as salamanders do
+  shuffle: { ms: 1600, fn: (t, p) => { p.walk += 0.7 * bump(t); } },
   // Goodbye: a lean and a shrink back into the paper
   exit: { ms: 650, fn: (t, p) => { p.scale *= 1 - easeInOut(t); p.spin += easeInOut(t) * 0.9; p.lid = Math.max(p.lid, clamp01(t * 2) * 0.6); } },
 };
-const IDLE = ['blink', 'blink', 'blink', 'doubleBlink', 'lookAround', 'lookUp', 'browWiggle', 'lean', 'bounce'];
+const IDLE = {
+  clippy: ['blink', 'blink', 'blink', 'doubleBlink', 'lookAround', 'lookUp', 'browWiggle', 'lean', 'bounce'],
+  sallie: ['tailWag', 'tailWag', 'lookAround', 'lookUp', 'shuffle', 'lean', 'blink', 'bounce'],
+};
 
 function startMove(name, arg) {
   if (!state || !MOVES[name]) return;
@@ -109,7 +127,7 @@ function frame(now) {
   if (!state) return;
   state.raf = requestAnimationFrame(frame);
   if (document.hidden) return;
-  const p = { lid: 0, brow: 0, eyeYaw: 0, eyePitch: 0, tilt: 0, nod: 0, hop: 0, spin: 0, squash: 0, scale: 1 };
+  const p = { lid: 0, brow: 0, eyeYaw: 0, eyePitch: 0, tilt: 0, nod: 0, hop: 0, spin: 0, squash: 0, scale: 1, tail: 0, walk: 0 };
   // Always: gentle breathing, so it never stands perfectly still
   const s = now / 1000;
   p.nod += 0.025 * Math.sin(s * 1.7);
@@ -128,10 +146,11 @@ function frame(now) {
   p.tilt += LOOK_LEAN * L.x; p.nod += LOOK_NOD * L.y;
   // Idle moves every few seconds while nothing else is playing
   if (!state.moves.length && !state.gone && now > state.nextIdle) {
-    startMove(IDLE[Math.floor(Math.random() * IDLE.length)]);
+    const idle = IDLE[state.who] || IDLE.clippy;
+    startMove(idle[Math.floor(Math.random() * idle.length)]);
     state.nextIdle = now + rand(2500, 6000);
   }
-  apply(p);
+  if (state.who === 'sallie') applySallie(p, s); else apply(p);
   state.renderer.render(state.scene, state.camera);
 }
 
@@ -153,14 +172,114 @@ function apply(p) {
   holder.scale.set(sc * (1 + p.squash), sc * (1 - p.squash), sc * (1 + p.squash));
 }
 
-async function mount(container) {
+
+// ---- Sallie ----
+// Points on her model, in the model's own frame (she faces +z, the helmet
+// sits on her head): the neck her head and shoulders turn about, and the
+// hips her tail swings from.
+const SAL = {
+  neck: [-0.42, 0.24, 0.42],
+  hip: [-0.34, 0.18, -0.3],
+  helmet: [-0.406,0.5,0.598],
+};
+// How far each move turns her: head and shoulders (radians), tail swing, and
+// her side-to-side sway as she walks (in model units)
+const SAL_LOOK_YAW = 0.5, SAL_LOOK_PITCH = 0.25, SAL_RAISE = 0.28, SAL_TAIL = 0.55, SAL_WAVE = 0.05;
+const SALLIE_GLSL = `
+uniform mat4 uNode; uniform mat4 uNodeInv;
+uniform float uYaw; uniform float uPitch; uniform float uTail; uniform float uWave; uniform float uPhase; uniform float uRigid;
+uniform vec3 uNeck; uniform vec3 uHip; uniform vec3 uAnchor;
+mat2 salRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+// how much of a head turn a point takes: all of it in front of the neck
+float salFront(vec3 q) { return uRigid > 0.5 ? 1.0 : smoothstep(uNeck.z - 0.14, uNeck.z + 0.1, q.z); }
+// how much of a tail swing: none at the hips, all of it at the tip (the
+// tail runs back from her hips and curls round to her right side)
+float salTail(vec3 q) {
+  if (uRigid > 0.5) return 0.0;
+  float back = smoothstep(uHip.z - 0.12, uHip.z - 0.45, q.z);
+  float side = smoothstep(-0.25, 0.1, q.x) * smoothstep(0.3, 0.05, q.z);
+  return clamp(max(back, side), 0.0, 1.0) * clamp(length(q.xz - uHip.xz) / 1.1, 0.0, 1.0);
+}
+vec3 salBend(vec3 q, vec3 w) {
+  float wf = salFront(w);
+  // walking: a sideways wave down her body, bigger toward the tail
+  q.x += uWave * sin(w.z * 6.0 - uPhase) * (0.35 + 0.65 * smoothstep(uNeck.z, uHip.z - 0.6, w.z)) * (1.0 - 0.7 * wf);
+  vec2 h = salRot(uTail * salTail(w)) * (q.xz - uHip.xz); q.xz = uHip.xz + h;
+  vec2 yz = salRot(-uPitch * wf) * vec2(q.y - uNeck.y, q.z - uNeck.z); q.y = uNeck.y + yz.x; q.z = uNeck.z + yz.y;
+  vec2 xz = salRot(uYaw * wf) * (q.xz - uNeck.xz); q.xz = uNeck.xz + xz;
+  return q;
+}
+vec3 salTurn(vec3 n, float wf) {
+  vec2 yz = salRot(-uPitch * wf) * n.yz; n.yz = yz;
+  vec2 xz = salRot(uYaw * wf) * n.xz; n.xz = xz;
+  return n;
+}
+`;
+
+function sallieMaterial(mesh, toModel, uniforms, rigid) {
+  // Each mesh gets its own copy of the material, sharing the moving values
+  const mat = mesh.material.clone();
+  const own = { uNode: { value: toModel.clone() }, uNodeInv: { value: toModel.clone().invert() }, uRigid: { value: rigid ? 1 : 0 } };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms, own);
+    sh.vertexShader = SALLIE_GLSL + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        {
+          vec3 qn = (uNode * vec4(position, 1.0)).xyz;
+          vec3 wn = uRigid > 0.5 ? uAnchor : qn;
+          objectNormal = normalize(mat3(uNodeInv) * salTurn(normalize(mat3(uNode) * objectNormal), salFront(wn)));
+        }`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          vec3 q = (uNode * vec4(position, 1.0)).xyz;
+          vec3 w = uRigid > 0.5 ? uAnchor : q;
+          transformed = (uNodeInv * vec4(salBend(q, w), 1.0)).xyz;
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'sallie-bend';
+  mesh.material = mat;
+}
+
+function setupSallie(model) {
+  const v3 = (a) => new Vector3(a[0], a[1], a[2]);
+  const uniforms = {
+    uYaw: { value: 0 }, uPitch: { value: 0 }, uTail: { value: 0 }, uWave: { value: 0 }, uPhase: { value: 0 },
+    uNeck: { value: v3(SAL.neck) }, uHip: { value: v3(SAL.hip) }, uAnchor: { value: v3(SAL.helmet) },
+  };
+  model.updateMatrixWorld(true);
+  const rootInv = model.matrixWorld.clone().invert();
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    // the shader works in the model's own frame: from the mesh's (packed) frame to it and back
+    sallieMaterial(o, rootInv.clone().multiply(o.matrixWorld), uniforms, /helmet/i.test(o.name));
+    o.frustumCulled = false;
+  });
+  return uniforms;
+}
+
+function applySallie(p, secs) {
+  const { holder, base, uniforms: u } = state;
+  // a blink is a little dip of the head; raised eyebrows lift her head and shoulders
+  u.uYaw.value = SAL_LOOK_YAW * p.eyeYaw;
+  u.uPitch.value = SAL_RAISE * Math.min(1.2, p.brow) + SAL_LOOK_PITCH * -p.eyePitch - 0.12 * clamp01(p.lid);
+  u.uTail.value = SAL_TAIL * p.tail + 0.06 * Math.sin(secs * 0.9);
+  u.uWave.value = SAL_WAVE * Math.min(1, p.walk);
+  u.uPhase.value = secs * 9;
+  holder.rotation.set(p.nod * 0.6, p.spin, p.tilt * 0.6);
+  holder.position.set(0, base.lift * p.hop * 4, 0);
+  const sc = Math.max(0.0001, p.scale);
+  holder.scale.set(sc * (1 + p.squash), sc * (1 - p.squash), sc * (1 + p.squash));
+}
+
+async function mount(container, who) {
   unmount();
   let gltf;
   try {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
     if (!gl) return false;
-    gltf = await loadModel();
+    who = who === 'sallie' ? 'sallie' : 'clippy';
+    gltf = await loadModel(who === 'sallie' ? SALLIE_URL : MODEL_URL);
   } catch (err) {
     console.warn('Clippy could not load:', err);
     return false;
@@ -195,22 +314,27 @@ async function mount(container) {
   scene.add(holder);
 
   const bones = {};
-  for (const [k, name] of Object.entries(BONES)) {
+  let uniforms = null;
+  if (who === 'sallie' && !model.userData.sallie) model.userData.sallie = setupSallie(model);
+  if (who === 'sallie') uniforms = model.userData.sallie;
+  else for (const [k, name] of Object.entries(BONES)) {
     const b = model.getObjectByName(name);
     if (b) { if (!b.userData.rest) b.userData.rest = b.rotation.clone(); bones[k] = b; }
   }
 
   const camera = new PerspectiveCamera(30, 1, 0.01, 100);
-  const r = Math.max(sz.x, sz.y, sz.z) * 2.0;
-  const yaw = -30 * Math.PI / 180, pit = 10 * Math.PI / 180;
-  const look = new Vector3(0, sz.y * 0.5, 0);
+  // Clippy stands up; Sallie is long and low, so she's seen more from above
+  const view = who === 'sallie' ? { dist: 2.15, yaw: 38, pitch: 34, lookY: 0.75, lookZ: 0.1 } : { dist: 2.0, yaw: -30, pitch: 10, lookY: 0.5, lookZ: 0 };
+  const r = Math.max(sz.x, sz.y, sz.z) * view.dist;
+  const yaw = view.yaw * Math.PI / 180, pit = view.pitch * Math.PI / 180;
+  const look = new Vector3(0, sz.y * view.lookY, sz.z * view.lookZ);
   camera.position.set(r * Math.sin(yaw) * Math.cos(pit), look.y + r * Math.sin(pit), r * Math.cos(yaw) * Math.cos(pit));
   camera.lookAt(look);
 
   renderer.domElement.style.cursor = 'pointer';
   renderer.domElement.addEventListener('click', () => startMove('wiggle'));
 
-  state = { renderer, scene, camera, holder, bones, moves: [], look: { x: 0, y: 0 }, lookGoal: { x: 0, y: 0 }, nextIdle: performance.now() + 2500, base: { lift: sz.y * 0.25 }, model, gone: false };
+  state = { who, uniforms, renderer, scene, camera, holder, bones, moves: [], look: { x: 0, y: 0 }, lookGoal: { x: 0, y: 0 }, nextIdle: performance.now() + 2500, base: { lift: who === 'sallie' ? sz.y * 0.12 : sz.y * 0.25 }, model, gone: false };
   startMove('enter');
   setTimeout(() => startMove('blink'), 1200);
   state.raf = requestAnimationFrame(frame);

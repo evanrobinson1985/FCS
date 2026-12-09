@@ -5590,19 +5590,31 @@ describe("tip pop-ups", () => {
     await seedUser({ username: "tipreader", password: "TipReader123!", role: "member" });
     const h = { Authorization: `Bearer ${await login("tipreader", "TipReader123!")}` };
     assert.equal((await request(app).get("/api/tips-preferences")).status, 401);
-    assert.deepEqual((await request(app).get("/api/tips-preferences").set(h)).body, { enabled: true, seen: [] });
+    assert.deepEqual((await request(app).get("/api/tips-preferences").set(h)).body, { enabled: true, seen: [], helper: "clippy" });
 
     let res = await request(app).post("/api/tips-preferences").set(h).send({ seen: ["welcome", "map-3d"] });
-    assert.deepEqual(res.body, { enabled: true, seen: ["welcome", "map-3d"] });
+    assert.deepEqual(res.body, { enabled: true, seen: ["welcome", "map-3d"], helper: "clippy" });
     res = await request(app).post("/api/tips-preferences").set(h).send({ seen: ["map-3d"] });
     assert.deepEqual(res.body.seen, ["welcome", "map-3d"], "no duplicates");
     assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ seen: ["<script>"] })).status, 400);
     assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ enabled: "no" })).status, 400);
 
     res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: false });
-    assert.deepEqual(res.body, { enabled: false, seen: ["welcome", "map-3d"] });
+    assert.deepEqual(res.body, { enabled: false, seen: ["welcome", "map-3d"], helper: "clippy" });
     res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: true });
-    assert.deepEqual(res.body, { enabled: true, seen: [] }, "turning tips back on shows them all again");
+    assert.deepEqual(res.body, { enabled: true, seen: [], helper: "clippy" }, "turning tips back on shows them all again");
+  });
+
+  test("each account chooses Clippy or Sallie, and keeps the tips it has read", async () => {
+    await seedUser({ username: "salfan", password: "SalFan12345!", role: "member" });
+    const h = { Authorization: `Bearer ${await login("salfan", "SalFan12345!")}` };
+    await request(app).post("/api/tips-preferences").set(h).send({ seen: ["welcome"] });
+    let res = await request(app).post("/api/tips-preferences").set(h).send({ helper: "sallie" });
+    assert.deepEqual(res.body, { enabled: true, seen: ["welcome"], helper: "sallie" });
+    assert.equal((await request(app).get("/api/tips-preferences").set(h)).body.helper, "sallie");
+    assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ helper: "bob" })).status, 400);
+    res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: false });
+    assert.equal(res.body.helper, "sallie", "turning tips off keeps the choice");
   });
 });
 

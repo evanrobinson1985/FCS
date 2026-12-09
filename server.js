@@ -9143,9 +9143,11 @@ const KNOWN_STATS_CARD_IDS = new Set([
 // device. Turning tips back on shows them all again.
 const TIP_ID = /^[a-z0-9-]{1,40}$/;
 const MAX_SEEN_TIPS = 400;
+// Who presents the tips: Clippy the paperclip, or Sallie the salamander
+const TIP_HELPERS = ["clippy", "sallie"];
 function tipsView(user) {
   const t = user.tipsPreferences || {};
-  return { enabled: t.enabled !== false, seen: Array.isArray(t.seen) ? t.seen : [] };
+  return { enabled: t.enabled !== false, seen: Array.isArray(t.seen) ? t.seen : [], helper: TIP_HELPERS.includes(t.helper) ? t.helper : "clippy" };
 }
 app.get("/api/tips-preferences", authenticateToken, (req, res) => {
   const user = loadUsers().find((u) => u.username === req.user.username);
@@ -9153,8 +9155,9 @@ app.get("/api/tips-preferences", authenticateToken, (req, res) => {
   res.json(tipsView(user));
 });
 app.post("/api/tips-preferences", authenticateToken, express.json(), (req, res) => {
-  const { enabled, seen } = req.body || {};
+  const { enabled, seen, helper } = req.body || {};
   if (enabled !== undefined && typeof enabled !== "boolean") return res.status(400).json({ error: "enabled must be true or false." });
+  if (helper !== undefined && !TIP_HELPERS.includes(helper)) return res.status(400).json({ error: `helper must be one of: ${TIP_HELPERS.join(", ")}.` });
   if (seen !== undefined && (!Array.isArray(seen) || seen.length > MAX_SEEN_TIPS || !seen.every((id) => typeof id === "string" && TIP_ID.test(id)))) {
     return res.status(400).json({ error: "seen must be a list of tip names." });
   }
@@ -9165,7 +9168,7 @@ app.post("/api/tips-preferences", authenticateToken, express.json(), (req, res) 
   let nextSeen = now.seen;
   if (seen) nextSeen = [...new Set(now.seen.concat(seen))].slice(-MAX_SEEN_TIPS);
   if (enabled === true && !now.enabled) nextSeen = []; // turned back on: show them all again
-  user.tipsPreferences = { enabled: enabled === undefined ? now.enabled : enabled, seen: nextSeen };
+  user.tipsPreferences = { enabled: enabled === undefined ? now.enabled : enabled, seen: nextSeen, helper: helper === undefined ? now.helper : helper };
   saveUsers(users, { backup: false });
   res.json(tipsView(user));
 });

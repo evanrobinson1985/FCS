@@ -17,6 +17,12 @@
  * is shown instead. The 3D model is "Clippy" by Fog, CC BY 4.0, credited in
  * the bubble (see httpdocs/assets/clippy/CREDITS.txt).
  *
+ * Or by Sallie, a salamander in a climbing helmet, if the member picks her
+ * (from the tip card or the ⚙️ menu; saved on the account with the tips).
+ * She gives the very same tips; {name}, {icon} and the like in a tip's text
+ * become the helper's own. Her models are credited in the bubble too (see
+ * httpdocs/assets/sallie/CREDITS.txt).
+ *
  * Text is always inserted with textContent, never as HTML.
  */
 (function () {
@@ -43,14 +49,14 @@
   //   or a list); { look: true } shows the map.
   const TIPS = [
     { id: 'welcome', tab: '*', title: 'Welcome',
-      text: 'Hi! I\'m Clippy. It looks like you\'re exploring the site! I\'ll pop up with a tip or two the first times you open each part of it. Tap the 📎 in the corner any time to ask me for tips, or turn tips off here or from the ⚙️ menu.' },
+      text: '{hello} It looks like you\'re exploring the site! I\'ll pop up with a tip or two the first times you open each part of it. Tap the {icon} in the corner any time to ask me for tips, or turn tips off here or from the ⚙️ menu. {other}' },
 
     // ---- General ----
     // First of the general tips, so it's one of the very first a member sees
     { id: 'gen-accuracy', tab: 'any', requires: ['tab:edit-cave-tab', 'write'], target: '.tab[data-tab="edit-cave-tab"]', title: 'Accurate data matters',
       text: 'The survey is only as good as its data, so give the most accurate location and details you can, and say how you know (GPS, survey, old notes). Spotted something wrong or out of date? Send a correction in Edit Cave Data: every member\'s checks build on the last, so working together makes the data more accurate over time. Don\'t worry if you send something wrong by mistake: a webmaster or admin reviews every submission first, and nothing in the database changes until it\'s approved. Until then you can still fix or delete it yourself in Edit Cave Data.' },
     { id: 'gen-settings', tab: 'any', target: '#settings-menu-btn', title: 'Your settings',
-      text: 'The ⚙️ menu has your account settings: two-step login (2FA), changing your username or password, and turning these tips on or off. "Ask Clippy" is in there too.' },
+      text: 'The ⚙️ menu has your account settings: two-step login (2FA), changing your username or password, and turning these tips on or off. "Ask {name}" is in there too, and you can switch to {otherName} there any time.' },
     { id: 'gen-2fa', tab: 'any', target: '#twofa-status', title: 'Two-step login',
       text: 'Turn on 2FA from the ⚙️ menu and you\'ll be asked for a code sent to your email as well as your password. Even someone who learns your password can\'t get in.' },
     { id: 'gen-username', tab: 'any', target: '#settings-menu-btn', title: 'A new username',
@@ -64,7 +70,7 @@
     { id: 'gen-dark', tab: 'any', target: '[data-theme-toggle]', title: 'Dark mode',
       text: 'The Dark button switches the site to dark colours, easier on the eyes at night or by a campfire. Tap it again to go back. Your choice is remembered on this device.' },
     { id: 'gen-tabs', tab: 'any', target: '.tabs', title: 'Getting around',
-      text: 'Each tab is a different part of the site. I have tips for every one of them: open a tab and tap the 📎 in the corner.' },
+      text: 'Each tab is a different part of the site. I have tips for every one of them: open a tab and tap the {icon} in the corner.' },
     { id: 'gen-whatsnew', tab: 'any', target: '.tab[data-tab="site-updates"]', title: 'What\'s new',
       text: 'When the site gets new features, a "What\'s new" card shows the next time you log in. Missed one? Every change is listed in Site Updates.' },
     { id: 'gen-private', tab: 'any', title: 'Keeping caves safe',
@@ -86,7 +92,7 @@
     { id: 'gen-magicword', tab: 'any', target: '#magic-word-link', title: 'The magic word',
       text: 'Ever wondered what people who try to break in see? Tap Magic Word at the bottom of the page. Opening it yourself is just for fun.' },
     { id: 'gen-ask', tab: 'any', title: 'Ask me anything',
-      text: 'Tap the 📎 in the bottom corner on any tab and I\'ll go through every tip for that part of the site, even the ones you\'ve already read.' },
+      text: 'Tap the {icon} in the bottom corner on any tab and I\'ll go through every tip for that part of the site, even the ones you\'ve already read.' },
 
     // ---- A cave's popup on the map (offered the first time one is opened,
     // and by Ask Clippy while one is open) ----
@@ -179,7 +185,7 @@
       text: 'USGS DEM Hillshade + the Heatmap at about 45% + small markers without names. Compare the hottest spots with the sink-pocked ground around them: the same kind of ground nearby, with no caves on it yet, is a good place to go looking.',
       demo: [{ at: '#hillshade-basemap', click: true }, { at: '#slope-layer', check: false }, { at: '#contour-slider', value: 0 }, { at: '#waypoints-heatmap', check: true }, { at: '#heatmap-opacity', value: 45 }, { at: '#waypoint-size', value: 5 }, { at: '#label-size', value: 0 }, { look: true }] },
     { id: 'layers-saved', tab: 'map-tab', lesson: 'layers', target: '.mc-group:has(#mc-terrain-title)', title: 'Your layers are saved',
-      text: 'Whatever mix you leave the map in is saved to your account, so it\'s the same next time on any device. To get back to a plain map, untick the layers and set Contour Lines to None. Ask me (the 📎 button) any time to go through this again.' },
+      text: 'Whatever mix you leave the map in is saved to your account, so it\'s the same next time on any device. To get back to a plain map, untick the layers and set Contour Lines to None. Ask me (the {icon} button) any time to go through this again.' },
     { id: 'map-overlays', tab: 'map-tab', requires: ['tool:cave-map-overlays', 'files'], target: '.cave-maps-controls', title: 'Cave map overlays',
       text: 'Lay a cave map over the Interactive Map to see the passages above ground. Add as many as you like, then "Clear All Maps" when you\'re done.' },
     { id: 'map-overlays-download', tab: 'map-tab', requires: ['tool:cave-map-overlays', 'files'], target: '.cave-maps-controls', title: 'Saving overlays',
@@ -369,13 +375,35 @@
   const AUTO_PER_VISIT = 3;
 
   const MIN_VISIBLE_PX = 4;
-  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=2';
-  const CLIPPY_STILL = '/assets/clippy/clippy.png';
-  const CREDIT = {
-    model: 'https://sketchfab.com/3d-models/clippy-fe8e85c14ecd4f6fa5e02ea6ac296eef',
-    author: 'https://sketchfab.com/fog_',
-    licence: 'https://creativecommons.org/licenses/by/4.0/',
+  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=3';
+  const CC_BY = 'https://creativecommons.org/licenses/by/4.0/';
+  // The two helpers a member can choose between. Their models' licence
+  // (CC BY 4.0) asks for the credits shown in each tip card.
+  const HELPERS = {
+    clippy: {
+      name: 'Clippy', icon: '📎', still: '/assets/clippy/clippy.png', alt: 'Clippy, the paperclip helper',
+      hello: 'Hi! I\'m Clippy.',
+      credits: [{ what: 'Clippy 3D model', by: 'Fog', author: 'https://sketchfab.com/fog_', source: 'https://sketchfab.com/3d-models/clippy-fe8e85c14ecd4f6fa5e02ea6ac296eef' }],
+    },
+    sallie: {
+      name: 'Sallie', icon: '🦎', still: '/assets/sallie/sallie.png', alt: 'Sallie, the salamander helper, in a climbing helmet',
+      hello: 'Hi! I\'m Sallie, a salamander who loves caves as much as you do.',
+      credits: [
+        { what: 'Salamander 3D model ("Ensatina salamander")', by: 'Fayer Wildlife 3D', author: 'https://sketchfab.com/faerbogdan99', source: 'https://sketchfab.com/3d-models/ensatina-salamander-d7e14c7257cc47e6be2366d8b9d4d097' },
+        { what: 'helmet ("Industrial Helmet / Climbing Helmet")', by: 'Mayday Academy', author: 'https://sketchfab.com/Mayday-Academy', source: 'https://sketchfab.com/3d-models/industrial-helmet-climbing-helmet-d4b0738c10fc4b6a9ccfaaffdedbf52c' },
+      ],
+    },
   };
+  const helperId = () => (prefs && HELPERS[prefs.helper] ? prefs.helper : 'clippy');
+  const helper = () => HELPERS[helperId()];
+  const otherId = () => (helperId() === 'sallie' ? 'clippy' : 'sallie');
+  // A tip's text with the helper's own name and button in it
+  function tipText(text) {
+    const h = helper(), o = HELPERS[otherId()];
+    const other = otherId() === 'sallie' ? 'Rather have Sallie the salamander show you around? Tap "Switch to Sallie" below.' : 'Miss Clippy? Tap "Switch to Clippy" below.';
+    return String(text).replace(/\{hello\}/g, h.hello).replace(/\{name\}/g, h.name).replace(/\{icon\}/g, h.icon)
+      .replace(/\{otherName\}/g, o.name).replace(/\{other\}/g, other).trim();
+  }
   let prefs = null;        // { enabled, seen: [] }
   let queue = [];          // tips waiting to be shown
   let showing = null;      // the tip on screen
@@ -447,6 +475,9 @@
       .fcs-tip-step { margin: 2px 12px 0; font-size: 11.5px; font-weight: 600; color: #92400e; text-transform: uppercase; letter-spacing: .03em; }
       .fcs-tip-credit { margin: 0 12px 8px; font-size: 10.5px; color: #6b7280; }
       .fcs-tip-credit a { color: #6b7280; }
+      .fcs-tip button.fcs-tip-switch { display: block; margin: 0 0 4px; padding: 0; border: none; background: none; color: #1d4ed8;
+        font: 600 12px system-ui, sans-serif; text-decoration: underline; cursor: pointer; }
+      .fcs-tip button.fcs-tip-switch:hover { color: #1e3a8a; }
       /* The ring around what a tip is about: drawn in Clippy's own layer over
          the page, not on the feature itself, so a popup or a scrolling box
          around the feature can't cut it off */
@@ -499,9 +530,72 @@
 
   function stillClippy(stage) {
     const img = el('img', reducedMotion() ? null : 'fcs-bob');
-    img.src = CLIPPY_STILL;
-    img.alt = 'Clippy, the paperclip helper';
+    img.src = helper().still;
+    img.alt = helper().alt;
     stage.appendChild(img);
+  }
+
+  // Puts the chosen helper in the stage: the 3D one, or the still picture
+  async function mountHelper(wrap, stage) {
+    clippyLive = false;
+    clippyBorn = Date.now();
+    const gen = ++clippyGen;
+    stage.title = helper().name;
+    if (!reducedMotion() && await loadClippy()) {
+      let live = false;
+      try { live = await FCSClippy.mount(stage, helperId()); } catch (err) { live = false; }
+      if (gen !== clippyGen) return false;
+      clippyLive = live;
+    }
+    if (!wrap.isConnected) return false;
+    if (!clippyLive) stillClippy(stage);
+    return true;
+  }
+
+  // Clippy or Sallie: saved on the account; the one on screen is swapped straight away
+  async function setHelper(id) {
+    if (!prefs || !HELPERS[id] || id === helperId()) return;
+    prefs.helper = id;
+    save({ helper: id });
+    updateMenu();
+    const wrap = document.getElementById('fcs-tip-wrap');
+    const stage = stageOf(wrap);
+    if (!wrap || !stage) return;
+    if (clippyLive && window.FCSClippy) await FCSClippy.leave();
+    if (window.FCSClippy) FCSClippy.unmount();
+    stage.textContent = '';
+    if (!await mountHelper(wrap, stage)) return;
+    // the card on screen now speaks for the new helper
+    const card = document.getElementById('fcs-tip');
+    if (card && showing) {
+      const p = card.querySelector('p');
+      if (p) p.textContent = tipText(showing.text);
+      const credit = card.querySelector('.fcs-tip-credit');
+      if (credit) fillCredit(credit);
+      const sw = card.querySelector('.fcs-tip-switch');
+      if (sw) sw.textContent = switchLabel();
+    }
+    if (pointingAt) lookAt(...Object.values(await moveClippy(wrap, onScreen(pointingAt))), onScreen(pointingAt));
+  }
+  const switchLabel = () => `Switch to ${HELPERS[otherId()].name} ${HELPERS[otherId()].icon}`;
+
+  // The credits the models' licence asks for
+  function fillCredit(credit) {
+    const sw = credit.querySelector('.fcs-tip-switch');
+    credit.textContent = '';
+    if (sw) credit.appendChild(sw);
+    const list = helper().credits;
+    list.forEach((c, i) => {
+      if (i) credit.appendChild(document.createTextNode('; '));
+      credit.appendChild(document.createTextNode((i ? c.what : c.what.charAt(0).toUpperCase() + c.what.slice(1)) + ' by '));
+      credit.appendChild(link(c.by, c.author));
+      credit.appendChild(document.createTextNode(' ('));
+      credit.appendChild(link('source', c.source));
+      credit.appendChild(document.createTextNode(')'));
+    });
+    credit.appendChild(document.createTextNode(', '));
+    credit.appendChild(link('CC BY 4.0', CC_BY));
+    credit.appendChild(document.createTextNode(helperId() === 'sallie' ? '; put together and animated for this site.' : ', animated for this site.'));
   }
 
   // The wrapper (bubble + Clippy) in the corner; Clippy pops up the first time
@@ -515,21 +609,10 @@
     wrap = el('div', 'fcs-tip-wrap');
     wrap.id = 'fcs-tip-wrap';
     const stage = el('div', 'fcs-clippy');
-    stage.title = 'Clippy';
     wrap.appendChild(stage);
     document.body.appendChild(wrap);
     updateAskButton();
-    clippyLive = false;
-    clippyBorn = Date.now();
-    const gen = ++clippyGen;
-    if (!reducedMotion() && await loadClippy()) {
-      let live = false;
-      try { live = await FCSClippy.mount(stage); } catch (err) { live = false; }
-      if (gen !== clippyGen) return null;
-      clippyLive = live;
-    }
-    if (!wrap.isConnected) return null;
-    if (!clippyLive) stillClippy(stage);
+    if (!await mountHelper(wrap, stage)) return null;
     return wrap;
   }
 
@@ -895,25 +978,24 @@
     let showMe = null, undo = null;
     if (tip.demo) {
       showMe = el('button', 'fcs-tip-show', 'Show me');
-      showMe.type = 'button'; showMe.title = 'Clippy sets the map up this way, one control at a time';
+      showMe.type = 'button'; showMe.title = `${helper().name} sets the map up this way, one control at a time`;
       undo = el('button', 'fcs-tip-undo', 'Undo');
       undo.type = 'button'; undo.title = 'Puts back the settings you had before'; undo.hidden = true;
       foot.appendChild(undo); foot.appendChild(showMe);
     }
     foot.appendChild(ok);
-    // The model's licence (CC BY 4.0) asks for this credit
+    // The models' licence (CC BY 4.0) asks for this credit
     const credit = el('div', 'fcs-tip-credit');
-    credit.appendChild(document.createTextNode('Clippy 3D model by '));
-    credit.appendChild(link('Fog', CREDIT.author));
-    credit.appendChild(document.createTextNode(' ('));
-    credit.appendChild(link('source', CREDIT.model));
-    credit.appendChild(document.createTextNode('), '));
-    credit.appendChild(link('CC BY 4.0', CREDIT.licence));
-    credit.appendChild(document.createTextNode(', animated for this site.'));
+    fillCredit(credit);
+    // Clippy or Sallie: a member can swap at any tip
+    const sw = el('button', 'fcs-tip-switch', switchLabel());
+    sw.type = 'button'; sw.title = 'Choose who shows you the tips (you can switch back any time)';
+    sw.addEventListener('click', () => setHelper(otherId()));
+    credit.insertBefore(sw, credit.firstChild);
     card.appendChild(head);
     const step = lessonStep(tip);
     if (step) card.appendChild(el('div', 'fcs-tip-step', step));
-    card.appendChild(el('p', null, tip.text)); card.appendChild(foot); card.appendChild(credit);
+    card.appendChild(el('p', null, tipText(tip.text))); card.appendChild(foot); card.appendChild(credit);
 
     let target = null;
     try { target = tip.target ? document.querySelector(tip.target) : null; } catch (err) { target = null; } // (an older browser without :has())
@@ -1100,6 +1182,10 @@
   // The ⚙️ menu item
   function updateMenu() {
     updateAskButton();
+    const askItem = document.getElementById('ask-clippy-btn');
+    if (askItem) askItem.textContent = `Ask ${helper().name}`;
+    const swItem = document.getElementById('switch-helper-btn');
+    if (swItem) { swItem.textContent = switchLabel(); swItem.hidden = !prefs; }
     const btn = document.getElementById('tips-toggle-btn');
     if (!btn) return;
     btn.textContent = prefs && !prefs.enabled ? 'Turn On Tips' : 'Turn Off Tips';
@@ -1107,6 +1193,9 @@
   }
   function toggleFromMenu() {
     if (prefs) setEnabled(!prefs.enabled);
+  }
+  function switchHelper() {
+    if (prefs) setHelper(otherId());
   }
 
   // What shows after login: the welcome, one unread general tip, and a few
@@ -1143,14 +1232,15 @@
     if (!btn) {
       if (!want) return;
       injectStyles();
-      btn = el('button', 'fcs-ask', '📎');
+      btn = el('button', 'fcs-ask');
       btn.id = 'fcs-ask';
       btn.type = 'button';
-      btn.title = 'Ask Clippy for tips';
-      btn.setAttribute('aria-label', 'Ask Clippy for tips');
       btn.addEventListener('click', ask);
       document.body.appendChild(btn);
     }
+    btn.textContent = helper().icon;
+    btn.title = `Ask ${helper().name} for tips`;
+    btn.setAttribute('aria-label', btn.title);
     btn.hidden = !want || !!document.getElementById('fcs-tip-wrap');
   }
 
@@ -1213,5 +1303,5 @@
     waitTimer = setTimeout(showNext, 400);
   }
 
-  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, ask, onContext, setSiteStatus, tipsFor, TIPS };
+  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, switchHelper, tipText, HELPERS, ask, onContext, setSiteStatus, tipsFor, TIPS };
 })();
