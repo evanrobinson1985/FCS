@@ -111,6 +111,10 @@
     h.textContent = LABELS[r.verified] || LABELS.U;
     h.style.color = COLORS[r.verified] || COLORS.U;
     box.appendChild(h);
+    // the details scroll inside the popup (like a cave's), with the source pinned below
+    const body = document.createElement('div');
+    body.className = 'cave-popup-content';
+    box.appendChild(body);
     const line = (label, value) => {
       if (!value) return;
       const p = document.createElement('p');
@@ -118,7 +122,7 @@
       b.textContent = label + ': ';
       p.appendChild(b);
       p.appendChild(document.createTextNode(value));
-      box.appendChild(p);
+      body.appendChild(p);
     };
     line('Reported', r.date || 'date unknown');
     line('County', r.county ? r.county.charAt(0) + r.county.slice(1).toLowerCase() : '');
@@ -135,12 +139,12 @@
     line('Drainage nearby', r.drainage);
     line('Location', r.accuracy);
     line('FDEP report', r.ref);
-    if (r.hasNotes) box.appendChild(fieldNotes(r));
+    if (r.hasNotes) body.appendChild(fieldNotes(r));
     if (r.verified === 'U') {
       const note = document.createElement('p');
       note.className = 'reported-sinkhole-note';
       note.textContent = 'Most reports were never checked by a geologist. Many turn out to be other things, such as settling, leaks or erosion.';
-      box.appendChild(note);
+      body.appendChild(note);
     }
     box.appendChild(citation(r));
     return box;
