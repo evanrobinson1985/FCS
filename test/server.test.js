@@ -73,7 +73,7 @@ function usersFilePath() {
   return path.join(process.env.DATA_DIR, "users.json");
 }
 
-async function seedUser({ username, password, role, status = "active", allowedStates = [] }) {
+async function seedUser({ username, password, role, status = "active", allowedStates = [], extra = {} }) {
   const file = usersFilePath();
   const users = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
   users.push({
@@ -90,6 +90,7 @@ async function seedUser({ username, password, role, status = "active", allowedSt
     loginAttempts: 0,
     isEmailVerified: true,
     loginIPs: [],
+    ...extra,
   });
   fs.writeFileSync(file, JSON.stringify(users, null, 2));
 }
@@ -5590,31 +5591,39 @@ describe("tip pop-ups", () => {
     await seedUser({ username: "tipreader", password: "TipReader123!", role: "member" });
     const h = { Authorization: `Bearer ${await login("tipreader", "TipReader123!")}` };
     assert.equal((await request(app).get("/api/tips-preferences")).status, 401);
-    assert.deepEqual((await request(app).get("/api/tips-preferences").set(h)).body, { enabled: true, seen: [], helper: "clippy" });
+    assert.deepEqual((await request(app).get("/api/tips-preferences").set(h)).body, { enabled: true, seen: [], helper: "sallie" });
 
     let res = await request(app).post("/api/tips-preferences").set(h).send({ seen: ["welcome", "map-3d"] });
-    assert.deepEqual(res.body, { enabled: true, seen: ["welcome", "map-3d"], helper: "clippy" });
+    assert.deepEqual(res.body, { enabled: true, seen: ["welcome", "map-3d"], helper: "sallie" });
     res = await request(app).post("/api/tips-preferences").set(h).send({ seen: ["map-3d"] });
     assert.deepEqual(res.body.seen, ["welcome", "map-3d"], "no duplicates");
     assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ seen: ["<script>"] })).status, 400);
     assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ enabled: "no" })).status, 400);
 
     res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: false });
-    assert.deepEqual(res.body, { enabled: false, seen: ["welcome", "map-3d"], helper: "clippy" });
+    assert.deepEqual(res.body, { enabled: false, seen: ["welcome", "map-3d"], helper: "sallie" });
     res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: true });
-    assert.deepEqual(res.body, { enabled: true, seen: [], helper: "clippy" }, "turning tips back on shows them all again");
+    assert.deepEqual(res.body, { enabled: true, seen: [], helper: "sallie" }, "turning tips back on shows them all again");
   });
 
-  test("each account chooses Clippy or Sallie, and keeps the tips it has read", async () => {
+  test("each account chooses Sallie or Clippy, and keeps the tips it has read", async () => {
     await seedUser({ username: "salfan", password: "SalFan12345!", role: "member" });
     const h = { Authorization: `Bearer ${await login("salfan", "SalFan12345!")}` };
     await request(app).post("/api/tips-preferences").set(h).send({ seen: ["welcome"] });
-    let res = await request(app).post("/api/tips-preferences").set(h).send({ helper: "sallie" });
-    assert.deepEqual(res.body, { enabled: true, seen: ["welcome"], helper: "sallie" });
-    assert.equal((await request(app).get("/api/tips-preferences").set(h)).body.helper, "sallie");
+    let res = await request(app).post("/api/tips-preferences").set(h).send({ helper: "clippy" });
+    assert.deepEqual(res.body, { enabled: true, seen: ["welcome"], helper: "clippy" });
+    assert.equal((await request(app).get("/api/tips-preferences").set(h)).body.helper, "clippy");
     assert.equal((await request(app).post("/api/tips-preferences").set(h).send({ helper: "bob" })).status, 400);
     res = await request(app).post("/api/tips-preferences").set(h).send({ enabled: false });
-    assert.equal(res.body.helper, "sallie", "turning tips off keeps the choice");
+    assert.equal(res.body.helper, "clippy", "turning tips off keeps the choice");
+    res = await request(app).post("/api/tips-preferences").set(h).send({ seen: ["map-3d"] });
+    assert.equal(res.body.helper, "clippy", "reading a tip keeps the choice");
+  });
+
+  test("Sallie is the default, even for accounts saved with Clippy before anyone could choose", async () => {
+    await seedUser({ username: "oldtips", password: "OldTips12345!", role: "member", extra: { tipsPreferences: { enabled: true, seen: ["welcome"], helper: "clippy" } } });
+    const h = { Authorization: `Bearer ${await login("oldtips", "OldTips12345!")}` };
+    assert.deepEqual((await request(app).get("/api/tips-preferences").set(h)).body, { enabled: true, seen: ["welcome"], helper: "sallie" });
   });
 });
 

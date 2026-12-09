@@ -9143,11 +9143,16 @@ const KNOWN_STATS_CARD_IDS = new Set([
 // device. Turning tips back on shows them all again.
 const TIP_ID = /^[a-z0-9-]{1,40}$/;
 const MAX_SEEN_TIPS = 400;
-// Who presents the tips: Clippy the paperclip, or Sallie the salamander
-const TIP_HELPERS = ["clippy", "sallie"];
+// Who presents the tips: Sallie the salamander (the default), or Clippy the
+// paperclip. Only a helper the member picked themselves counts
+// (helperChosen): accounts saved before Sallie became the default hold
+// "clippy" without having chosen it, and get Sallie.
+const TIP_HELPERS = ["sallie", "clippy"];
+const DEFAULT_TIP_HELPER = "sallie";
 function tipsView(user) {
   const t = user.tipsPreferences || {};
-  return { enabled: t.enabled !== false, seen: Array.isArray(t.seen) ? t.seen : [], helper: TIP_HELPERS.includes(t.helper) ? t.helper : "clippy" };
+  const helper = t.helperChosen && TIP_HELPERS.includes(t.helper) ? t.helper : DEFAULT_TIP_HELPER;
+  return { enabled: t.enabled !== false, seen: Array.isArray(t.seen) ? t.seen : [], helper };
 }
 app.get("/api/tips-preferences", authenticateToken, (req, res) => {
   const user = loadUsers().find((u) => u.username === req.user.username);
@@ -9168,7 +9173,10 @@ app.post("/api/tips-preferences", authenticateToken, express.json(), (req, res) 
   let nextSeen = now.seen;
   if (seen) nextSeen = [...new Set(now.seen.concat(seen))].slice(-MAX_SEEN_TIPS);
   if (enabled === true && !now.enabled) nextSeen = []; // turned back on: show them all again
-  user.tipsPreferences = { enabled: enabled === undefined ? now.enabled : enabled, seen: nextSeen, helper: helper === undefined ? now.helper : helper };
+  const before = user.tipsPreferences || {};
+  user.tipsPreferences = { enabled: enabled === undefined ? now.enabled : enabled, seen: nextSeen };
+  if (helper !== undefined) Object.assign(user.tipsPreferences, { helper, helperChosen: true });
+  else if (before.helperChosen) Object.assign(user.tipsPreferences, { helper: now.helper, helperChosen: true });
   saveUsers(users, { backup: false });
   res.json(tipsView(user));
 });

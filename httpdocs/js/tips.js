@@ -376,7 +376,7 @@
   const AUTO_PER_VISIT = 3;
 
   const MIN_VISIBLE_PX = 4;
-  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=6';
+  const CLIPPY_SCRIPT = '/js/clippy.bundle.js?v=7';
   const CC_BY = 'https://creativecommons.org/licenses/by/4.0/';
   // The two helpers a member can choose between. Their models' licence
   // (CC BY 4.0) asks for the credits shown in each tip card.
@@ -395,13 +395,13 @@
       ],
     },
   };
-  const helperId = () => (prefs && HELPERS[prefs.helper] ? prefs.helper : 'clippy');
+  const helperId = () => (prefs && HELPERS[prefs.helper] ? prefs.helper : 'sallie');
   const helper = () => HELPERS[helperId()];
   const otherId = () => (helperId() === 'sallie' ? 'clippy' : 'sallie');
   // A tip's text with the helper's own name and button in it
   function tipText(text) {
     const h = helper(), o = HELPERS[otherId()];
-    const other = otherId() === 'sallie' ? 'Rather have Sallie the salamander show you around? Tap "Switch to Sallie" below.' : 'Miss Clippy? Tap "Switch to Clippy" below.';
+    const other = otherId() === 'sallie' ? 'Rather have Sallie the salamander show you around? Tap "Switch to Sallie" below.' : 'Rather have Clippy the paperclip show you around? Tap "Switch to Clippy" below.';
     return String(text).replace(/\{hello\}/g, h.hello).replace(/\{name\}/g, h.name).replace(/\{icon\}/g, h.icon)
       .replace(/\{otherName\}/g, o.name).replace(/\{other\}/g, other).trim();
   }
@@ -752,8 +752,9 @@
     FCSClippy.lookToward(clamp(dx / 150, -1, 1), clamp(dy / 150, -1, 1));
   }
 
-  // Hops over to the feature (or the corner)
-  async function moveClippy(wrap, r) {
+  // Hops over to the feature (or the corner); Sallie walks there. onGo(ms),
+  // if given, is told when the trip starts and how long it takes.
+  async function moveClippy(wrap, r, onGo) {
     const stage = stageOf(wrap);
     const S = stage.offsetWidth || 130;
     const spot = clippySpot(S, r);
@@ -761,18 +762,33 @@
     // A Clippy who has only just popped up finishes doing so first
     const settle = 1000 - (Date.now() - clippyBorn);
     if (settle > 0) await wait(settle);
-    stage.style.left = spot.x + 'px';
-    stage.style.top = spot.y + 'px';
-    if (Math.hypot(spot.x - from.x, spot.y - from.y) > 24 && !reducedMotion()) {
-      // Sallie drops onto all fours to scamper over, then stands back up
-      const scamper = upright && helperId() === 'sallie';
-      if (scamper) { setUpright(false); await wait(450); }
-      if (clippyLive && window.FCSClippy) {
-        FCSClippy.lookToward(0, 0);
-        FCSClippy.play('travel', Math.sign(spot.x - from.x));
+    const dx = spot.x - from.x, dy = spot.y - from.y, far = Math.hypot(dx, dy) > 24 && !reducedMotion();
+    const go = (ms) => { if (onGo) onGo(ms); stage.style.left = spot.x + 'px'; stage.style.top = spot.y + 'px'; };
+    if (far && helperId() === 'sallie' && clippyLive && window.FCSClippy && FCSClippy.walk) {
+      // Sallie drops onto all fours, turns the way she's going, walks there
+      // at a salamander's pace, and turns back to you (standing up again if
+      // she was standing)
+      const wasUp = upright;
+      if (wasUp) { setUpright(false); await wait(450); }
+      const TURN = 300, ms = Math.round(clamp(Math.hypot(dx, dy) * 2.6, 1000, 2800));
+      FCSClippy.lookToward(0, 0);
+      FCSClippy.walk(dx, dy, ms + 2 * TURN, TURN);
+      await wait(TURN);
+      stage.style.transition = `left ${ms}ms cubic-bezier(.3,.08,.7,.92), top ${ms}ms cubic-bezier(.3,.08,.7,.92)`;
+      go(ms);
+      await wait(ms);
+      stage.style.transition = '';
+      await wait(TURN);
+      if (wasUp) setUpright(true);
+    } else {
+      go(900);
+      if (far) {
+        if (clippyLive && window.FCSClippy) {
+          FCSClippy.lookToward(0, 0);
+          FCSClippy.play('travel', Math.sign(dx));
+        }
+        await wait(950);
       }
-      await wait(950);
-      if (scamper) setUpright(true);
     }
     return { spot, S };
   }
@@ -848,6 +864,19 @@
     }
     pointingAt = node;
     highlight(wrap, node);
+    // walks over to it like any other tip, the bubble gliding along with her
+    const card = document.getElementById('fcs-tip');
+    const stage = stageOf(wrap), S = stage.offsetWidth || 130, r = onScreen(node);
+    const spot = clippySpot(S, r);
+    await moveClippy(wrap, r, (ms) => {
+      if (!card) return;
+      if (!reducedMotion()) {
+        card.style.transition = `left ${ms}ms cubic-bezier(.3,.08,.7,.92), top ${ms}ms cubic-bezier(.3,.08,.7,.92)`;
+        setTimeout(() => { card.style.transition = ''; }, ms + 100);
+      }
+      placeBubble(card, spot, S, r);
+    });
+    lookAt(spot, S, r);
     follow();
     await wait(reducedMotion() ? 50 : 450);
   }

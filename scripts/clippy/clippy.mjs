@@ -25,16 +25,17 @@
  * are CC BY 4.0, credited in the tip card (see assets/sallie/CREDITS.txt).
  *
  * window.FCSClippy = { mount(container, who) -> Promise<boolean>, play(name, arg),
- *   lookToward(dx, dy), stand(on), leave() -> Promise, unmount() }. tips.js moves the
- * canvas around the page; play('travel', dir) makes the trip look like a hop
- * (dir -1 left, 1 right) and lookToward() turns the eyes and a lean toward
+ *   lookToward(dx, dy), stand(on), walk(dx, dy, ms, turnMs), leave() -> Promise,
+ *   unmount() }. tips.js moves the canvas around the page; play('travel', dir)
+ * makes Clippy's trip look like a hop (dir -1 left, 1 right), walk() has
+ * Sallie turn and walk the way she's going, and lookToward() turns the eyes and a lean toward
  * the feature a tip is about (dx, dy: -1..1, screen directions; 0, 0 = ahead). mount() resolves false if WebGL or the model isn't available;
- * tips.js then shows a still picture instead. who: 'clippy' (the default)
- * or 'sallie'.
+ * tips.js then shows a still picture instead. who: 'sallie' (the default)
+ * or 'clippy'.
  */
 import {
   Vector4, Matrix4, Quaternion, WebGLRenderer, Scene, PerspectiveCamera, HemisphereLight, DirectionalLight,
-  Box3, Vector3, SRGBColorSpace, Group,
+  Box3, Vector3, SRGBColorSpace, Group, BufferAttribute,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -106,6 +107,28 @@ const MOVES = {
   } },
   // Clicked: a quick shake, like being poked
   wiggle: { ms: 800, fn: (t, p) => { p.tilt += 0.18 * Math.sin(t * Math.PI * 6) * (1 - t); p.brow += bump(t); p.lid = Math.max(p.lid, bump(t * 3) * (t < 0.34 ? 1 : 0)); p.tail += 0.5 * Math.sin(t * Math.PI * 6) * (1 - t); } },
+  // Sallie walking to another spot: she turns to face the way she's going
+  // (arg.face, radians), walks there the way salamanders do - legs stepping
+  // in diagonal pairs, each foot lifting as it swings forward, her body
+  // swaying side to side in time - then turns back to face you. arg.turn is
+  // how long each turn takes (ms), arg.ms the whole move.
+  walk: { ms: 1800, fn: (t, p, arg) => {
+    const ms = (arg && arg.ms) || 1800, turn = Math.min(0.3, ((arg && arg.turn) || 300) / ms);
+    const face = (arg && arg.face) || 0;
+    const k = t < turn ? easeInOut(t / turn) : t > 1 - turn ? easeInOut((1 - t) / turn) : 1;
+    p.spin += face * k;
+    // a touch smaller while she walks, so her whole length, tail out
+    // behind, fits
+    p.scale *= 1 - 0.2 * k;
+    // steps: a little while turning, full strides on the way
+    const going = t < turn ? 0.35 * k : t > 1 - turn ? 0.35 * k : 1;
+    p.gait += Math.PI * 2 * (t * ms) / SAL_STEP_MS;
+    p.stride += going;
+    p.walk += going;
+    // her tail loosens from its curl to trail out behind her
+    p.uncurl += k;
+    p.centre += k;
+  } },
   // Sallie: a swish of the tail
   tailWag: { ms: 1400, fn: (t, p) => { p.tail += 0.45 * Math.sin(t * Math.PI * 4) * bump(t); } },
   // Sallie: a few steps on the spot, swaying as salamanders do
@@ -120,20 +143,21 @@ const IDLE = {
 
 function startMove(name, arg) {
   if (!state || !MOVES[name]) return;
-  state.moves.push({ name, arg, start: performance.now() });
+  const ms = (arg && arg.ms) || MOVES[name].ms;
+  state.moves.push({ name, arg, ms, start: performance.now() });
 }
 
 function frame(now) {
   if (!state) return;
   state.raf = requestAnimationFrame(frame);
   if (document.hidden) return;
-  const p = { lid: 0, brow: 0, eyeYaw: 0, eyePitch: 0, tilt: 0, nod: 0, hop: 0, spin: 0, squash: 0, scale: 1, tail: 0, walk: 0 };
+  const p = { lid: 0, brow: 0, eyeYaw: 0, eyePitch: 0, tilt: 0, nod: 0, hop: 0, spin: 0, squash: 0, scale: 1, tail: 0, walk: 0, stride: 0, gait: 0, uncurl: 0, centre: 0 };
   // Always: gentle breathing, so it never stands perfectly still
   const s = now / 1000;
   p.nod += 0.025 * Math.sin(s * 1.7);
   p.tilt += 0.02 * Math.sin(s * 1.1);
   state.moves = state.moves.filter((m) => {
-    const t = (now - m.start) / MOVES[m.name].ms;
+    const t = (now - m.start) / m.ms;
     if (t >= 1) { if (m.name === 'exit') p.scale = 0; return false; }
     MOVES[m.name].fn(t, p, m.arg);
     return true;
@@ -189,6 +213,10 @@ const SAL = {
     { shoulder: [-0.56, 0.2, 0.42], elbow: [-0.7, 0.15, 0.4], foot: [-0.65, 0.016, 0.66], upper: [-0.25, 1, -1], fore: [-0.1, -1, -0.6] },
     { shoulder: [-0.27, 0.22, 0.36], elbow: [-0.1, 0.1, 0.32], foot: [-0.1, 0.017, 0.45], upper: [0.25, 1, -1], fore: [0.1, -1, -0.6] },
   ],
+  // the middle of her whole length when she walks, tail out behind (x, z)
+  walkMiddle: [-0.3, -0.2],
+  // where each back leg (left, right) joins her hips
+  hips: [[-0.47, 0.15, -0.6], [-0.12, 0.15, -0.38]],
   // where her head tips forward to look ahead when she stands
   standNeck: [-0.42, 0.3, 0.64],
   helmet: [-0.406,0.5,0.598],
@@ -196,6 +224,9 @@ const SAL = {
 // How far each move turns her: head (radians), tail swing, and her
 // side-to-side sway as she walks (in model units)
 const SAL_LOOK_YAW = 0.5, SAL_LOOK_PITCH = 0.25, SAL_RAISE = 0.28, SAL_TAIL = 0.55, SAL_WAVE = 0.05;
+// Walking: how long one full step of all four legs takes (ms), how far each
+// leg swings forward and back (radians), and how high a foot lifts (model units)
+const SAL_STEP_MS = 520, SAL_STRIDE = 0.42, SAL_LIFT = 0.07;
 // Standing up like a person: her body swings up straight from her hips
 // (turning over just BEND model units there), on her back legs with her
 // tail on the ground behind for balance; her head tips forward again to
@@ -204,10 +235,13 @@ const SAL_STAND = 1.4, SAL_STAND_HEAD = 1.25, SAL_STAND_BEND = 0.2;
 const SALLIE_GLSL = `
 uniform mat4 uNode; uniform mat4 uNodeInv;
 uniform float uYaw; uniform float uPitch; uniform float uTail; uniform float uWave; uniform float uPhase; uniform float uRigid;
+uniform float uStride; uniform float uGait; uniform vec3 uHipL; uniform vec3 uHipR; uniform float uUncurl;
+attribute vec4 aTail;
 uniform float uStand; uniform float uArms; uniform float uHeadUp; uniform vec3 uStandNeck;
 uniform vec3 uShL; uniform vec3 uShR; uniform vec4 uArmL; uniform vec4 uArmR;
 uniform vec3 uNeck; uniform vec3 uHip; uniform vec3 uAnchor; uniform vec3 uStandAt;
 const float BEND = ${SAL_STAND_BEND.toFixed(3)};
+const float SAL_LIFT_GL = ${SAL_LIFT.toFixed(3)}; const float SAL_STRIDE_GL = ${SAL_STRIDE.toFixed(3)};
 mat2 salRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 // the middle of her body, side to side, at z (she curves a little: her
 // hips are further to her right than her shoulders)
@@ -260,10 +294,35 @@ vec3 salStandUp(vec3 q, out float ang) {
   ang = a;
   return vec3(q.x, y, uStandAt.z + dz * c - dy * sn);
 }
+// Walking: how far a leg turns about its shoulder or hip (front left with
+// back right, then front right with back left), and how high its foot lifts
+// as it swings forward. Returns the turn; lift gets the rise.
+float salStep(vec3 w, out vec3 pivot, out float lift) {
+  lift = 0.0; pivot = vec3(0.0);
+  if (uStride < 0.001 || uRigid > 0.5) return 0.0;
+  bool left = w.x < salMid(w.z);
+  float wa = salArm(w), wl = salLeg(w);
+  // just the back legs themselves, not her tail curled round low beside them
+  // (left leg out past her left side; right leg between her body and her tail)
+  wl *= left ? smoothstep(-0.38, -0.44, w.x)
+             : smoothstep(-0.1, -0.03, w.x) * smoothstep(0.4, 0.33, w.x) * smoothstep(-0.6, -0.52, w.z) * smoothstep(0.0, -0.08, w.z);
+  if (wa + wl < 0.001) return 0.0;
+  bool front = wa >= wl;
+  pivot = front ? (left ? uShL : uShR) : (left ? uHipL : uHipR);
+  float ph = uGait + ((front == left) ? 0.0 : 3.14159265);
+  float wt = max(wa, wl);
+  float reach = clamp(length(w.xz - pivot.xz) / 0.25, 0.0, 1.0);
+  lift = SAL_LIFT_GL * max(0.0, cos(ph)) * wt * reach * (uStride / SAL_STRIDE_GL);
+  // forward is +z for both sides, so the turn is the other way on the right
+  return uStride * sin(ph) * wt * (left ? 1.0 : -1.0);
+}
 vec3 salBend(vec3 q, vec3 w, out float ang) {
   float wf = salFront(w), wa = salArm(w);
   // walking: a sideways wave down her body, bigger toward the tail
   q.x += uWave * sin(w.z * 6.0 - uPhase) * (0.35 + 0.65 * smoothstep(uNeck.z, uHip.z - 0.6, w.z)) * (1.0 - 0.7 * wf);
+  vec3 piv; float lift;
+  float stp = salStep(w, piv, lift);
+  if (stp != 0.0 || lift > 0.0) { vec2 g = salRot(stp) * (q.xz - piv.xz); q.xz = piv.xz + g; q.y += lift; }
   vec2 h = salRot(uTail * salTail(w)) * (q.xz - uHip.xz); q.xz = uHip.xz + h;
   // front legs swing back along her sides (each its own way: in the scan
   // her left one reaches forward and her right one is already back a bit)
@@ -278,6 +337,8 @@ vec3 salBend(vec3 q, vec3 w, out float ang) {
 }
 vec3 salTurn(vec3 n, vec3 w, float ang) {
   float wf = salFront(w);
+  vec3 piv; float lift;
+  n.xz = salRot(salStep(w, piv, lift)) * n.xz;
   vec4 turn = w.x < salMid(w.z) ? uArmL : uArmR;
   n = salSpin(n, turn.xyz, turn.w * uArms * salArm(w));
   n.yz = salRot(-salHead(w) * uHeadUp) * n.yz;
@@ -297,15 +358,17 @@ function sallieMaterial(mesh, toModel, uniforms, rigid) {
     sh.vertexShader = SALLIE_GLSL + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         {
-          vec3 qn = (uNode * vec4(position, 1.0)).xyz;
+          vec3 qn = (uNode * vec4(position, 1.0)).xyz + aTail.xyz * uUncurl;
           vec3 wn = uRigid > 0.5 ? uAnchor : qn;
           float angN;
           salBend(qn, wn, angN);
-          objectNormal = normalize(mat3(uNodeInv) * salTurn(normalize(mat3(uNode) * objectNormal), wn, angN));
+          vec3 nm = normalize(mat3(uNode) * objectNormal);
+          nm.xz = salRot(aTail.w * uUncurl) * nm.xz;
+          objectNormal = normalize(mat3(uNodeInv) * salTurn(nm, wn, angN));
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
-          vec3 q = (uNode * vec4(position, 1.0)).xyz;
+          vec3 q = (uNode * vec4(position, 1.0)).xyz + aTail.xyz * uUncurl;
           vec3 w = uRigid > 0.5 ? uAnchor : q;
           float ang;
           transformed = (uNodeInv * vec4(salBend(q, w, ang), 1.0)).xyz;
@@ -333,10 +396,83 @@ function armTurn(a) {
   return new Vector4(sgn * q.x / sn, sgn * q.y / sn, sgn * q.z / sn, ang);
 }
 
+// Her tail lies curled round beside her. For walking, each point of it gets
+// where it would be with the curl loosened (SAL_TAIL_LOOSE of it left), so it
+// trails out behind her: aTail = (that move, model units; how far its
+// direction turns, radians). The tail's middle line is found from the model
+// itself: its points, in slices around the middle of the curl.
+const SAL_TAIL_LOOSE = 0.68;
+function tailUncurl(geo, toModel, helmet) {
+  const pos = geo.attributes.position, n = pos.count;
+  const out = new Float32Array(n * 4);
+  geo.setAttribute('aTail', new BufferAttribute(out, 4));
+  if (helmet) return;
+  const P = [], v = new Vector3();
+  for (let i = 0; i < n; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(toModel); P.push([v.x, v.y, v.z]); }
+  // the tail: behind her hips, out past her right side, and its tip curled
+  // round toward her right front foot (not her back legs)
+  const C = [0.33, -0.15];
+  const isTail = ([x, , z]) => x > -0.4 && (z < -0.7 || x > 0.42 || (z > 0.3 && x > 0.05));
+  const BIN = 4 * Math.PI / 180, start = -2.36, bins = new Map();
+  for (const q of P) {
+    if (!isTail(q)) continue;
+    const a = Math.atan2(q[2] - C[1], q[0] - C[0]);
+    if (a < start) continue;   // her hips, before the tail starts
+    const b = Math.floor((a - start) / BIN);
+    const e = bins.get(b) || [0, 0, 0, 0]; e[0] += q[0]; e[1] += q[1]; e[2] += q[2]; e[3]++; bins.set(b, e);
+  }
+  const line = [...bins.keys()].sort((a, b) => a - b).map((b) => { const e = bins.get(b); return [e[0] / e[3], e[1] / e[3], e[2] / e[3]]; })
+    .filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[2] - a[i - 1][2]) > 0.01);
+  if (line.length < 4) return;
+  // its length so far and its heading (radians, as atan2(x, z)) at each point
+  const S = [0], H = [];
+  for (let i = 1; i < line.length; i++) S.push(S[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][2] - line[i - 1][2]));
+  for (let i = 0; i < line.length; i++) {
+    const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)];
+    let h = Math.atan2(b[0] - a[0], b[2] - a[2]);
+    if (i) while (h - H[i - 1] > Math.PI) h -= Math.PI * 2;
+    if (i) while (h - H[i - 1] < -Math.PI) h += Math.PI * 2;
+    H.push(h);
+  }
+  // the loosened line: the same length, turning only part as much, and
+  // swinging round near its start to come straight out behind her hips
+  // (the way her body runs there)
+  const BACK = 2.88;
+  const H2 = H.map((h, i) => H[0] + (BACK - H[0]) * Math.min(1, S[i] / 0.25) + (h - H[0]) * SAL_TAIL_LOOSE);
+  const L2 = [[line[0][0], line[0][2]]];
+  for (let i = 1; i < line.length; i++) {
+    const ds = S[i] - S[i - 1], h = (H2[i] + H2[i - 1]) / 2;
+    L2.push([L2[i - 1][0] + Math.sin(h) * ds, L2[i - 1][1] + Math.cos(h) * ds]);
+  }
+  // each point of the tail: where along the line it is and how far to one side
+  for (let i = 0; i < n; i++) {
+    const [x, , z] = P[i];
+    let best = 1e9, bi = -1, bt = 0;
+    for (let j = 0; j < line.length - 1; j++) {
+      const ax = line[j][0], az = line[j][2], dx = line[j + 1][0] - ax, dz = line[j + 1][2] - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+      const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+      if (d < best) { best = d; bi = j; bt = t; }
+    }
+    if (best > 0.16) continue;
+    const s = S[bi] + (S[bi + 1] - S[bi]) * bt;
+    const k = Math.min(1, s / 0.12);
+    if (k <= 0) continue;
+    const h = H[bi] + (H[bi + 1] - H[bi]) * bt, h2 = H2[bi] + (H2[bi + 1] - H2[bi]) * bt;
+    const cx = line[bi][0] + (line[bi + 1][0] - line[bi][0]) * bt, cz = line[bi][2] + (line[bi + 1][2] - line[bi][2]) * bt;
+    const nx = L2[bi][0] + (L2[bi + 1][0] - L2[bi][0]) * bt, nz = L2[bi][1] + (L2[bi + 1][1] - L2[bi][1]) * bt;
+    // its offset from the line, turned with the line
+    const ox = x - cx, oz = z - cz, d = h2 - h, c = Math.cos(d), sn = Math.sin(d);
+    const tx = nx + ox * c + oz * sn, tz = nz - ox * sn + oz * c;
+    out[i * 4] = (tx - x) * k; out[i * 4 + 2] = (tz - z) * k; out[i * 4 + 3] = d * k;
+  }
+}
+
 function setupSallie(model) {
   const v3 = (a) => new Vector3(a[0], a[1], a[2]);
   const uniforms = {
     uYaw: { value: 0 }, uPitch: { value: 0 }, uTail: { value: 0 }, uWave: { value: 0 }, uPhase: { value: 0 }, uStand: { value: 0 },
+    uStride: { value: 0 }, uGait: { value: 0 }, uUncurl: { value: 0 }, uHipL: { value: v3(SAL.hips[0]) }, uHipR: { value: v3(SAL.hips[1]) },
     uStandAt: { value: v3(SAL.standAt) }, uArms: { value: 0 },
     uHeadUp: { value: 0 }, uStandNeck: { value: v3(SAL.standNeck) },
     uShL: { value: v3(SAL.arms[0].shoulder) }, uShR: { value: v3(SAL.arms[1].shoulder) },
@@ -348,7 +484,9 @@ function setupSallie(model) {
   model.traverse((o) => {
     if (!o.isMesh) return;
     // the shader works in the model's own frame: from the mesh's (packed) frame to it and back
-    sallieMaterial(o, rootInv.clone().multiply(o.matrixWorld), uniforms, /helmet/i.test(o.name));
+    const toModel = rootInv.clone().multiply(o.matrixWorld), helmet = /helmet/i.test(o.name);
+    tailUncurl(o.geometry, toModel, helmet);
+    sallieMaterial(o, toModel, uniforms, helmet);
     o.frustumCulled = false;
   });
   return uniforms;
@@ -373,9 +511,22 @@ function applySallie(p, secs) {
   state.camera.lookAt(state.lookAt);
   u.uTail.value = SAL_TAIL * p.tail + 0.06 * Math.sin(secs * 0.9);
   u.uWave.value = SAL_WAVE * Math.min(1, p.walk);
-  u.uPhase.value = secs * 9;
+  // walking: her body sways in time with her steps
+  u.uStride.value = SAL_STRIDE * Math.min(1, p.stride);
+  u.uGait.value = p.gait;
+  u.uUncurl.value = clamp01(p.uncurl);
+  u.uPhase.value = p.stride > 0 ? p.gait : secs * 9;
   holder.rotation.set(p.nod * 0.6, p.spin, p.tilt * 0.6);
   holder.position.set(0, base.lift * p.hop * 4, 0);
+  // walking, with her tail out behind her: she turns about the middle of her
+  // whole length (her hips), which stays where it is in the picture
+  const kc = clamp01(p.centre);
+  if (kc > 0) {
+    const m = state.model.position, hx = (SAL.walkMiddle[0] + m.x) * kc, hz = (SAL.walkMiddle[1] + m.z) * kc;
+    const c = Math.cos(p.spin), sn = Math.sin(p.spin), sc0 = Math.max(0.0001, p.scale);
+    holder.position.x += hx - (c * hx + sn * hz) * sc0;
+    holder.position.z += hz - (-sn * hx + c * hz) * sc0;
+  }
   const sc = Math.max(0.0001, p.scale);
   holder.scale.set(sc * (1 + p.squash), sc * (1 - p.squash), sc * (1 + p.squash));
 }
@@ -447,7 +598,7 @@ async function mount(container, who) {
   renderer.domElement.style.cursor = 'pointer';
   renderer.domElement.addEventListener('click', () => startMove('wiggle'));
 
-  state = { who, uniforms, renderer, scene, camera, cams, lookAt: look.clone(), stand: 0, standGoal: 0, holder, bones, moves: [], look: { x: 0, y: 0 }, lookGoal: { x: 0, y: 0 }, nextIdle: performance.now() + 2500, base: { lift: who === 'sallie' ? sz.y * 0.12 : sz.y * 0.25 }, model, gone: false };
+  state = { who, uniforms, renderer, scene, camera, cams, viewYaw: yaw, viewPitch: pit, lookAt: look.clone(), stand: 0, standGoal: 0, holder, bones, moves: [], look: { x: 0, y: 0 }, lookGoal: { x: 0, y: 0 }, nextIdle: performance.now() + 2500, base: { lift: who === 'sallie' ? sz.y * 0.12 : sz.y * 0.25 }, model, gone: false };
   startMove('enter');
   setTimeout(() => startMove('blink'), 1200);
   state.raf = requestAnimationFrame(frame);
@@ -455,6 +606,21 @@ async function mount(container, who) {
 }
 
 function play(name, arg) { if (state) { state.gone = false; startMove(name, arg); } }
+
+// Sallie walks to another spot on the page: (dx, dy) is the way she's going
+// on screen (pixels), ms how long the whole walk takes, turnMs each of her
+// turns to face that way and back. She faces the way she goes as seen from
+// the camera, which looks down on her from one side.
+function walk(dx, dy, ms, turnMs = 300) {
+  if (!state) return;
+  const y = state.viewYaw, pitch = state.viewPitch;
+  // a step down the screen is further across the ground, seen from above at a slant
+  const down = 1 / Math.max(0.3, Math.sin(pitch));
+  const gx = dx * Math.cos(y) + dy * down * Math.sin(y), gz = -dx * Math.sin(y) + dy * down * Math.cos(y);
+  const face = Math.atan2(gx, gz);
+  state.gone = false;
+  startMove('walk', { face, ms, turn: turnMs });
+}
 
 // Sallie stands up on her back legs (true) or drops back on all fours (false)
 function stand(on) { if (state) state.standGoal = on ? 1 : 0; }
@@ -483,4 +649,4 @@ function unmount() {
   state = null;
 }
 
-window.FCSClippy = { mount, play, lookToward, stand, leave, unmount };
+window.FCSClippy = { mount, play, lookToward, stand, walk, leave, unmount };
