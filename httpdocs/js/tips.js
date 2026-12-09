@@ -455,6 +455,7 @@
   let pointingAt = null;   // the feature Clippy is standing beside
   let asking = false;      // showing tips because someone asked (Ask Clippy)
   let site = null;         // GET /api/site-status: what the webmasters have turned off
+  let notices = [];        // coming votes and meetings still to be acknowledged this visit
 
   const token = () => sessionStorage.getItem('sessionToken');
   const isStaff = () => window.FCSRole && FCSRole.isAdminOrWebmaster();
@@ -1019,8 +1020,10 @@
   // Shows the next tip in the queue, once nothing else is in the way
   async function showNext() {
     clearTimeout(waitTimer);
-    if (!prefs || (!prefs.enabled && !asking) || showing) return;
-    if (!asking) queue = queue.filter(t => !prefs.seen.includes(t.id));
+    // a vote or meeting announcement comes up even with tips turned off
+    const forced = queue.length && queue[0].notice;
+    if (!prefs || (!prefs.enabled && !asking && !forced) || showing) return;
+    if (!asking) queue = queue.filter(t => t.notice || !prefs.seen.includes(t.id));
     if (!queue.length) { asking = false; dismissClippy(); return; }
     // Wait for the "What's new" card, a 3D view or the sign-in screen to go away
     if (document.getElementById('site-updates-card') || document.querySelector('.terrain3d-overlay') || !token()) {
@@ -1046,9 +1049,16 @@
     const foot = el('div', 'fcs-tip-foot');
     const off = el('button', 'fcs-tip-off', 'Turn off tips');
     off.type = 'button';
-    const ok = el('button', 'fcs-tip-ok', left ? `Next tip (${left} more)` : 'Got it');
+    const ok = el('button', 'fcs-tip-ok', tip.notice ? 'Got it' : left ? `Next tip (${left} more)` : 'Got it');
     ok.type = 'button';
-    if (prefs.enabled) foot.appendChild(off);
+    if (tip.notice) ok.title = 'Tap to say you\'ve seen this. Until you do, I\'ll keep mentioning it.';
+    if (prefs.enabled && !tip.notice) foot.appendChild(off);
+    let openTab = null;
+    if (tip.notice && tip.target && visible(document.querySelector(tip.target))) {
+      openTab = el('button', 'fcs-tip-show', tip.notice.kind === 'vote' ? 'Open Votes' : 'Open Meetings');
+      openTab.type = 'button';
+      foot.appendChild(openTab);
+    }
     let showMe = null, undo = null;
     if (tip.demo) {
       showMe = el('button', 'fcs-tip-show', 'Show me');
@@ -1064,7 +1074,7 @@
     card.appendChild(head);
     const step = lessonStep(tip);
     if (step) card.appendChild(el('div', 'fcs-tip-step', step));
-    card.appendChild(el('p', null, tipText(tip.text))); card.appendChild(foot); card.appendChild(credit);
+    card.appendChild(el('p', null, tip.notice ? tip.text : tipText(tip.text))); card.appendChild(foot); card.appendChild(credit);
 
     let target = null;
     try { target = tip.target ? document.querySelector(tip.target) : null; } catch (err) { target = null; } // (an older browser without :has())
@@ -1108,11 +1118,16 @@
     lookAt(spot, S, r);
     if (target && clippyLive && window.FCSClippy) FCSClippy.play('point');
 
-    const done = () => { markSeen(tip); hideBubble(); document.removeEventListener('keydown', onKey); };
-    const closeAll = () => { done(); queue = []; asking = false; dismissClippy(); };
+    const done = () => { if (!tip.notice) markSeen(tip); hideBubble(); document.removeEventListener('keydown', onKey); };
+    const closeAll = () => { if (tip.notice) dropNotice(tip); done(); queue = []; asking = false; dismissClippy(); };
     const onKey = (e) => { if (e.key === 'Escape' && showing === tip && !document.querySelector('.terrain3d-overlay')) closeAll(); };
     x.addEventListener('click', closeAll);
-    ok.addEventListener('click', () => { done(); setTimeout(showNext, 250); });
+    ok.addEventListener('click', () => { if (tip.notice) ackNotice(tip); done(); setTimeout(showNext, 250); });
+    if (openTab) openTab.addEventListener('click', () => {
+      ackNotice(tip); done();
+      const t = document.querySelector(tip.target);
+      if (t) t.click();   // opening the tab brings its own tips
+    });
     if (showMe) {
       // "Show me" does one step per tap: the member moves it on with the same button
       let before = null, steps = null, at = 0;
@@ -1228,7 +1243,12 @@
   // A tab was opened: a few of its unread tips replace whatever was waiting
   function onTab(tab) {
     if (asking) { asking = false; hideBubble(); queue = []; dismissClippy(); }
-    if (!prefs || !prefs.enabled) return;
+    if (!prefs) return;
+    if (!prefs.enabled) {
+      // only the announcements: one interrupted by the tab change comes back
+      if (showing && showing.notice) { hideBubble(); queue = notices.slice(); setTimeout(showNext, 400); }
+      return;
+    }
     hideBubble();
     // Votes and Meetings load their cards after the tab opens; wait for them
     // so tips about a ballot, a result or a Join button can find it
@@ -1237,7 +1257,7 @@
       return;
     }
     const mine = unread(tipsFor(tab));
-    queue = keepLessons(mine.slice(0, AUTO_PER_VISIT), mine);
+    queue = notices.concat(keepLessons(mine.slice(0, AUTO_PER_VISIT), mine));
     if (!queue.length) { dismissClippy(); return; }
     // The map's own buttons (3D, Sink Scan) are drawn a moment after the tab opens
     setTimeout(showNext, tab === 'map-tab' ? 1200 : 400);
@@ -1321,6 +1341,59 @@
     btn.hidden = !want || !!document.getElementById('fcs-tip-wrap');
   }
 
+  // ---- Announcements of coming votes and meetings ----------------------------
+  // Every member is told about each coming vote (they can vote in) and meeting,
+  // even with tips turned off, until they tap "Got it". After that, once a day
+  // up to the day itself: a meeting's day, the day a vote opens, or for an open
+  // vote they haven't voted in yet, each day until it closes.
+  const localDay = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  function whenText(iso) {
+    const d = new Date(iso), today = localDay(Date.now()), tmrw = localDay(Date.now() + 86400000);
+    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    if (localDay(d) === today) return `today at ${time}`;
+    if (localDay(d) === tmrw) return `tomorrow at ${time}`;
+    return `on ${d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} at ${time}`;
+  }
+  function noticeTip(n) {
+    const reminder = !!n.ackAt;
+    if (n.kind === 'meeting') {
+      const where = n.location ? ` at ${n.location}` : '';
+      const video = n.video && n.video !== 'none' ? (n.location ? ', or join by video' : ' by video') : '';
+      const text = n.state === 'now'
+        ? `"${n.title}" is happening right now${where}${video}. The Meetings tab has the details${n.video !== 'none' ? ' and the Join button' : ''}.`
+        : `${reminder ? 'Just a reminder: ' : ''}"${n.title}" is ${whenText(n.startsAt)}${where}${video}. The Meetings tab has the details and an Add to calendar button.`;
+      return { id: 'notice-' + n.key, notice: n, title: n.state === 'now' ? '📅 Meeting happening now' : reminder ? '📅 Meeting reminder' : '📅 Meeting coming up', text,
+        target: '.tab[data-tab="meetings-tab"]' };
+    }
+    const text = n.state === 'scheduled'
+      ? `${reminder ? 'Just a reminder: a' : 'A'} member vote is coming up: "${n.title}". Voting opens ${whenText(n.opensAt)} and closes ${whenText(n.closesAt)}. The Votes tab appears when it opens.`
+      : `${reminder ? 'Just a reminder: a' : 'A'} member vote is open: "${n.title}". Voting closes ${whenText(n.closesAt)}. Open the Votes tab to cast your secret ballot.`;
+    return { id: 'notice-' + n.key, notice: n, title: reminder ? '🗳️ Vote reminder' : n.state === 'scheduled' ? '🗳️ Vote coming up' : '🗳️ Time to vote', text,
+      target: n.state === 'open' ? '.tab[data-tab="votes-tab"]' : null };
+  }
+  async function loadNotices() {
+    let items = [];
+    try {
+      const res = await fetch('/api/civic/notices', { headers: { Authorization: 'Bearer ' + token() } });
+      if (res.ok) items = (await res.json()).items || [];
+    } catch (err) { items = []; }
+    const today = localDay(Date.now());
+    const dayOf = (n) => localDay(n.kind === 'meeting' ? n.startsAt : n.state === 'scheduled' ? n.opensAt : n.closesAt);
+    return items
+      .filter(n => !n.ackAt || (n.remindedOn !== today && today <= dayOf(n)))
+      .sort((a, b) => (a.ackAt ? 1 : 0) - (b.ackAt ? 1 : 0))
+      .map(noticeTip);
+  }
+  function dropNotice(tip) { notices = notices.filter(t => t.id !== tip.id); }
+  function ackNotice(tip) {
+    dropNotice(tip);
+    fetch('/api/civic/notices/ack', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: tip.notice.key, today: localDay(Date.now()) }),
+    }).catch(() => {});
+  }
+
   // After login: load this account's setting, then show the welcome tip and
   // those for the tab that's open
   async function startAfterLogin() {
@@ -1337,9 +1410,11 @@
       prefs = null;
     }
     updateMenu();
-    if (!prefs || !prefs.enabled || !loggedIn) return;
-    queue = loginQueue();
-    setTimeout(showNext, 800);
+    if (!prefs || !loggedIn) return;
+    notices = await loadNotices();
+    if (!loggedIn) return;
+    queue = notices.concat(prefs.enabled ? loginQueue() : []);
+    if (queue.length) setTimeout(showNext, 800);
   }
 
   function stop() {
@@ -1348,6 +1423,7 @@
     clearTimeout(waitTimer);
     hide();
     queue = [];
+    notices = [];
     prefs = null;
     updateAskButton();
   }

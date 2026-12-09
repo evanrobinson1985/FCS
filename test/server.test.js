@@ -6124,3 +6124,32 @@ describe("member votes and meetings", () => {
     assert.equal((await request(app).get("/api/civic/summary").set(member)).body.showMeetings, false);
   });
 });
+
+describe("vote and meeting announcements", () => {
+  test("listed until acknowledged; the acknowledgement and today's date are saved per member", async () => {
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    const webmaster = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const m = (await request(app).post("/api/meetings").set(webmaster).send({ title: "Board meeting", startsAt: new Date(Date.now() + 3 * 86400000).toISOString(), location: "Ocala" })).body.meeting;
+    const v = (await request(app).post("/api/votes").set(webmaster).send({ title: "Next trip", options: ["Lake", "Coast"], eligibility: "all", opensAt: new Date(Date.now() + 86400000).toISOString(), closesAt: new Date(Date.now() + 5 * 86400000).toISOString() })).body.vote;
+    let items = (await request(app).get("/api/civic/notices").set(member)).body.items;
+    const mi = items.find((i) => i.key === "meeting:" + m.id), vi = items.find((i) => i.key === "vote:" + v.id);
+    assert.equal(mi.ackAt, null);
+    assert.equal(vi.state, "scheduled");
+    assert.equal((await request(app).post("/api/civic/notices/ack").set(member).send({ key: "meeting:" + m.id, today: "2026-12-09" })).status, 200);
+    assert.equal((await request(app).post("/api/civic/notices/ack").set(member).send({ key: "meeting:nope", today: "2026-12-09" })).status, 404);
+    assert.equal((await request(app).post("/api/civic/notices/ack").set(member).send({ key: "meeting:" + m.id, today: "soon" })).status, 400);
+    items = (await request(app).get("/api/civic/notices").set(member)).body.items;
+    const after = items.find((i) => i.key === "meeting:" + m.id);
+    assert.ok(after.ackAt);
+    assert.equal(after.remindedOn, "2026-12-09");
+    // another member hasn't acknowledged it
+    const wi = (await request(app).get("/api/civic/notices").set(webmaster)).body.items.find((i) => i.key === "meeting:" + m.id);
+    assert.equal(wi.ackAt, null);
+    // a cancelled meeting is no longer announced
+    await request(app).patch(`/api/meetings/${m.id}`).set(webmaster).send({ action: "cancel" });
+    items = (await request(app).get("/api/civic/notices").set(member)).body.items;
+    assert.ok(!items.some((i) => i.key === "meeting:" + m.id));
+    await request(app).delete(`/api/meetings/${m.id}`).set(webmaster);
+    await request(app).delete(`/api/votes/${v.id}`).set(webmaster);
+  });
+});

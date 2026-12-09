@@ -790,7 +790,7 @@ const MAX_STAFF_LOG = 10000;
 let staffLog = [];
 try { const raw = JSON.parse(fs.readFileSync(STAFF_LOG_FILE, "utf8")); if (Array.isArray(raw)) staffLog = raw; } catch { staffLog = []; }
 // Routine requests that aren't changes worth a line (or are logged elsewhere)
-const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/tips-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
+const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/civic/notices/ack", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/tips-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
 // The request fields worth recording - names, ids and choices, never secrets
 const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "paypalAccount", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
 app.use((req, res, next) => {
@@ -2485,6 +2485,57 @@ app.delete("/api/meetings/:id", authenticateToken, requireRole("webmaster"), (re
   if (i < 0) return res.status(404).json({ error: "Not found." });
   list.splice(i, 1);
   saveMeetings(list);
+  res.json({ success: true });
+});
+
+// ---- Sallie/Clippy announcements of votes and meetings ---------------------
+// Each member is told about every coming vote (they can vote in) and meeting
+// until they tap the button to say they've seen it; after that, once a day
+// up to the day itself (the browser decides which day, in the member's own
+// time zone, and sends it as "today"). Stored per account in civicNotices:
+// { "<kind>:<id>": { ackAt, remindedOn } }.
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+app.get("/api/civic/notices", authenticateToken, (req, res) => {
+  const now = Date.now();
+  const me = meUser(req);
+  if (!me) return res.status(404).json({ error: "User not found" });
+  const duesState = dues.duesStatus(me, duesOptions()).state;
+  const acks = me.civicNotices || {};
+  const items = [];
+  for (const v of loadVotes()) {
+    const state = votes.voteState(v, now);
+    if (state !== "scheduled" && state !== "open") continue;
+    if (!votes.eligibility(v, me, duesState).ok || (v.voters || []).includes(me.username)) continue;
+    const a = acks["vote:" + v.id] || {};
+    items.push({ key: "vote:" + v.id, kind: "vote", id: v.id, title: v.title, state, opensAt: v.opensAt, closesAt: v.closesAt, ackAt: a.ackAt || null, remindedOn: a.remindedOn || null });
+  }
+  for (const m of loadMeetings()) {
+    if (m.cancelled) continue;
+    const { start, end } = votes.meetingTimes(m);
+    if (now >= end) continue;
+    const a = acks["meeting:" + m.id] || {};
+    items.push({ key: "meeting:" + m.id, kind: "meeting", id: m.id, title: m.title, state: now < start ? "upcoming" : "now", startsAt: m.startsAt, durationMinutes: m.durationMinutes, location: m.location || "", video: m.video, ackAt: a.ackAt || null, remindedOn: a.remindedOn || null });
+  }
+  res.json({ items });
+});
+
+app.post("/api/civic/notices/ack", authenticateToken, express.json(), (req, res) => {
+  const { key, today } = req.body || {};
+  if (typeof key !== "string" || !/^(vote|meeting):[\w-]{1,64}$/.test(key)) return res.status(400).json({ error: "Unknown notice." });
+  if (typeof today !== "string" || !DAY_RE.test(today)) return res.status(400).json({ error: "today must be a date (YYYY-MM-DD)." });
+  const [kind, id] = key.split(":");
+  const exists = kind === "vote" ? loadVotes().some((v) => v.id === id) : loadMeetings().some((m) => m.id === id);
+  if (!exists) return res.status(404).json({ error: "Not found." });
+  const users = loadUsers();
+  const user = users.find((u) => u.username === req.user.username);
+  if (!user) return res.status(404).json({ error: "User not found" });
+  // drop notes about votes and meetings that no longer exist
+  const live = new Set(loadVotes().map((v) => "vote:" + v.id).concat(loadMeetings().map((m) => "meeting:" + m.id)));
+  const next = {};
+  for (const [k, v] of Object.entries(user.civicNotices || {})) if (live.has(k)) next[k] = v;
+  next[key] = { ackAt: (next[key] && next[key].ackAt) || new Date().toISOString(), remindedOn: today };
+  user.civicNotices = next;
+  saveUsers(users, { backup: false });
   res.json({ success: true });
 });
 
