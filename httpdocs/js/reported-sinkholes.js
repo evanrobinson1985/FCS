@@ -49,6 +49,35 @@
     return parts.join(', ');
   }
 
+  // The field notes from the report, fetched when its popup first opens
+  const notesCache = new Map();
+  function fieldNotes(r) {
+    const wrap = document.createElement('div');
+    wrap.className = 'reported-sinkhole-notes';
+    const h = document.createElement('strong');
+    h.textContent = 'Field notes:';
+    wrap.appendChild(h);
+    const body = document.createElement('div');
+    body.textContent = 'Loading…';
+    wrap.appendChild(body);
+    if (!notesCache.has(r.ref)) {
+      notesCache.set(r.ref, fetch('/api/subsidence-reports/notes?ref=' + encodeURIComponent(r.ref), {
+        headers: { 'Authorization': 'Bearer ' + sessionStorage.getItem('sessionToken') },
+      }).then((res) => (res.ok ? res.json() : Promise.reject(new Error('HTTP ' + res.status))))
+        .catch((err) => { notesCache.delete(r.ref); throw err; }));
+    }
+    notesCache.get(r.ref).then((d) => {
+      const list = d.reports || [];
+      const near = (x) => Math.abs(x.lat - r.lat) < 1e-4 && Math.abs(x.lng - r.lng) < 1e-4;
+      const mine = list.find(near) || list[0];
+      const notes = mine ? mine.notes : [];
+      body.textContent = '';
+      if (!notes.length) { body.textContent = 'None.'; return; }
+      notes.forEach((t) => { const p = document.createElement('p'); p.textContent = t; body.appendChild(p); });
+    }).catch(() => { body.textContent = 'Couldn’t load the notes. Close and reopen this to try again.'; });
+    return wrap;
+  }
+
   // Built from DOM nodes, never HTML strings: the text comes from a public
   // service, not from us.
   function popupFor(r) {
@@ -82,6 +111,7 @@
     line('Drainage nearby', r.drainage);
     line('Location', r.accuracy);
     line('FDEP report', r.ref);
+    if (r.hasNotes) box.appendChild(fieldNotes(r));
     const note = document.createElement('p');
     note.className = 'reported-sinkhole-note';
     note.textContent = r.verified === 'U'

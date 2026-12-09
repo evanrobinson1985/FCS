@@ -12,8 +12,8 @@ vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "httpdocs", "js", "sinkhole-scan.js"), "utf8"), ctx);
 const { matchReports, isReported } = ctx.window.SinkholeScan;
 
-test("never asks the service for the reporter's name, city, zip or comments", () => {
-  for (const f of ["RPT_NAME", "OCITY", "OZIP", "COMMENTS", "COMMENTS_2", "RPT_SOURCE", "ACCESS_"]) {
+test("never asks the service for the reporter's name, city or zip", () => {
+  for (const f of ["RPT_NAME", "OCITY", "OZIP", "RPT_SOURCE", "ACCESS_"]) {
     assert.ok(!sr.OUT_FIELDS.includes(f), f);
   }
 });
@@ -109,4 +109,21 @@ test("a 'not a sinkhole' report alone doesn't force a depression into view", () 
   matchReports([f], [report({ lat: 28.5, lng: -82.4, verified: "N" })]);
   assert.equal(f.reports.length, 1);
   assert.equal(isReported(f), false);
+});
+
+test("obvious coordinate slips are corrected; others still left out", () => {
+  const a = sr.cleanReport({ LATDD: 30.0383, LONGDD: 82.9404, ACCURACY: "GPS" });
+  assert.deepEqual([a.lat, a.lng], [30.0383, -82.9404]);
+  assert.match(a.accuracy, /corrected/);
+  const b = sr.cleanReport({ LATDD: -82.158575, LONGDD: 29.211347 });
+  assert.ok(Math.abs(b.lat - 29.2113) < 1e-3 && Math.abs(b.lng + 82.1586) < 1e-3);
+  assert.equal(sr.cleanReport({ LATDD: 28.78, LONGDD: 0 }), null);
+  assert.equal(sr.cleanReport({ LATDD: 0, LONGDD: -81.02 }), null);
+  assert.doesNotMatch(sr.cleanReport({ LATDD: 28.5, LONGDD: -82.2 }).accuracy, /corrected/);
+});
+
+test("field notes are kept, with the old '. END. . .' filler taken off", () => {
+  const r = sr.cleanReport({ LATDD: 28.5, LONGDD: -82.2, COMMENTS: "15 FT. DIAMETER SOFT SAND. END. . . . .", COMMENTS_2: "Moved to address given." });
+  assert.deepEqual(r.notes, ["15 FT. DIAMETER SOFT SAND.", "Moved to address given."]);
+  assert.deepEqual(sr.cleanReport({ LATDD: 28.5, LONGDD: -82.2, COMMENTS: ". ." }).notes, []);
 });

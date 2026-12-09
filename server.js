@@ -4952,7 +4952,8 @@ app.get("/api/subsidence-reports", authenticateToken, async (req, res) => {
     return res.status(403).json({ error: "The Reported sinkholes layer is turned off on this site." });
   }
   let c = loadSubsidenceCache();
-  const stale = !c || Date.now() - c.fetchedAt > SUBSIDENCE_MAX_AGE_MS;
+  // (a copy saved before field notes were kept counts as old)
+  const stale = !c || Date.now() - c.fetchedAt > SUBSIDENCE_MAX_AGE_MS || !c.reports.some((r) => Array.isArray(r.notes));
   if (stale) {
     if (c) {
       // Answer now from the old copy; refresh in the background.
@@ -4965,7 +4966,25 @@ app.get("/api/subsidence-reports", authenticateToken, async (req, res) => {
     }
   }
   res.set("Cache-Control", "private, max-age=3600");
-  res.json({ fetchedAt: new Date(c.fetchedAt).toISOString(), source: "Florida Department of Environmental Protection, Florida Geological Survey: Subsidence Incident Reports", reports: c.reports });
+  // the field notes are long, so they're fetched one report at a time (below)
+  const reports = c.reports.map(({ notes, ...r }) => (notes && notes.length ? { ...r, hasNotes: true } : r));
+  res.json({ fetchedAt: new Date(c.fetchedAt).toISOString(), source: "Florida Department of Environmental Protection, Florida Geological Survey: Subsidence Incident Reports", reports });
+});
+
+// One report's field notes (a few report numbers are used twice, so each
+// match comes with its location)
+app.get("/api/subsidence-reports/notes", authenticateToken, (req, res) => {
+  if (req.user.role !== "webmaster" && (siteConfig.hiddenMapTools || []).includes("reported-sinkholes")) {
+    return res.status(403).json({ error: "The Reported sinkholes layer is turned off on this site." });
+  }
+  const ref = typeof req.query.ref === "string" ? req.query.ref.trim() : "";
+  if (!ref || ref.length > 20) return res.status(400).json({ error: "Which report?" });
+  const c = loadSubsidenceCache();
+  if (!c) return res.status(404).json({ error: "Not found." });
+  const matches = c.reports.filter((r) => r.ref === ref).map((r) => ({ lat: r.lat, lng: r.lng, notes: r.notes || [] }));
+  if (!matches.length) return res.status(404).json({ error: "Not found." });
+  res.set("Cache-Control", "private, max-age=3600");
+  res.json({ ref, reports: matches });
 });
 
 app.get("/api/states", (req, res) => {
