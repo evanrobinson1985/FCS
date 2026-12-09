@@ -934,6 +934,10 @@ input[type="file"] {
     .mc-select { width: 100%; padding: 5px; margin-top: 2px; }
     .mc-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #64748b; margin-top: 4px; }
     .mc-key .mc-key-end { margin-left: auto; }
+    /* a card across the whole row, its settings side by side in one line */
+    .mc-group.mc-wide { grid-column: 1 / -1; }
+    .mc-wide .mc-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; padding: 4px 0 8px; }
+    .mc-wide .mc-item .mc-name, .mc-wide .mc-setting, .mc-wide .mc-key { margin: 0; }
     .rs-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 4px; }
     .reported-sinkhole-note { font-size: 11px; color: #64748b; font-style: italic; }
     .mc-ramp { display: inline-block; flex: 1; max-width: 120px; height: 8px; border-radius: 2px; }
