@@ -328,12 +328,12 @@
     const acts = el('div', 'civic-actions');
     const m = el('div', 'civic-msg');
     if (mt.videoLink && !mt.cancelled) {
-      const a = el('a', 'btn primary', manager && mt.state === 'upcoming' ? 'Open video room (test)' : 'Join video meeting');
+      const a = el('a', 'btn primary civic-join', manager && mt.state === 'upcoming' ? 'Open video room (test)' : 'Join video meeting');
       a.href = mt.videoLink; a.target = '_blank'; a.rel = 'noopener noreferrer';
       acts.appendChild(a);
     }
     if (!mt.cancelled && mt.state !== 'ended') {
-      const b = el('button', null, 'Add to calendar');
+      const b = el('button', 'civic-ics', 'Add to calendar');
       b.type = 'button';
       b.addEventListener('click', () => downloadIcs(mt, m));
       acts.appendChild(b);

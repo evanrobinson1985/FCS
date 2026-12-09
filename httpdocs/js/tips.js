@@ -74,6 +74,10 @@
       text: 'Each tab is a different part of the site. I have tips for every one of them: open a tab and tap the {icon} in the corner.' },
     { id: 'gen-whatsnew', tab: 'any', target: '.tab[data-tab="site-updates"]', title: 'What\'s new',
       text: 'When the site gets new features, a "What\'s new" card shows the next time you log in. Missed one? Every change is listed in Site Updates.' },
+    { id: 'gen-votes', tab: 'any', needsTarget: true, target: '.tab[data-tab="votes-tab"]', title: 'Member votes',
+      text: 'When the Survey puts something to a vote, the Votes tab appears up here. A red number on it means a vote is waiting for you. It disappears again once the results have been up for a while.' },
+    { id: 'gen-meetings', tab: 'any', needsTarget: true, target: '.tab[data-tab="meetings-tab"]', title: 'Meetings',
+      text: 'A meeting is coming up! The Meetings tab shows when and where, and has the button to join by video. It only shows while a meeting is on the calendar.' },
     { id: 'gen-private', tab: 'any', title: 'Keeping caves safe',
       text: 'Cave locations are kept private to protect the caves and the landowners. Please don\'t share coordinates, screenshots or exports outside the Survey.' },
     { id: 'gen-landowners', tab: 'any', title: 'Respect the landowner',
@@ -326,6 +330,40 @@
       text: 'Describe what you\'d like to do and why it would help. The webmasters may reply right here, and you\'ll see when it\'s planned or done.' },
     { id: 'updates-list', tab: 'site-updates', target: '#site-updates-list', title: 'The change list',
       text: 'The newest changes are at the top. Each entry says what changed, so you can try the new things.' },
+
+    // ---- Votes (the tab only shows while a vote is open or its results are up) ----
+    { id: 'votes-intro', tab: 'votes-tab', title: 'Member votes',
+      text: 'This is where the Survey votes on things. Each vote says what it\'s about, who can vote, and when voting closes. You get one vote per question.' },
+    { id: 'votes-cast', tab: 'votes-tab', needsTarget: true, target: '#votes-root .civic-card form', title: 'Casting your vote',
+      text: 'Pick a choice, then tap Cast my vote and confirm. Take your time: once it\'s cast, a vote can\'t be changed.' },
+    { id: 'votes-secret', tab: 'votes-tab', title: 'A secret ballot',
+      text: 'Votes are secret. The site only remembers that you voted, so you can\'t vote twice, never what you picked. Not even the webmasters can see it.' },
+    { id: 'votes-wait', tab: 'votes-tab', needsTarget: true, target: '#votes-root .civic-done', title: 'You\'ve voted',
+      text: 'Your vote is in. Nobody sees the totals until voting closes, so early results can\'t sway anyone. Come back after it closes to see how it went.' },
+    { id: 'votes-cant', tab: 'votes-tab', needsTarget: true, target: '#votes-root .civic-note', title: 'Can\'t vote?',
+      text: 'Some votes are only for members whose dues are paid up. Once your dues are paid, you can vote, as long as voting is still open.' },
+    { id: 'votes-results', tab: 'votes-tab', needsTarget: true, target: '#votes-root .civic-bar', title: 'The results',
+      text: 'Voting has closed, so here\'s the count. The winning choice is in green with a tick. Results stay up for a while, then the tab hides until the next vote.' },
+    { id: 'votes-create', tab: 'votes-tab', staff: true, needsTarget: true, target: '#votes-root details.civic-form', title: 'Setting up a vote',
+      text: 'Open "Set up a new vote": write the question, put each choice on its own line, and set when voting opens and closes. Choose whether everyone or only dues-paid members can vote, and tick the email box to let members know.' },
+    { id: 'votes-manage', tab: 'votes-tab', staff: true, needsTarget: true, target: '#votes-root .civic-section-title', title: 'Managing votes',
+      text: 'Down here you can close a vote early, change its closing time, cancel or delete it. While it\'s open you only see how many have voted, not the totals; they show once it closes.' },
+    { id: 'votes-hidden', tab: 'votes-tab', staff: true, title: 'When members see this tab',
+      text: 'Members only see the Votes tab while a vote is open or its results are still up. Webmasters always see it, so you can set the next one up ahead of time.' },
+
+    // ---- Meetings (the tab only shows while a meeting is coming up) ----
+    { id: 'meet-intro', tab: 'meetings-tab', title: 'Meetings',
+      text: 'Upcoming meetings are listed here with the date and time in your own time zone, where it is, and what it\'s about.' },
+    { id: 'meet-join', tab: 'meetings-tab', needsTarget: true, target: '#meetings-root .civic-join', title: 'Joining by video',
+      text: 'Tap Join video meeting and the call opens in a new tab. Allow your microphone and camera when your browser asks. On a phone it may offer the Jitsi or Zoom app.' },
+    { id: 'meet-when', tab: 'meetings-tab', title: 'When can I join?',
+      text: 'For video meetings, the Join button appears 15 minutes before the start. Pop in a little early to check your sound.' },
+    { id: 'meet-calendar', tab: 'meetings-tab', needsTarget: true, target: '#meetings-root .civic-ics', title: 'Add it to your calendar',
+      text: 'Tap Add to calendar to save the meeting to your phone or computer\'s calendar, so you get a reminder.' },
+    { id: 'meet-announce', tab: 'meetings-tab', staff: true, needsTarget: true, target: '#meetings-root details.civic-form', title: 'Announcing a meeting',
+      text: 'Open "Announce a meeting": set the time, length and place. For video, let the site make a private Jitsi room, or paste a Zoom, Google Meet or Teams link. Tick the email box to tell every member.' },
+    { id: 'meet-host', tab: 'meetings-tab', staff: true, title: 'Hosting on Jitsi',
+      text: 'Whoever opens a Jitsi room first may need to sign in with Google or GitHub to start it; everyone else just joins. Need a recording or transcript? Use your own Zoom or Google Meet link, and tell everyone it\'s being recorded.' },
 
     // ---- Staff ----
     { id: 'pending-review', tab: 'pending-submissions', staff: true,
@@ -1192,6 +1230,12 @@
     if (asking) { asking = false; hideBubble(); queue = []; dismissClippy(); }
     if (!prefs || !prefs.enabled) return;
     hideBubble();
+    // Votes and Meetings load their cards after the tab opens; wait for them
+    // so tips about a ballot, a result or a Join button can find it
+    if ((tab === 'votes-tab' || tab === 'meetings-tab') && !onTab.waited) {
+      setTimeout(() => { if (activeTab() === tab) { onTab.waited = true; onTab(tab); onTab.waited = false; } }, 900);
+      return;
+    }
     const mine = unread(tipsFor(tab));
     queue = keepLessons(mine.slice(0, AUTO_PER_VISIT), mine);
     if (!queue.length) { dismissClippy(); return; }
