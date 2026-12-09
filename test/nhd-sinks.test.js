@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 require("../httpdocs/js/nhd-sinks.js");
-const { findSinks } = globalThis.NhdSinks;
+const { findSinks, osmToWater } = globalThis.NhdSinks;
 
 // a 200 x 200 m area at 1 m, sloping gently west -> east, with a 3 m deep pit at (150, 100)
 const b = { n: 29.0018, s: 29.0, e: -82.0, w: -82.00206 };
@@ -43,4 +43,35 @@ test("a stream the map carries on underground is flagged as going underground", 
   const r = findSinks(nhd, grid());
   assert.equal(r.points.length, 1);
   assert.equal(r.points[0].verdict, "underground");
+});
+
+test("OpenStreetMap water: streams, culverts, underground streams, lakes and sinkholes", () => {
+  const g = (...xy) => xy.map(([x, y]) => { const [lon, lat] = ll(x, y); return { lon, lat }; });
+  const osm = { elements: [
+    { type: "way", id: 1, tags: { waterway: "stream", name: "Pit Run" }, geometry: g([30, 100], [90, 100], [150, 100]) },
+    { type: "way", id: 2, tags: { waterway: "ditch", tunnel: "culvert" }, geometry: g([10, 10], [20, 10]) },
+    { type: "way", id: 3, tags: { waterway: "stream", tunnel: "yes" }, geometry: g([10, 180], [40, 180]) },
+    { type: "node", id: 4, tags: { natural: "sinkhole", sinkhole: "ponor", name: "Pit Swallet" }, ...(([lon, lat]) => ({ lon, lat }))(ll(150, 101)) },
+    { type: "node", id: 5, tags: { natural: "sinkhole" }, ...(([lon, lat]) => ({ lon, lat }))(ll(60, 30)) },
+    { type: "relation", id: 6, tags: { natural: "water" }, members: [
+      { role: "outer", geometry: g([100, 150], [130, 150], [130, 180]) },
+      { role: "outer", geometry: g([130, 180], [100, 180], [100, 150]) },
+    ] },
+  ] };
+  const w = osmToWater(osm, b);
+  assert.equal(w.source, "osm");
+  assert.deepEqual(w.flowlines.map((f) => f.ftype), [460, 334, 420]);
+  assert.equal(w.waterbodies.length, 1);
+  assert.equal(w.waterbodies[0].rings[0].length, 5);
+  assert.equal(w.sinks.length, 2);
+  // a wetland around the pit
+  w.wetlands = [{ code: "PFO1C", type: "Freshwater Forested/Shrub Wetland", acres: 0.2, rings: [[ll(140, 90), ll(160, 90), ll(160, 110), ll(140, 110), ll(140, 90)]] }];
+  const r = findSinks(w, grid());
+  const pit = r.points.find((p) => p.name === "Pit Run");
+  assert.equal(pit.verdict, "sinks");
+  assert.equal(pit.osmSinkhole, "swallet (ponor)");
+  assert.equal(pit.wetland.code, "PFO1C");
+  const lone = r.points.find((p) => p.how === "osm");
+  assert.ok(lone, "an OpenStreetMap sinkhole on its own is still listed");
+  assert.equal(r.wetlands.length, 1);
 });

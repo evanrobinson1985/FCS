@@ -869,8 +869,8 @@
     // where the water comes from: traced from LiDAR, downloaded from the National Map (USGS NHD),
     // or a National Map download kept in this browser
     const NHD = window.NhdSinks || null;
-    let source = 'lidar', savedKey = '';
-    try { const s = localStorage.getItem('waterscan-source'); if (s === 'nhd' || s === 'saved') source = NHD ? s : 'lidar'; } catch (_) { /* ignore */ }
+    let source = NHD ? 'auto' : 'lidar', savedKey = '';
+    try { const s = localStorage.getItem('waterscan-source'); if (s === 'auto' || s === 'lidar' || s === 'nhd' || s === 'osm' || s === 'saved') source = NHD ? s : 'lidar'; } catch (_) { /* ignore */ }
     const pointsLayer = L.layerGroup();
     let menu = null, panel = null, cancelDraw = null, abort = null, boxLayer = null, results = null;
     // shared with Sink Scan and the reported sinkholes layer (see sinkhole-scan.js)
@@ -917,7 +917,7 @@
         const srcWrap = el('div');
         srcWrap.appendChild(el('div', 'font-size:12px;', 'Water data:'));
         const srcSel = el('select');
-        [['lidar', 'Trace it from LiDAR elevation'], ['nhd', 'Download the National Map (USGS)'], ['saved', 'National Map data already downloaded']].forEach(([k, t]) => {
+        [['auto', 'Automatic: best water data for the area'], ['lidar', 'Trace it from LiDAR elevation'], ['nhd', 'Download the National Map (USGS)'], ['osm', 'Download OpenStreetMap water'], ['saved', 'Water data already downloaded']].forEach(([k, t]) => {
           const o = el('option', null, t); o.value = k; if (k === source) o.selected = true; srcSel.appendChild(o);
         });
         srcWrap.appendChild(srcSel);
@@ -935,12 +935,15 @@
         const bBox = el('button', null, 'Select an area to scan'); bBox.type = 'button'; bBox.className = 'ws-opt';
         menu.appendChild(bView); menu.appendChild(bBox);
         const nhdNote = el('div', 'font-size:11px;color:#64748b;line-height:1.35;margin-top:4px;',
-          'Downloads the streams, ditches, lakes and ponds mapped in the USGS National Hydrography Dataset (The National Map), finds every place a mapped stream ends without joining another stream or reaching open water, and checks the LiDAR there for a closed depression - where the water most likely goes into the ground. Downloads are kept in this browser, so you can check an area again without downloading it again.');
+          'Downloads mapped water - the USGS National Hydrography Dataset (The National Map), or OpenStreetMap, which often has small streams, ditches and mapped sinkholes the National Map leaves out - plus USFWS wetlands; finds every place a mapped stream ends without joining another stream or reaching open water, and checks the LiDAR there for a closed depression - where the water most likely goes into the ground. Downloads are kept in this browser, so you can check an area again without downloading it again.');
         menu.appendChild(nhdNote);
         const lidarNote = el('div', 'font-size:11px;color:#64748b;line-height:1.35;margin-top:4px;',
           'A GIS terrain analysis of USGS LiDAR elevation (US only): road fills over culverts are breached and the remaining depressions filled, flow direction and flow accumulation are worked out, and streams are traced down the channels cut into the ground that drain at least a fifth of the size above (or a lot more where there is no channel), to where they join, reach water or go underground. Lakes, ponds and wide rivers are the level (zero-slope) water surfaces in the LiDAR, outlined as polygons. Download both as Shapefiles. Areas up to about 15 × 15 km; a smaller area gives finer detail.');
         menu.appendChild(lidarNote);
-        const savedEmpty = el('div', 'font-size:12px;color:#b45309;margin:2px 0 6px;', 'Nothing downloaded yet: choose "Download the National Map" first.');
+        const autoNote = el('div', 'font-size:11px;color:#64748b;line-height:1.35;margin-top:4px;',
+          'Tries the USGS National Map first, then OpenStreetMap, and uses the first that has streams mapped in the area: it then checks the LiDAR wherever a mapped stream ends, to find where the water likely goes into the ground. Where neither has any streams mapped, Water Scan traces them itself from the LiDAR elevation. Downloads are kept in this browser.');
+        menu.appendChild(autoNote);
+        const savedEmpty = el('div', 'font-size:12px;color:#b45309;margin:2px 0 6px;', 'Nothing downloaded yet: choose "Download the National Map" or "Download OpenStreetMap water" first.');
         menu.insertBefore(savedEmpty, sizeWrap);
         let savedList = [];
         const fmtDay = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); };
@@ -949,7 +952,7 @@
           savedSel.textContent = '';
           savedList.forEach((d, i) => {
             const km = kmOf(d.bounds);
-            const o = el('option', null, `${fmtDay(d.at)}: ${(km.w / 1000).toFixed(1)} × ${(km.h / 1000).toFixed(1)} km, ${d.counts.streams} stream lines`);
+            const o = el('option', null, `${d.source === 'osm' ? 'OpenStreetMap' : 'National Map'}, ${fmtDay(d.at)}: ${(km.w / 1000).toFixed(1)} × ${(km.h / 1000).toFixed(1)} km, ${d.counts.streams} stream lines${d.counts.sinkholes ? `, ${d.counts.sinkholes} sinkholes` : ''}`);
             o.value = d.key; if (d.key === savedKey || (!savedKey && i === 0)) o.selected = true; savedSel.appendChild(o);
           });
           if (savedList.length && !savedList.some((d) => d.key === savedKey)) savedKey = savedList[0].key;
@@ -959,9 +962,10 @@
         menu.insertBefore(bZoom, bView);
         function sync() {
           const saved = source === 'saved';
-          sizeWrap.style.display = source === 'lidar' ? '' : 'none';
+          sizeWrap.style.display = source === 'lidar' || source === 'auto' ? '' : 'none';
           lidarNote.style.display = source === 'lidar' ? '' : 'none';
-          nhdNote.style.display = source === 'lidar' ? 'none' : '';
+          autoNote.style.display = source === 'auto' ? '' : 'none';
+          nhdNote.style.display = source === 'lidar' || source === 'auto' ? 'none' : '';
           savedSel.style.display = saved && savedList.length ? '' : 'none';
           savedEmpty.style.display = saved && !savedList.length ? '' : 'none';
           bZoom.style.display = saved && savedList.length ? '' : 'none';
@@ -1005,8 +1009,9 @@
 
     function clearResults() {
       if (abort) { abort.abort(); abort = null; }
-      linesLayer.clearLayers(); areasLayer.clearLayers(); pointsLayer.clearLayers();
+      linesLayer.clearLayers(); areasLayer.clearLayers(); pointsLayer.clearLayers(); wetlandsLayer.clearLayers();
       if (map.hasLayer(pointsLayer)) map.removeLayer(pointsLayer);
+      if (map.hasLayer(wetlandsLayer)) map.removeLayer(wetlandsLayer);
       if (map.hasLayer(linesLayer)) map.removeLayer(linesLayer);
       if (map.hasLayer(areasLayer)) map.removeLayer(areasLayer);
       if (boxLayer) { map.removeLayer(boxLayer); boxLayer = null; }
@@ -1058,6 +1063,10 @@
         return;
       }
       if (source !== 'lidar' && NHD) { await scanNhd(b, ui, dims); return; }
+      await scanLidar(b, ui, dims, '');
+    }
+
+    async function scanLidar(b, ui, dims, why) {
       const sizeOpt = STREAM_SIZES.find((z) => z.key === size) || STREAM_SIZES[1];
       const plan = E.planGrid(b, CELL_BUDGET);
       ui.title.textContent = 'Water Scan: working…';
@@ -1099,14 +1108,16 @@
         id: i + 1, kind: areaKind(a), areaM2: a.areaM2, perimM: a.perimM, levelM: a.levelM,
         latlngs: a.ring.map(([x, y]) => toLL(x, y)), center: toLL(a.cx, a.cy),
       }));
-      results = { mode: 'lidar', lines, areas, bounds: b, res: grid.res, size: sizeOpt, at: new Date(), breaches: r.breaches || 0 };
+      results = { mode: 'lidar', lines, areas, bounds: b, res: grid.res, size: sizeOpt, at: new Date(), breaches: r.breaches || 0, why };
       draw();
       showResults(ui);
     }
 
-    // ---------- National Map (USGS NHD) water: where mapped streams sink ----------
+    // ---------- mapped water (National Map / OpenStreetMap): where mapped streams sink ----------
+    const srcName = (src) => (src === 'osm' ? 'OpenStreetMap' : 'National Map');
+    const wetlandsLayer = L.layerGroup();
     const VERDICT = {
-      underground: { color: '#4c1d95', label: 'Goes underground (mapped)', short: 'goes underground here (the National Map carries it on as an underground conduit)' },
+      underground: { color: '#4c1d95', label: 'Goes underground (mapped)', short: 'goes underground here (the map carries it on underground)' },
       sinks: { color: '#7c3aed', label: 'Sinks into a closed depression', short: 'likely sinks into the ground here' },
       shallow: { color: '#d97706', label: 'Ends in a shallow dip', short: 'ends in a shallow dip (under 2 ft)' },
       none: { color: '#64748b', label: 'Ends with no depression', short: 'ends with no closed depression in the LiDAR' },
@@ -1120,21 +1131,56 @@
       ui.body.appendChild(status); ui.body.appendChild(bar);
       abort = new AbortController();
       const signal = abort.signal;
-      let nhd = null, area = b, fromSaved = false;
+      let nhd = null, area = b, fromSaved = false, autoWhy = '';
       if (source === 'saved') {
         nhd = savedKey ? await NHD.cache.get(savedKey) : null;
         if (!nhd) { ui.title.textContent = 'Water Scan'; status.textContent = 'That download is no longer kept in this browser. Choose "Download the National Map" instead.'; bar.remove(); return; }
         const d = nhd.bounds;
-        if (!overlaps(b, d)) { ui.title.textContent = 'Water Scan'; status.textContent = 'This area is outside the National Map data you chose. Move the map there, or choose "Scan the whole downloaded area".'; bar.remove(); return; }
+        if (!overlaps(b, d)) { ui.title.textContent = 'Water Scan'; status.textContent = 'This area is outside the downloaded water data you chose. Move the map there, or choose "Scan the whole downloaded area".'; bar.remove(); return; }
         area = { n: Math.min(b.n, d.n), s: Math.max(b.s, d.s), e: Math.min(b.e, d.e), w: Math.max(b.w, d.w) };
         fromSaved = true;
+      } else if (source === 'auto') {
+        // the first source with streams mapped here wins; with none, trace them from the LiDAR
+        const tried = [];
+        for (const [name, fetcher] of [['the National Map', NHD.download], ['OpenStreetMap', NHD.downloadOsm]]) {
+          status.textContent = `Checking ${name} for mapped water here…`;
+          fill.style.width = '10%';
+          let got = null;
+          try {
+            got = await fetcher(b, signal, (t) => { status.textContent = t; });
+          } catch (err) {
+            if (err.name === 'AbortError' || signal.aborted) return;
+            console.error(name + ' download failed:', err);
+            tried.push(`${name} did not answer`);
+            continue;
+          }
+          if (signal.aborted) return;
+          // coverage = somewhere in the area where a mapped stream ends, or a mapped sinkhole
+          const inB = ([x, y]) => y <= b.n && y >= b.s && x <= b.e && x >= b.w;
+          const streams = got.flowlines.filter((l) => l.ftype !== 558 && l.paths.some((pp) => pp.some(inB))).length;
+          const ends = streams ? NHD.findSinks(got, null, b).points.length : 0;
+          if (ends) {
+            await NHD.cache.put(got);
+            nhd = got;
+            autoWhy = got.source === 'osm' ? `Used OpenStreetMap: ${tried.join('; ')}.` : 'Used the USGS National Map, which has streams ending here.';
+            break;
+          }
+          tried.push(streams ? `${name} has ${streams} stream${streams === 1 ? '' : 's'} here, but none ends in this area` : `${name} has no streams mapped here`);
+        }
+        if (!nhd) {
+          bar.remove(); status.remove(); abort = null;
+          await scanLidar(b, ui, dims, `Traced the streams from the LiDAR elevation: ${tried.join('; ')}.`);
+          return;
+        }
       } else {
         try {
-          nhd = await NHD.download(b, signal, (t) => { status.textContent = t; fill.style.width = '15%'; });
+          nhd = await (source === 'osm' ? NHD.downloadOsm : NHD.download)(b, signal, (t) => { status.textContent = t; fill.style.width = '15%'; });
         } catch (err) {
           if (err.name === 'AbortError') return;
           ui.title.textContent = 'Water Scan';
-          status.textContent = 'Could not download the National Map water data: the USGS water server did not answer after four tries. It is sometimes overloaded; try again later, or use "Trace it from LiDAR elevation".';
+          status.textContent = source === 'osm'
+            ? 'Could not download the OpenStreetMap water data: its server did not answer after three tries. It is sometimes busy; try again in a few minutes, or use another water source.'
+            : 'Could not download the National Map water data: the USGS water server did not answer after four tries. It is sometimes overloaded; try again later, or use "Trace it from LiDAR elevation".';
           console.error('NHD download failed:', err);
           return;
         }
@@ -1161,16 +1207,25 @@
       const r = NHD.findSinks(nhd, grid ? { data: grid.data, w: grid.w, h: grid.h, res: grid.res, bounds: grid.bounds, nd: E.ND - 0.001 } : null, area);
       const boxOf = (latlngs) => { let n = -90, s2 = 90, e = -180, w = 180; for (const p of latlngs) for (const [la, ln] of p) { if (la > n) n = la; if (la < s2) s2 = la; if (ln > e) e = ln; if (ln < w) w = ln; } return { n, s: s2, e, w }; };
       results = {
-        mode: 'nhd', bounds: area, res: grid ? grid.res : null, at: new Date(), nhdAt: nhd.at, fromSaved, hasLidar: !!grid,
+        mode: 'nhd', source: nhd.source || 'nhd', why: autoWhy, auto: source === 'auto', area: b, bounds: area, res: grid ? grid.res : null, at: new Date(), nhdAt: nhd.at, fromSaved, hasLidar: !!grid,
         lines: r.lines.filter((l) => overlaps(boxOf(l.latlngs), area)),
         areas: r.waterbodies.filter((w) => overlaps(boxOf(w.latlngs), area)),
         points: r.points,
+        wetlands: (r.wetlands || []).filter((w) => overlaps(boxOf(w.latlngs), area)),
       };
       draw();
       showNhdResults(ui, dims);
     }
 
     function drawNhd() {
+      wetlandsLayer.clearLayers();
+      for (const w of results.wetlands || []) {
+        const riverine = /riverine/i.test(w.type);
+        const poly = L.polygon(w.latlngs, { renderer, color: riverine ? '#0e7490' : '#15803d', weight: 1, dashArray: '3 3', fillColor: riverine ? '#67e8f9' : '#86efac', fillOpacity: 0.25 });
+        poly.bindPopup(() => wetlandPopup(w));
+        wetlandsLayer.addLayer(poly);
+      }
+      if (!map.hasLayer(wetlandsLayer)) wetlandsLayer.addTo(map);
       for (const a of results.areas) {
         const poly = L.polygon(a.latlngs, { renderer, color: '#0369a1', weight: 1.5, fillColor: '#38bdf8', fillOpacity: a.kind === 'swamp or marsh' ? 0.2 : 0.45 });
         poly.bindPopup(() => nhdAreaPopup(a));
@@ -1194,7 +1249,28 @@
       if (!map.hasLayer(pointsLayer)) pointsLayer.addTo(map);
     }
     const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-    const nhdCredit = () => el('div', 'font-size:11px;color:#64748b;margin-top:4px;', `Source: USGS National Hydrography Dataset (The National Map), downloaded ${new Date(results.nhdAt).toLocaleDateString()}.`);
+    const nhdCredit = () => {
+      const box = el('div', 'font-size:11px;color:#64748b;margin-top:4px;');
+      const day = new Date(results.nhdAt).toLocaleDateString();
+      if (results.source === 'osm') {
+        box.appendChild(document.createTextNode('Source: '));
+        const a = el('a', null, '© OpenStreetMap contributors'); a.href = 'https://www.openstreetmap.org/copyright'; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        box.appendChild(a);
+        box.appendChild(document.createTextNode(` (ODbL), downloaded ${day}`));
+      } else box.appendChild(document.createTextNode(`Source: USGS National Hydrography Dataset (The National Map), downloaded ${day}`));
+      if (results.wetlands && results.wetlands.length) box.appendChild(document.createTextNode('; wetlands: U.S. Fish and Wildlife Service, National Wetlands Inventory'));
+      box.appendChild(document.createTextNode('.'));
+      return box;
+    };
+    function wetlandPopup(w) {
+      const box = el('div', 'font:13px system-ui,sans-serif;min-width:170px;');
+      box.appendChild(el('div', 'font-weight:700;margin-bottom:3px;', w.type));
+      if (/riverine/i.test(w.type)) box.appendChild(el('div', null, 'A stream or river channel (USFWS maps these as areas)'));
+      box.appendChild(el('div', null, `Area: ${fmtArea(w.acres * 4046.86)}`));
+      if (w.code) box.appendChild(el('div', null, `Wetland code: ${w.code}`));
+      box.appendChild(nhdCredit());
+      return box;
+    }
     function nhdLinePopup(l) {
       const box = el('div', 'font:13px system-ui,sans-serif;min-width:170px;');
       box.appendChild(el('div', 'font-weight:700;margin-bottom:3px;', l.name || cap(l.kind)));
@@ -1217,9 +1293,11 @@
       const v = VERDICT[p.verdict], d = p.depression;
       const box = el('div', 'font:13px system-ui,sans-serif;min-width:200px;max-width:260px;');
       box.appendChild(el('div', `font-weight:700;margin-bottom:3px;color:${v.color};`, `#${p.id}: ${v.label}`));
-      const what = p.conduit ? `${p.name ? p.name + ' goes' : 'The stream goes'} underground here: the National Map carries it on as an underground conduit (a river sink or swallet).` : p.lineId ? `${p.name ? p.name + ', a' : 'A'} mapped ${p.flow ? p.flow + ' ' : ''}${p.kind} ends here without joining another stream or reaching open water.` : 'The National Map\'s stream network marks a sink here (NHDPlus).';
+      const what = p.how === 'osm' ? `${p.name ? p.name + ': a' : 'A'} ${p.osmSinkhole || 'sinkhole'} mapped in OpenStreetMap.` : p.conduit ? `${p.name ? p.name + ' goes' : 'The stream goes'} underground here: the National Map carries it on as an underground conduit (a river sink or swallet).` : p.lineId ? `${p.name ? p.name + ', a' : 'A'} mapped ${p.flow ? p.flow + ' ' : ''}${p.kind} ends here without joining another stream or reaching open water.` : 'The National Map\'s stream network marks a sink here (NHDPlus).';
       box.appendChild(el('div', 'margin-bottom:3px;', what));
       if (p.nhdPlusSink && p.lineId) box.appendChild(el('div', null, 'The National Map\'s stream network also marks a sink here (NHDPlus).'));
+      if (p.osmSinkhole && p.lineId) box.appendChild(el('div', null, `OpenStreetMap also marks a ${p.osmSinkhole} here.`));
+      if (p.wetland) box.appendChild(el('div', null, `In a ${p.wetland.type.toLowerCase()} (USFWS ${p.wetland.code}).`));
       if (d && d.depthM >= 0.15) box.appendChild(el('div', null, `LiDAR: a closed depression ${(d.depthM * FT).toFixed(1)} ft deep, about ${Math.round(d.diamM * FT)} ft across.`));
       else if (d) box.appendChild(el('div', null, 'LiDAR: no closed depression at the end (the stream may go into a pipe or culvert, or the mapped line may just stop).'));
       else box.appendChild(el('div', null, 'No LiDAR elevation here to check.'));
@@ -1235,8 +1313,15 @@
       const nSink = n('sinks') + n('underground');
       ui.title.textContent = `Water Scan: ${nSink} likely sink${nSink === 1 ? '' : 's'}`;
       ui.body.textContent = '';
+      if (results.why) ui.body.appendChild(el('div', 'font-size:12px;color:#475569;margin-bottom:6px;', results.why));
+      if (results.auto) {
+        const area = results.area, bL = el('button', 'font-size:12px;margin-bottom:6px;', 'Trace from the LiDAR instead');
+        bL.type = 'button';
+        bL.addEventListener('click', async () => { clearResults(); const u = showPanel(); await scanLidar(area, u, dims, 'Traced the streams from the LiDAR elevation, as you asked.'); });
+        ui.body.appendChild(bL);
+      }
       ui.body.appendChild(el('div', 'margin-bottom:6px;',
-        `National Map${results.fromSaved ? ' (already downloaded)' : ''}: ${lines.length} stream line${lines.length === 1 ? '' : 's'}, ${areas.length} lake${areas.length === 1 ? '' : 's'}, pond${areas.length === 1 ? '' : 's'} and wetland${areas.length === 1 ? '' : 's'} in ${dims}. ` +
+        `${srcName(results.source)}${results.fromSaved ? ' (already downloaded)' : ''}: ${lines.length} stream line${lines.length === 1 ? '' : 's'}, ${areas.length} lake${areas.length === 1 ? '' : 's'}, pond${areas.length === 1 ? '' : 's'} and wetland${areas.length === 1 ? '' : 's'} in ${dims}. ` +
         `${points.length} place${points.length === 1 ? '' : 's'} where a stream ends: ${n('underground') ? `${n('underground')} where the map shows it going underground, ` : ''}${n('sinks')} in a closed depression 2 ft+ deep, ${n('shallow')} in a shallow dip, ${n('none')} with no depression${results.hasLidar ? '' : ' (no LiDAR here to check)'}.`));
       const tick = (text, layer, on) => {
         const lab = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = on;
@@ -1245,7 +1330,10 @@
       };
       tick('Show where streams end', pointsLayer, true);
       tick('Show streams, canals and ditches', linesLayer, true);
-      tick('Show lakes, ponds and wetlands', areasLayer, true);
+      tick('Show lakes and ponds', areasLayer, true);
+      if ((results.wetlands || []).length) tick(`Show USFWS wetlands and stream channels (${results.wetlands.length})`, wetlandsLayer, true);
+      const nOsm = points.filter((p) => p.how === 'osm').length;
+      if (nOsm) ui.body.insertBefore(el('div', 'margin-bottom:6px;', `${nOsm} sinkhole${nOsm === 1 ? '' : 's'} mapped in OpenStreetMap, each checked in the LiDAR.`), ui.body.children[1]);
       const actions = el('div', 'display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;');
       const bShp = el('button', null, 'Download Shapefiles (.zip)'); bShp.type = 'button'; bShp.className = 'ws-btn';
       const bGeo = el('button', null, 'GeoJSON'); bGeo.type = 'button'; bGeo.className = 'ws-btn';
@@ -1263,7 +1351,7 @@
         const sw = el('span', `display:inline-block;width:9px;height:9px;border-radius:50%;background:${VERDICT[k].color};margin:0 4px 0 0;vertical-align:middle;`);
         key.appendChild(sw); key.appendChild(document.createTextNode(VERDICT[k].label + '   '));
       }
-      key.appendChild(el('div', null, 'Dashed lines: intermittent streams. Dotted purple lines: where the National Map carries a stream on underground (its route underground is only approximate). The National Map is drawn at 1:24,000 scale, so a mapped stream end can be off by 10-40 m; the LiDAR check looks within 80 ft of it. Check on the ground or the imagery.'));
+      key.appendChild(el('div', null, 'Dashed lines: intermittent streams. Dotted purple lines: where the map carries a stream on underground (its route underground is only approximate). Green dashed outlines: USFWS wetlands; blue-green ones are stream channels. The National Map is drawn at 1:24,000 scale, so a mapped stream end can be off by 10-40 m; the LiDAR check looks within 80 ft of it. Check on the ground or the imagery.'));
       ui.body.appendChild(key);
       const list = el('div');
       if (points.length) list.appendChild(el('div', 'font-weight:700;margin-top:4px;', 'Where streams end (likely sinks first)'));
@@ -1271,7 +1359,7 @@
         const row = el('div'); row.className = 'ws-row';
         const v = VERDICT[p.verdict], d = p.depression;
         row.appendChild(el('div', `color:${v.color};font-weight:600;`, `#${p.id} · ${v.label}`));
-        row.appendChild(el('div', 'font-size:11px;color:#64748b;', `${p.name ? p.name + ' · ' : ''}${p.lineId ? cap(p.kind) : 'NHDPlus sink'}${d && d.depthM >= 0.15 ? ` · ${(d.depthM * FT).toFixed(1)} ft deep, ${Math.round(d.diamM * FT)} ft across` : ''}`));
+        row.appendChild(el('div', 'font-size:11px;color:#64748b;', `${p.name ? p.name + ' · ' : ''}${p.lineId ? cap(p.kind) : p.how === 'osm' ? 'OpenStreetMap ' + (p.osmSinkhole || 'sinkhole') : 'NHDPlus sink'}${d && d.depthM >= 0.15 ? ` · ${(d.depthM * FT).toFixed(1)} ft deep, ${Math.round(d.diamM * FT)} ft across` : ''}`));
         row.addEventListener('click', () => { map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17)); });
         list.appendChild(row);
       }
@@ -1313,6 +1401,7 @@
       const { lines, areas } = results;
       ui.title.textContent = `Water Scan: ${lines.length} stream line${lines.length === 1 ? '' : 's'}, ${areas.length} water bod${areas.length === 1 ? 'y' : 'ies'}`;
       ui.body.textContent = '';
+      if (results.why) ui.body.appendChild(el('div', 'font-size:12px;color:#475569;margin-bottom:6px;', results.why));
       const totalLen = lines.reduce((s, l) => s + l.lengthM, 0);
       const count = (k) => areas.filter((a) => a.kind === k).length;
       ui.body.appendChild(el('div', 'margin-bottom:6px;',
@@ -1416,17 +1505,19 @@
     function nhdReadme() {
       const b = results.bounds;
       return [
-        'Florida Cave and Karst Survey - Water Scan (National Map)',
-        `Made ${results.at.toISOString()}; National Map data downloaded ${results.nhdAt}`,
+        `Florida Cave and Karst Survey - Water Scan (${srcName(results.source)})`,
+        `Made ${results.at.toISOString()}; ${srcName(results.source)} data downloaded ${results.nhdAt}`,
         `Area: N ${b.n.toFixed(5)}, S ${b.s.toFixed(5)}, E ${b.e.toFixed(5)}, W ${b.w.toFixed(5)} (WGS 84)`,
-        'Source: USGS National Hydrography Dataset, high resolution (The National Map, hydro.nationalmap.gov):',
-        '  flowlines (large scale), waterbodies (large scale) and NHDPlus HR sinks.',
+        ...(results.source === 'osm'
+          ? ['Source: OpenStreetMap (c) OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright):', '  waterways, natural=water and natural=sinkhole, via the Overpass API.']
+          : ['Source: USGS National Hydrography Dataset, high resolution (The National Map, hydro.nationalmap.gov):', '  flowlines (large scale), waterbodies (large scale) and NHDPlus HR sinks.']),
+        'Wetlands: U.S. Fish and Wildlife Service, National Wetlands Inventory (nwi_wetlands; WETLAND = its type and code).',
         results.hasLidar ? `Elevation: USGS 3DEP bare-earth LiDAR DEM at ${results.res.toFixed(2)} m` : 'Elevation: none available for this area',
         '',
         'nhd_streams (PolyLine): the mapped flowlines. NHD_ID = NHD permanent identifier.',
         'nhd_water (Polygon): the mapped waterbodies.',
         'stream_ends (Point): where a mapped stream ends without joining another stream or reaching open water',
-        '  (within 5 m / 15 m), and NHDPlus sinks. VERDICT: underground = the map carries it on as an underground',
+        '  (within 5 m / 15 m), NHDPlus sinks and OpenStreetMap sinkholes. VERDICT: underground = the map carries it on as an underground',
         '  conduit (a river sink); sinks = a closed depression 2 ft+ deep in the LiDAR',
         '  within 25 m of the end (DEPTH_FT, WIDTH_FT); shallow = 0.5-2 ft; none = no closed depression.',
         'Coordinates: WGS 84 longitude/latitude (EPSG:4326). Check them against imagery or on the ground.',
@@ -1434,10 +1525,10 @@
     }
     const NHD_LINE_FIELDS = [{ name: 'ID', type: 'N', len: 8 }, { name: 'NHD_ID', type: 'C', len: 40 }, { name: 'NAME', type: 'C', len: 60 }, { name: 'KIND', type: 'C', len: 34 }, { name: 'FLOW', type: 'C', len: 12 }, { name: 'LENGTH_M', type: 'N', len: 10, dec: 1 }, { name: 'ENDS_AT', type: 'N', len: 6 }];
     const NHD_AREA_FIELDS = [{ name: 'ID', type: 'N', len: 8 }, { name: 'NHD_ID', type: 'C', len: 40 }, { name: 'NAME', type: 'C', len: 60 }, { name: 'KIND', type: 'C', len: 20 }, { name: 'AREA_KM2', type: 'N', len: 12, dec: 4 }];
-    const NHD_POINT_FIELDS = [{ name: 'ID', type: 'N', len: 6 }, { name: 'VERDICT', type: 'C', len: 10 }, { name: 'STREAM', type: 'C', len: 60 }, { name: 'KIND', type: 'C', len: 34 }, { name: 'DEPTH_FT', type: 'N', len: 7, dec: 1 }, { name: 'WIDTH_FT', type: 'N', len: 7, dec: 0 }, { name: 'NHDPLUS', type: 'C', len: 4 }, { name: 'LAT', type: 'N', len: 11, dec: 6 }, { name: 'LNG', type: 'N', len: 11, dec: 6 }];
+    const NHD_POINT_FIELDS = [{ name: 'ID', type: 'N', len: 6 }, { name: 'VERDICT', type: 'C', len: 10 }, { name: 'STREAM', type: 'C', len: 60 }, { name: 'KIND', type: 'C', len: 34 }, { name: 'DEPTH_FT', type: 'N', len: 7, dec: 1 }, { name: 'WIDTH_FT', type: 'N', len: 7, dec: 0 }, { name: 'NHDPLUS', type: 'C', len: 4 }, { name: 'OSM_SINK', type: 'C', len: 24 }, { name: 'WETLAND', type: 'C', len: 48 }, { name: 'LAT', type: 'N', len: 11, dec: 6 }, { name: 'LNG', type: 'N', len: 11, dec: 6 }];
     const nhdLineRow = (l) => [l.id, l.nhdId || '', l.name || '', l.kind, l.flow || '', l.lengthM, l.sinkPoint || 0];
     const nhdAreaRow = (a) => [a.id, a.nhdId || '', a.name || '', a.kind, a.areaKm2 || 0];
-    const nhdPointRow = (p) => [p.id, p.verdict, p.name || '', p.lineId ? p.kind : 'NHDPlus sink', p.depression ? p.depression.depthM * FT : 0, p.depression ? p.depression.diamM * FT : 0, p.nhdPlusSink ? 'yes' : '', p.lat, p.lng];
+    const nhdPointRow = (p) => [p.id, p.verdict, p.name || '', p.lineId ? p.kind : p.how === 'osm' ? 'OpenStreetMap sinkhole' : 'NHDPlus sink', p.depression ? p.depression.depthM * FT : 0, p.depression ? p.depression.diamM * FT : 0, p.nhdPlusSink ? 'yes' : '', p.osmSinkhole || '', p.wetland ? `${p.wetland.type} ${p.wetland.code}` : '', p.lat, p.lng];
     function nhdShapefiles() {
       const files = [];
       const add = (base, shapeType, geoms, fields, rows) => {
@@ -1445,15 +1536,18 @@
         files.push({ name: base + '.shp', data: shp }, { name: base + '.shx', data: shx },
           { name: base + '.dbf', data: writeDbf(fields, rows) }, { name: base + '.prj', data: new TextEncoder().encode(PRJ_WGS84) });
       };
-      add('nhd_streams', 3, results.lines.map((l) => l.latlngs.map((p) => p.map(([la, ln]) => [ln, la]))), NHD_LINE_FIELDS, results.lines.map(nhdLineRow));
-      add('nhd_water', 5, results.areas.map((a) => a.latlngs.map((r) => shapefileRing(r.map(([la, ln]) => [ln, la])))), NHD_AREA_FIELDS, results.areas.map(nhdAreaRow));
+      const pre = results.source === 'osm' ? 'osm' : 'nhd';
+      add(pre + '_streams', 3, results.lines.map((l) => l.latlngs.map((p) => p.map(([la, ln]) => [ln, la]))), NHD_LINE_FIELDS, results.lines.map(nhdLineRow));
+      add(pre + '_water', 5, results.areas.map((a) => a.latlngs.map((r) => shapefileRing(r.map(([la, ln]) => [ln, la])))), NHD_AREA_FIELDS, results.areas.map(nhdAreaRow));
+      const NWI_FIELDS = [{ name: 'ID', type: 'N', len: 8 }, { name: 'TYPE', type: 'C', len: 40 }, { name: 'CODE', type: 'C', len: 20 }, { name: 'ACRES', type: 'N', len: 12, dec: 2 }];
+      if ((results.wetlands || []).length) add('nwi_wetlands', 5, results.wetlands.map((w) => w.latlngs.map((r) => shapefileRing(r.map(([la, ln]) => [ln, la])))), NWI_FIELDS, results.wetlands.map((w) => [w.id, w.type, w.code, w.acres]));
       add('stream_ends', 1, results.points.map((p) => [p.lng, p.lat]), NHD_POINT_FIELDS, results.points.map(nhdPointRow));
       files.push({ name: 'README.txt', data: new TextEncoder().encode(nhdReadme()) });
       return zip(files);
     }
     function exportShapefiles() {
       if (!results) return;
-      if (results.mode === 'nhd') { download(`water-scan-national-map-${stamp()}.zip`, nhdShapefiles(), 'application/zip'); return; }
+      if (results.mode === 'nhd') { download(`water-scan-${results.source === 'osm' ? 'openstreetmap' : 'national-map'}-${stamp()}.zip`, nhdShapefiles(), 'application/zip'); return; }
       download(`water-scan-${stamp()}.zip`, shapefileZip(results.lines, results.areas, readme()), 'application/zip');
     }
     function exportGeoJson() {
@@ -1462,8 +1556,10 @@
         const props = (fields, row) => Object.fromEntries(fields.map((f, i) => [f.name.toLowerCase(), row[i]]));
         const features = results.lines.map((l) => ({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: l.latlngs.map((p) => p.map(([la, ln]) => [ln, la])) }, properties: Object.assign({ layer: 'stream' }, props(NHD_LINE_FIELDS, nhdLineRow(l))) }))
           .concat(results.areas.map((a) => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: a.latlngs.map((r) => shapefileRing(r.map(([la, ln]) => [ln, la])).reverse()) }, properties: Object.assign({ layer: 'water' }, props(NHD_AREA_FIELDS, nhdAreaRow(a))) })))
-          .concat(results.points.map((p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: Object.assign({ layer: 'stream_end' }, props(NHD_POINT_FIELDS, nhdPointRow(p))) })));
-        download(`water-scan-national-map-${stamp()}.geojson`, JSON.stringify({ type: 'FeatureCollection', features, source: 'USGS National Hydrography Dataset (The National Map)' }), 'application/geo+json');
+          .concat(results.points.map((p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: Object.assign({ layer: 'stream_end' }, props(NHD_POINT_FIELDS, nhdPointRow(p))) })))
+          .concat((results.wetlands || []).map((w) => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: w.latlngs.map((r) => shapefileRing(r.map(([la, ln]) => [ln, la])).reverse()) }, properties: { layer: 'wetland', id: w.id, type: w.type, code: w.code, acres: w.acres } })));
+        const src = results.source === 'osm' ? 'OpenStreetMap (c) OpenStreetMap contributors, ODbL' : 'USGS National Hydrography Dataset (The National Map)';
+        download(`water-scan-${results.source === 'osm' ? 'openstreetmap' : 'national-map'}-${stamp()}.geojson`, JSON.stringify({ type: 'FeatureCollection', features, source: src + '; wetlands: USFWS National Wetlands Inventory' }), 'application/geo+json');
         return;
       }
       const props = (fields, row) => Object.fromEntries(fields.map((f, i) => [f.name.toLowerCase(), row[i]]));

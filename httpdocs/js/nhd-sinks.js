@@ -83,8 +83,10 @@
     say(`Downloading National Map sinks…${slow}`);
     let sk = [];
     try { sk = await queryAll(SINKS, b, 'purpcode,sourcefc', signal, null, retry('sinks')); } catch (err) { if (err.name === 'AbortError') throw err; sk = []; }
+    const wetlands = await downloadWetlands(b, signal, say);
     const a = (f) => f.attributes || {};
     return {
+      source: 'nhd', wetlands,
       bounds: { n: b.n, s: b.s, e: b.e, w: b.w },
       at: new Date().toISOString(),
       flowlines: fl.filter((f) => f.geometry && f.geometry.paths).map((f) => ({
@@ -97,6 +99,118 @@
       })),
       sinks: sk.filter((f) => f.geometry && isFinite(f.geometry.x)).map((f) => ({ x: r6(f.geometry.x), y: r6(f.geometry.y), purpose: a(f).purpcode || '' })),
     };
+  }
+
+  // ---------- USFWS National Wetlands Inventory ----------
+  // Ponds, marshes, swamps and "riverine" stream channels, often more detailed than the National
+  // Map's. Not used to rule a stream end out (in karst a sink is often a wetland pond); a stream
+  // end that lies in one says which kind. Optional: a failure just leaves them out.
+  const NWI = 'https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer/0';
+  async function downloadWetlands(b, signal, say) {
+    say('Downloading USFWS wetlands…');
+    try {
+      const out = [];
+      for (let offset = 0; offset < 10000; offset += 500) {
+        const q = new URLSearchParams({
+          where: '1=1', geometry: `${b.w},${b.s},${b.e},${b.n}`, geometryType: 'esriGeometryEnvelope', inSR: '4326',
+          spatialRel: 'esriSpatialRelIntersects', outFields: 'ATTRIBUTE,WETLAND_TYPE,ACRES', returnGeometry: 'true', outSR: '4326',
+          resultOffset: String(offset), resultRecordCount: '500', f: 'json',
+        });
+        const ctl = new AbortController(); const stop = () => ctl.abort();
+        if (signal) signal.addEventListener('abort', stop, { once: true });
+        const timer = setTimeout(stop, 60000);
+        let d;
+        try { const res = await fetch(`${NWI}/query?${q}`, { signal: ctl.signal }); if (!res.ok) throw new Error('HTTP ' + res.status); d = await res.json(); }
+        finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', stop); }
+        if (d.error) throw new Error(d.error.message || 'wetlands query failed');
+        const feats = (d.features || []).filter((f) => f.geometry && f.geometry.rings);
+        for (const f of feats) out.push({ code: f.attributes.ATTRIBUTE || '', type: f.attributes.WETLAND_TYPE || 'Wetland', acres: f.attributes.ACRES || 0, rings: f.geometry.rings.map((r) => r.map(([x, y]) => [r6(x), r6(y)])) });
+        say(`Downloading USFWS wetlands… ${out.length}`);
+        if ((d.features || []).length < 500 && !d.exceededTransferLimit) break;
+      }
+      return out;
+    } catch (err) {
+      if (signal && signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      return [];
+    }
+  }
+
+  // ---------- OpenStreetMap ----------
+  // Streams, ditches and drains that local mappers added (often small ones the National Map
+  // leaves out), lakes and ponds, and the sinkholes mapped in it. OpenStreetMap waterways are
+  // drawn in the direction the water flows. Data (c) OpenStreetMap contributors, ODbL.
+  const OVERPASS = 'https://overpass-api.de/api/interpreter';
+  const OSM_SINKHOLE = { ponor: 'swallet (ponor)', collapse: 'collapse sinkhole', dissolution: 'dissolution sinkhole', 'estavelle': 'estavelle', doline: 'sinkhole (doline)', pit: 'pit' };
+  function osmToWater(osm, b) {
+    const flowlines = [], waterbodies = [], sinks = [];
+    const ring = (geom) => (geom || []).map((g) => [r6(g.lon), r6(g.lat)]);
+    // join the outer ways of a multipolygon into closed rings
+    const joinRings = (parts) => {
+      const left = parts.filter((p) => p.length > 1).map((p) => p.slice()), out = [];
+      const same = (p, q) => p[0] === q[0] && p[1] === q[1];
+      while (left.length) {
+        let cur = left.shift();
+        for (let guard = 0; !same(cur[0], cur[cur.length - 1]) && guard < 500; guard++) {
+          const k = left.findIndex((p) => same(p[0], cur[cur.length - 1]) || same(p[p.length - 1], cur[cur.length - 1]));
+          if (k < 0) break;
+          const nx = left.splice(k, 1)[0];
+          cur = cur.concat(same(nx[0], cur[cur.length - 1]) ? nx.slice(1) : nx.slice().reverse().slice(1));
+        }
+        if (cur.length >= 4) out.push(cur);
+      }
+      return out;
+    };
+    for (const e of osm.elements || []) {
+      const t = e.tags || {};
+      if (e.type === 'way' && t.waterway) {
+        const pts = ring(e.geometry); if (pts.length < 2) continue;
+        const kind = t.waterway;
+        const under = (t.tunnel && t.tunnel !== 'culvert' && t.tunnel !== 'no') || t.location === 'underground';
+        const ftype = under ? 420 : t.tunnel === 'culvert' ? 334 : (kind === 'ditch' || kind === 'drain' || kind === 'canal') ? 336 : 460;
+        const fcode = ftype === 460 ? (t.intermittent === 'yes' || t.seasonal === 'yes' ? 46003 : t.intermittent === 'ephemeral' ? 46007 : 46006) : ftype * 100;
+        flowlines.push({ id: 'osm/way/' + e.id, name: t.name || '', ftype, fcode, flowdir: 1, paths: [pts] });
+      } else if (t.natural === 'water' && e.type === 'way') {
+        const r = ring(e.geometry); if (r.length >= 4) waterbodies.push({ id: 'osm/way/' + e.id, name: t.name || '', ftype: t.water === 'reservoir' ? 436 : 390, rings: [r] });
+      } else if (t.natural === 'water' && e.type === 'relation') {
+        const rings = joinRings((e.members || []).filter((m) => m.role === 'outer' && m.geometry).map((m) => ring(m.geometry)));
+        if (rings.length) waterbodies.push({ id: 'osm/relation/' + e.id, name: t.name || '', ftype: t.water === 'reservoir' ? 436 : 390, rings });
+      }
+      if (t.natural === 'sinkhole') {
+        let x, y;
+        if (e.type === 'node') { x = e.lon; y = e.lat; }
+        else if (e.center) { x = e.center.lon; y = e.center.lat; }
+        else if (e.geometry && e.geometry.length) { x = e.geometry.reduce((s2, g) => s2 + g.lon, 0) / e.geometry.length; y = e.geometry.reduce((s2, g) => s2 + g.lat, 0) / e.geometry.length; }
+        if (isFinite(x) && isFinite(y)) sinks.push({ x: r6(x), y: r6(y), purpose: 'osm', osmType: OSM_SINKHOLE[t.sinkhole] || 'sinkhole', name: t.name || '', osmId: e.type + '/' + e.id });
+      }
+    }
+    return { source: 'osm', bounds: { n: b.n, s: b.s, e: b.e, w: b.w }, at: new Date().toISOString(), flowlines, waterbodies, sinks };
+  }
+  async function downloadOsm(b, signal, onProgress) {
+    const say = onProgress || (() => {});
+    const bb = `${b.s},${b.w},${b.n},${b.e}`;
+    const query = `[out:json][timeout:120];(way["waterway"~"^(river|stream|brook|canal|ditch|drain|tidal_channel)$"](${bb});` +
+      `way["natural"="water"](${bb});relation["natural"="water"](${bb});nwr["natural"="sinkhole"](${bb}););out geom;`;
+    say('Downloading OpenStreetMap water…');
+    let osm = null, lastErr = null;
+    for (let attempt = 0; attempt < 3 && !osm; attempt++) {
+      if (attempt) say(`Downloading OpenStreetMap water… the server is busy; trying again (${attempt + 1} of 3)`);
+      const ctl = new AbortController(); const stop = () => ctl.abort();
+      if (signal) signal.addEventListener('abort', stop, { once: true });
+      const timer = setTimeout(stop, 150000);
+      try {
+        const res = await fetch(OVERPASS, { method: 'POST', body: new URLSearchParams({ data: query }), signal: ctl.signal });
+        if (!res.ok) throw new Error('OpenStreetMap answered ' + res.status);
+        osm = await res.json();
+      } catch (err) {
+        if (signal && signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
+      } finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', stop); }
+    }
+    if (!osm) throw lastErr || new Error('OpenStreetMap download failed');
+    const data = osmToWater(osm, b);
+    data.wetlands = await downloadWetlands(b, signal, say);
+    return data;
   }
 
   // ---------- the analysis ----------
@@ -251,12 +365,37 @@
     for (const s of nhd.sinks || []) {
       if (!inArea([s.x, s.y], 0)) continue;
       const near = points.find((p) => Math.hypot((p.lng - s.x) * mx, (p.lat - s.y) * my) < 40);
+      if (s.purpose === 'osm') {
+        if (near) { near.osmSinkhole = s.osmType; continue; }
+        points.push({ lineId: null, name: s.name, kind: 'OpenStreetMap sinkhole', flow: '', lat: s.y, lng: s.x, how: 'osm', osmSinkhole: s.osmType, osmId: s.osmId });
+        continue;
+      }
       if (near) { near.nhdPlusSink = s.purpose || true; continue; }
       if (s.purpose === 'SC') continue;   // a sink made for a closed lake: the lake itself, not a stream end
       points.push({ lineId: null, name: '', kind: 'NHDPlus sink', flow: '', lat: s.y, lng: s.x, how: 'nhdplus', nhdPlusSink: s.purpose || true });
     }
+    // the wetland (USFWS) each end lies in, if any
+    const wl = (nhd.wetlands || []).map((w) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const r of w.rings) for (const [x, y] of r) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      return { w, bb: [x0, y0, x1, y1] };
+    });
+    const wetlandAt = (x, y) => {
+      let best = null;
+      for (const { w, bb } of wl) {
+        if (x < bb[0] || x > bb[2] || y < bb[1] || y > bb[3]) continue;
+        let inside = false;
+        for (const r of w.rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+          const [xi, yi] = r[i], [xj, yj] = r[j];
+          if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+        }
+        if (inside && (!best || w.acres < best.acres)) best = w;
+      }
+      return best ? { type: best.type, code: best.code } : null;
+    };
     // what the LiDAR shows at each end
     points.forEach((p) => {
+      p.wetland = wetlandAt(p.lng, p.lat);
       const d = depressionAt([p.lng, p.lat]);
       p.depression = d;
       p.verdict = p.conduit ? 'underground' : !d ? 'no-lidar' : d.depthM >= 0.6 ? 'sinks' : d.depthM >= 0.15 ? 'shallow' : 'none';
@@ -266,7 +405,8 @@
     points.sort((a, c) => order[a.verdict] - order[c.verdict] || ((c.depression && c.depression.depthM) || 0) - ((a.depression && a.depression.depthM) || 0));
     points.forEach((p, i) => { p.id = i + 1; if (p.lineId) lines[p.lineId - 1].sinkPoint = p.id; });
     const waterbodies = nhd.waterbodies.map((w, i) => ({ id: i + 1, nhdId: w.id, name: w.name, kind: WB_TYPES[w.ftype] || 'water', areaKm2: w.areaKm2, latlngs: w.rings.map((r) => r.map(([x, y]) => [y, x])) }));
-    return { lines, waterbodies, points };
+    const wetlands = (nhd.wetlands || []).map((w, i) => ({ id: i + 1, type: w.type, code: w.code, acres: w.acres, latlngs: w.rings.map((r) => r.map(([x, y]) => [y, x])) }));
+    return { lines, waterbodies, points, wetlands };
   }
 
   // ---------- keeping downloads in this browser ----------
@@ -290,7 +430,7 @@
     async list() {
       try {
         const db = await openDb(); const all = await tx(db, 'readonly', (s) => s.getAll()); db.close();
-        return (all || []).map((d) => ({ key: d.key, bounds: d.bounds, at: d.at, counts: { streams: d.flowlines.length, water: d.waterbodies.length } }))
+        return (all || []).map((d) => ({ key: d.key, source: d.source || 'nhd', bounds: d.bounds, at: d.at, counts: { streams: d.flowlines.length, water: d.waterbodies.length, sinkholes: (d.sinks || []).filter((s2) => s2.purpose === 'osm').length } }))
           .sort((a, b) => String(b.at).localeCompare(String(a.at)));
       } catch (_) { return []; }
     },
@@ -298,7 +438,7 @@
     async put(nhd) {
       try {
         const db = await openDb();
-        const key = `${nhd.at}|${nhd.bounds.n.toFixed(5)},${nhd.bounds.w.toFixed(5)}`;
+        const key = `${nhd.at}|${nhd.source || 'nhd'}|${nhd.bounds.n.toFixed(5)},${nhd.bounds.w.toFixed(5)}`;
         await tx(db, 'readwrite', (s) => s.put(Object.assign({ key }, nhd)));
         const all = (await tx(db, 'readonly', (s) => s.getAll())) || [];
         all.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -310,5 +450,5 @@
     async remove(key) { try { const db = await openDb(); await tx(db, 'readwrite', (s) => s.delete(key)); db.close(); } catch (_) { /* ignore */ } },
   };
 
-  root.NhdSinks = { download, findSinks, cache, FTYPES, WB_TYPES, SOURCE_URL: 'https://www.usgs.gov/national-hydrography' };
+  root.NhdSinks = { download, downloadOsm, osmToWater, findSinks, cache, FTYPES, WB_TYPES, SOURCE_URL: 'https://www.usgs.gov/national-hydrography' };
 })(typeof window !== 'undefined' ? window : globalThis);
