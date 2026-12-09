@@ -6043,3 +6043,84 @@ describe("member numbers", () => {
     assert.equal((await request(app).post(url).set({ Authorization: `Bearer ${member}` }).send({ number: "new" })).status, 403);
   });
 });
+
+describe("member votes and meetings", () => {
+  const future = (h) => new Date(Date.now() + h * 3600000).toISOString();
+
+  test("a webmaster sets up a secret vote; members vote once; the tab shows only while it's on", async () => {
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    const webmaster = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    let sum = await request(app).get("/api/civic/summary").set(member);
+    assert.equal(sum.body.showVotes, false);
+    assert.equal((await request(app).post("/api/votes").set(member).send({})).status, 403);
+
+    const made = await request(app).post("/api/votes").set(webmaster).send({
+      title: "Adopt the new logo?", options: ["Yes", "No"], eligibility: "all",
+      opensAt: new Date(Date.now() - 60000).toISOString(), closesAt: future(48),
+    });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const id = made.body.vote.id;
+    sum = await request(app).get("/api/civic/summary").set(member);
+    assert.equal(sum.body.showVotes, true);
+    assert.equal(sum.body.votesNeedingMe, 1);
+
+    const list = await request(app).get("/api/votes").set(member);
+    const v = list.body.votes.find((x) => x.id === id);
+    assert.equal(v.canVote, true);
+    const yes = v.options.find((o) => o.text === "Yes").id;
+    assert.equal((await request(app).post(`/api/votes/${id}/ballot`).set(member).send({ choice: yes })).status, 200);
+    assert.equal((await request(app).post(`/api/votes/${id}/ballot`).set(member).send({ choice: yes })).status, 409);
+    const wm = await request(app).get("/api/votes").set(webmaster);
+    const mv = wm.body.all.find((x) => x.id === id);
+    assert.equal(mv.turnout, 1);
+    assert.equal(mv.results, undefined, "totals hidden while open");
+    // the webmaster's own ballot isn't in the staff log
+    const wy = wm.body.votes.find((x) => x.id === id).options[0].id;
+    assert.equal((await request(app).post(`/api/votes/${id}/ballot`).set(webmaster).send({ choice: wy })).status, 200);
+    const staff = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR, "staff-activity.json"), "utf8"));
+    assert.ok(!staff.some((e) => e.path.endsWith("/ballot")));
+    // the file links no account to a choice
+    const saved = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR, "votes.json"), "utf8")).find((x) => x.id === id);
+    assert.deepEqual(Object.keys(saved.tally).sort(), [wy, yes].sort().filter((x, i, a) => a.indexOf(x) === i));
+    assert.deepEqual(saved.voters, ["member1", "webmaster1"]);
+
+    assert.equal((await request(app).patch(`/api/votes/${id}`).set(webmaster).send({ action: "close" })).status, 200);
+    const done = (await request(app).get("/api/votes").set(member)).body.votes.find((x) => x.id === id);
+    assert.equal(done.state, "closed");
+    assert.equal(done.results.ballots, 2);
+    assert.equal((await request(app).delete(`/api/votes/${id}`).set(webmaster)).status, 200);
+  });
+
+  test("dues-only votes turn away members without paid dues", async () => {
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    const webmaster = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const made = await request(app).post("/api/votes").set(webmaster).send({
+      title: "Dues-paid only", options: ["A", "B"], eligibility: "dues",
+      opensAt: new Date(Date.now() - 60000).toISOString(), closesAt: future(2),
+    });
+    const id = made.body.vote.id;
+    const v = (await request(app).get("/api/votes").set(member)).body.votes.find((x) => x.id === id);
+    assert.equal(v.canVote, false);
+    assert.match(v.reason, /dues/);
+    assert.equal((await request(app).post(`/api/votes/${id}/ballot`).set(member).send({ choice: v.options[0].id })).status, 403);
+    await request(app).delete(`/api/votes/${id}`).set(webmaster);
+  });
+
+  test("meetings: announce with a Jitsi room, link shown only near the start, calendar file", async () => {
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    const webmaster = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const made = await request(app).post("/api/meetings").set(webmaster).send({ title: "Spring meeting", startsAt: future(72), durationMinutes: 90, location: "Ocala", video: "jitsi" });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    assert.match(made.body.meeting.videoLink, /^https:\/\/meet\.jit\.si\/FCKS-/);
+    const id = made.body.meeting.id;
+    assert.equal((await request(app).get("/api/civic/summary").set(member)).body.showMeetings, true);
+    const mine = (await request(app).get("/api/meetings").set(member)).body.meetings.find((x) => x.id === id);
+    assert.equal(mine.videoLink, undefined, "room link not handed out days early");
+    const ics = await request(app).get(`/api/meetings/${id}/calendar.ics`).set(member);
+    assert.equal(ics.status, 200);
+    assert.match(ics.text, /BEGIN:VEVENT[\s\S]*SUMMARY:Spring meeting[\s\S]*LOCATION:Ocala/);
+    assert.equal((await request(app).post("/api/meetings").set(member).send({ title: "x" })).status, 403);
+    assert.equal((await request(app).delete(`/api/meetings/${id}`).set(webmaster)).status, 200);
+    assert.equal((await request(app).get("/api/civic/summary").set(member)).body.showMeetings, false);
+  });
+});

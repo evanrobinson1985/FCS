@@ -24,6 +24,7 @@ const multer = require("multer");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const dues = require("./lib/dues");
+const votes = require("./lib/votes");
 const { checkEmail } = require("./lib/email-check");
 const githubUpdates = require("./lib/github-updates");
 const subsidenceReports = require("./lib/subsidence-reports");
@@ -799,6 +800,7 @@ app.use((req, res, next) => {
     if (!u || res.statusCode >= 400) return;
     const p = (req.originalUrl || "").split("?")[0];
     if (STAFF_LOG_SKIP.has(p)) return;
+    if (/^\/api\/votes\/[^/]+\/ballot$/.test(p)) return; // a staff member's own ballot is secret too
     let isStaff = u.role === "admin" || u.role === "webmaster";
     if (!isStaff && /^\/api\/(dues|users\/[^/]+\/dues)/.test(p)) isStaff = true; // the Treasurer
     if (!isStaff) return;
@@ -2248,6 +2250,261 @@ app.delete("/api/feedback/:id", authenticateToken, requireRole("webmaster"), (re
   list.splice(i, 1);
   saveFeedback(list);
   res.json({ success: true });
+});
+
+// ---- Member votes and meeting announcements ---------------------------------
+// Rules live in lib/votes.js. Votes are secret ballots: votes.json keeps each
+// choice's count and, separately, a sorted list of who has voted. Ballots are
+// saved without the per-save backup copies other files get (a stream of
+// copies could be compared to work out who picked what) and are never put in
+// the staff activity log. Meetings can carry a private Jitsi room or any
+// video link a webmaster pastes; the video itself never touches this server.
+const VOTES_FILE = path.join(DATA_DIR, "votes.json");
+const MEETINGS_FILE = path.join(DATA_DIR, "meetings.json");
+
+function loadList(file, label) {
+  try {
+    if (fs.existsSync(file)) {
+      const list = JSON.parse(fs.readFileSync(file, "utf-8"));
+      return Array.isArray(list) ? list : [];
+    }
+  } catch (err) {
+    console.error(`Error loading ${label}:`, err);
+  }
+  return [];
+}
+const loadVotes = () => loadList(VOTES_FILE, "votes");
+const loadMeetings = () => loadList(MEETINGS_FILE, "meetings");
+function saveVotes(list, { backup = true } = {}) {
+  if (backup) backupDataFile(VOTES_FILE);
+  writeFileAtomicSync(VOTES_FILE, JSON.stringify(list, null, 2));
+}
+function saveMeetings(list) {
+  backupDataFile(MEETINGS_FILE);
+  writeFileAtomicSync(MEETINGS_FILE, JSON.stringify(list, null, 2));
+}
+
+const voteLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests in the last hour. Please try again later." },
+  keyGenerator: clientAddress,
+  skip: () => process.env.NODE_ENV === "test",
+});
+
+const fmtWhen = (iso) => new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "full", timeStyle: "short" }) + " (Eastern)";
+
+// Email every active member with an address (one message each, so no one
+// sees anyone else's address). Runs after the response; failures are logged.
+function emailAllMembers(subject, text) {
+  const people = loadUsers().filter((u) => u.status === "active" && u.email);
+  (async () => {
+    for (const u of people) {
+      try { await sendUserEmail(u, { subject, text }); }
+      catch (err) { console.error(`Failed to email ${u.username}:`, err.message); }
+    }
+  })();
+  return people.length;
+}
+
+function meUser(req) {
+  return loadUsers().find((u) => u.username === req.user.username);
+}
+
+// What the menu needs to know: is there a vote or meeting to show right now?
+app.get("/api/civic/summary", authenticateToken, (req, res) => {
+  const now = Date.now();
+  const manager = req.user.role === "webmaster";
+  const me = meUser(req);
+  const duesState = me ? dues.duesStatus(me, duesOptions()).state : null;
+  const shown = loadVotes().filter((v) => votes.visibleToMembers(v, now));
+  const openToMe = shown.filter((v) => votes.voteState(v, now) === "open" && votes.eligibility(v, me, duesState).ok && !(v.voters || []).includes(req.user.username));
+  const meetings = loadMeetings().filter((m) => votes.meetingListed(m, now));
+  res.json({
+    votes: shown.length, votesNeedingMe: openToMe.length,
+    meetings: meetings.length,
+    showVotes: manager || shown.length > 0,
+    showMeetings: manager || meetings.length > 0,
+    canManage: manager,
+  });
+});
+
+app.get("/api/votes", authenticateToken, (req, res) => {
+  const now = Date.now();
+  const me = meUser(req);
+  const duesState = me ? dues.duesStatus(me, duesOptions()).state : null;
+  const list = loadVotes();
+  const shown = list.filter((v) => votes.visibleToMembers(v, now))
+    .sort((a, b) => (a.closesAt < b.closesAt ? 1 : -1))
+    .map((v) => votes.memberView(v, { user: me, duesState, now }));
+  const out = { votes: shown, canManage: req.user.role === "webmaster" };
+  if (out.canManage) out.all = list.slice().sort((a, b) => (a.opensAt < b.opensAt ? 1 : -1)).map((v) => votes.managerView(v, now));
+  res.json(out);
+});
+
+app.post("/api/votes", authenticateToken, requireRole("webmaster"), express.json(), (req, res) => {
+  const c = votes.cleanVote(req.body);
+  if (c.error) return res.status(400).json({ error: c.error });
+  const vote = { id: crypto.randomUUID(), ...c.value, tally: {}, voters: [], createdBy: req.user.username, created: new Date().toISOString(), cancelled: false };
+  const list = loadVotes();
+  list.push(vote);
+  saveVotes(list);
+  let emailed = 0;
+  if (req.body && req.body.notify === true) {
+    const who = vote.eligibility === "dues" ? "members whose dues are paid up" : "all active members";
+    emailed = emailAllMembers(
+      `Florida Cave and Karst Survey - Member vote: ${vote.title}`,
+      `A member vote has been set up on the members' site.\n\n${vote.title}\n` +
+      (vote.description ? `\n${vote.description}\n` : "") +
+      `\nChoices:\n${vote.options.map((o) => `  - ${o.text}`).join("\n")}\n\n` +
+      `Voting opens: ${fmtWhen(vote.opensAt)}\nVoting closes: ${fmtWhen(vote.closesAt)}\nWho can vote: ${who}\n\n` +
+      "Ballots are secret: the site records that you voted, not what you chose.\n\n" +
+      `Sign in to vote on the Votes tab: ${siteOrigin(req)}/portal`
+    );
+  }
+  res.status(201).json({ success: true, vote: votes.managerView(vote), emailed });
+});
+
+app.patch("/api/votes/:id", authenticateToken, requireRole("webmaster"), express.json(), (req, res) => {
+  const list = loadVotes();
+  const vote = list.find((v) => v.id === req.params.id);
+  if (!vote) return res.status(404).json({ error: "Not found." });
+  const b = req.body || {};
+  const now = Date.now();
+  if (b.action === "close") {
+    if (votes.voteState(vote, now) !== "open") return res.status(409).json({ error: "Only an open vote can be closed early." });
+    vote.closesAt = new Date(now).toISOString();
+  } else if (b.action === "cancel") {
+    vote.cancelled = true;
+  } else if (b.action === "reopen") {
+    vote.cancelled = false;
+  } else {
+    if (votes.voteState(vote, now) === "closed") return res.status(409).json({ error: "A finished vote can't be edited." });
+    const c = votes.cleanVote(b, { existing: vote, now });
+    if (c.error) return res.status(400).json({ error: c.error });
+    Object.assign(vote, c.value);
+    if (c.value.options) vote.tally = {};
+  }
+  vote.updated = new Date().toISOString();
+  vote.updatedBy = req.user.username;
+  saveVotes(list);
+  res.json({ success: true, vote: votes.managerView(vote) });
+});
+
+app.delete("/api/votes/:id", authenticateToken, requireRole("webmaster"), (req, res) => {
+  const list = loadVotes();
+  const i = list.findIndex((v) => v.id === req.params.id);
+  if (i < 0) return res.status(404).json({ error: "Not found." });
+  list.splice(i, 1);
+  saveVotes(list);
+  res.json({ success: true });
+});
+
+app.post("/api/votes/:id/ballot", authenticateToken, voteLimiter, express.json(), (req, res) => {
+  const list = loadVotes();
+  const vote = list.find((v) => v.id === req.params.id);
+  if (!vote) return res.status(404).json({ error: "Not found." });
+  const me = meUser(req);
+  const duesState = me ? dues.duesStatus(me, duesOptions()).state : null;
+  const r = votes.castBallot(vote, me, req.body && req.body.choice, duesState);
+  if (r.error) return res.status(r.status).json({ error: r.error });
+  try {
+    saveVotes(list, { backup: false });
+  } catch (err) {
+    console.error("Error saving a ballot:", err);
+    return res.status(500).json({ error: "Your vote couldn't be saved. Please try again." });
+  }
+  res.json({ success: true });
+});
+
+app.get("/api/meetings", authenticateToken, (req, res) => {
+  const now = Date.now();
+  const manager = req.user.role === "webmaster";
+  const list = loadMeetings();
+  const shown = list.filter((m) => votes.meetingListed(m, now))
+    .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))
+    .map((m) => votes.meetingView(m, { now, manager }));
+  const out = { meetings: shown, canManage: manager };
+  if (manager) out.all = list.slice().sort((a, b) => (a.startsAt < b.startsAt ? 1 : -1)).map((m) => votes.meetingView(m, { now, manager: true }));
+  res.json(out);
+});
+
+function meetingEmail(m, req, heading) {
+  const v = votes.meetingView(m, { manager: true });
+  return `${heading}\n\n${m.title}\n\nWhen: ${fmtWhen(m.startsAt)}, about ${m.durationMinutes} minutes\n` +
+    (m.location ? `Where: ${m.location}\n` : "") +
+    (m.video !== "none" ? "Video: a \"Join video meeting\" button appears on the Meetings tab 15 minutes before the start.\n" : "") +
+    (m.details ? `\n${m.details}\n` : "") +
+    `\nDetails and a calendar file are on the Meetings tab: ${siteOrigin(req)}/portal` + (v ? "" : "");
+}
+
+app.post("/api/meetings", authenticateToken, requireRole("webmaster"), express.json(), (req, res) => {
+  const c = votes.cleanMeeting(req.body);
+  if (c.error) return res.status(400).json({ error: c.error });
+  const m = { id: crypto.randomUUID(), ...c.value, createdBy: req.user.username, created: new Date().toISOString(), cancelled: false };
+  const list = loadMeetings();
+  list.push(m);
+  saveMeetings(list);
+  let emailed = 0;
+  if (req.body && req.body.notify === true) {
+    emailed = emailAllMembers(`Florida Cave and Karst Survey - Meeting: ${m.title}`, meetingEmail(m, req, "A meeting has been announced."));
+  }
+  res.status(201).json({ success: true, meeting: votes.meetingView(m, { manager: true }), emailed });
+});
+
+app.patch("/api/meetings/:id", authenticateToken, requireRole("webmaster"), express.json(), (req, res) => {
+  const list = loadMeetings();
+  const m = list.find((x) => x.id === req.params.id);
+  if (!m) return res.status(404).json({ error: "Not found." });
+  const b = req.body || {};
+  if (b.action === "cancel") m.cancelled = true;
+  else if (b.action === "reopen") m.cancelled = false;
+  else {
+    const c = votes.cleanMeeting(b, { existing: m });
+    if (c.error) return res.status(400).json({ error: c.error });
+    Object.assign(m, c.value);
+  }
+  m.updated = new Date().toISOString();
+  m.updatedBy = req.user.username;
+  saveMeetings(list);
+  let emailed = 0;
+  if (b.notify === true) {
+    emailed = emailAllMembers(
+      `Florida Cave and Karst Survey - Meeting ${m.cancelled ? "cancelled" : "updated"}: ${m.title}`,
+      meetingEmail(m, req, m.cancelled ? "This meeting has been cancelled." : "A meeting has been updated.")
+    );
+  }
+  res.json({ success: true, meeting: votes.meetingView(m, { manager: true }), emailed });
+});
+
+app.delete("/api/meetings/:id", authenticateToken, requireRole("webmaster"), (req, res) => {
+  const list = loadMeetings();
+  const i = list.findIndex((x) => x.id === req.params.id);
+  if (i < 0) return res.status(404).json({ error: "Not found." });
+  list.splice(i, 1);
+  saveMeetings(list);
+  res.json({ success: true });
+});
+
+// "Add to calendar": a standard .ics file for one meeting
+app.get("/api/meetings/:id/calendar.ics", authenticateToken, (req, res) => {
+  const m = loadMeetings().find((x) => x.id === req.params.id);
+  if (!m || m.cancelled) return res.status(404).json({ error: "Not found." });
+  const { start, end } = votes.meetingTimes(m);
+  const ics = (t) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const esc = (s) => String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  const desc = [m.details, m.video !== "none" ? `Video: join from the Meetings tab at ${siteOrigin(req)}/portal` : ""].filter(Boolean).join("\n\n");
+  const body = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Florida Cave and Karst Survey//Meetings//EN", "BEGIN:VEVENT",
+    `UID:${m.id}@fcks`, `DTSTAMP:${ics(Date.now())}`, `DTSTART:${ics(start)}`, `DTEND:${ics(end)}`,
+    `SUMMARY:${esc(m.title)}`, m.location ? `LOCATION:${esc(m.location)}` : null, desc ? `DESCRIPTION:${esc(desc)}` : null,
+    "END:VEVENT", "END:VCALENDAR",
+  ].filter(Boolean).join("\r\n") + "\r\n";
+  res.set("Content-Type", "text/calendar; charset=utf-8");
+  res.set("Content-Disposition", `attachment; filename="meeting.ics"`);
+  res.send(body);
 });
 
 // ---- Membership dues --------------------------------------------------------
@@ -8219,6 +8476,8 @@ const snapshots = createSnapshotStore({
     submissions: submissionsFile,
     siteConfig: SITE_CONFIG_FILE,
     feedback: FEEDBACK_FILE,
+    votes: VOTES_FILE,
+    meetings: MEETINGS_FILE,
     caveJump: CAVE_JUMP_FILE,
     siteUpdatesVisibility: SITE_UPDATES_VISIBILITY_FILE,
     retiredUsernames: RETIRED_USERNAMES_FILE,

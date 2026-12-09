@@ -462,6 +462,8 @@
 <div class="tab" data-tab="narrative-tab">Narrative</div>
 <div class="tab" id="account-management-tab" data-tab="account-management" style="display: none;">Account Management</div>
 <div class="tab" id="website-management-tab" data-tab="website-management" style="display: none;">Website Management</div>
+<div class="tab" id="votes-tab-button" data-tab="votes-tab" style="display: none;">Votes</div>
+<div class="tab" id="meetings-tab-button" data-tab="meetings-tab" style="display: none;">Meetings</div>
 <div class="tab" data-tab="site-updates">Site Updates</div>
 </div>
 
@@ -602,6 +604,18 @@
 <p style="color: #555; margin-top: 0;">Every change to the site, newest first. Have an idea, or found something broken? Let the webmasters know.</p>
 <div id="feedback-section"></div>
 <div id="site-updates-list">Loading&hellip;</div>
+</div>
+
+<div class="tab-content" id="votes-tab">
+<h3>Member Votes</h3>
+<p style="color: #555; margin-top: 0;">Secret ballot: the site records that you voted, never what you chose. Results appear when voting closes.</p>
+<div id="votes-root">Loading&hellip;</div>
+</div>
+
+<div class="tab-content" id="meetings-tab">
+<h3>Meetings</h3>
+<p style="color: #555; margin-top: 0;">Upcoming meetings. For video meetings, a Join button appears 15 minutes before the start.</p>
+<div id="meetings-root">Loading&hellip;</div>
 </div>
 
 <!-- Interactive Map Tab Content -->
@@ -1425,6 +1439,7 @@
 <script src="js/tips.js?v=23"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=12"></script>
+<script src="js/meetings-votes.js?v=1"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=6"></script>
 <!-- "Who's online" notice for webmaster/admin/Treasurer -->
@@ -9057,6 +9072,8 @@ window.addEventListener('error', function(e) {
     if (window.FCSTips) FCSTips.startAfterLogin();
     // Membership dues status by "Logged in as" (see js/membership.js)
     if (window.Membership) Membership.afterLogin();
+    // Votes and Meetings tabs, shown only while there is something on (js/meetings-votes.js)
+    if (window.MeetingsVotes) MeetingsVotes.afterLogin();
     // "Who's online" notice (webmaster/admin/Treasurer only - see
     // js/active-sessions.js, which no-ops for everyone else)
     if (window.ActiveSessions) ActiveSessions.start();
