@@ -626,6 +626,22 @@
       if (best && bestScore <= reach) { r.match = best; best.reports.push(r); }
     }
   }
+  // Reports with no new depression under them: is it one that's already a cave in the database?
+  function matchKnown(known, reports) {
+    for (const r of reports) {
+      r.known = null;
+      if (r.match || !r.precise || !known.length) continue;
+      const reach = /parcel/i.test(r.accuracy || '') ? REPORT_REACH_M.parcel : REPORT_REACH_M.gps;
+      let best = null, bestScore = Infinity;
+      for (const f of known) {
+        const score = f.outline && f.outline.length > 2 && insideOutline(r, f.outline) ? -1 : metersBetween(r, f) - f.diamM / 2;
+        if (score < bestScore) { bestScore = score; best = f; }
+      }
+      if (best && bestScore <= reach) r.known = best;
+    }
+  }
+  const knownText = (r) => `Sink Scan found a depression here (${ft(r.known.depthM)} ft deep, ${ft(r.known.diamM)} ft across). It isn't listed as a new find because it's already in the cave database` +
+    (r.known.cave && r.known.cave.name ? ` as ${r.known.cave.name}.` : '.');
   // A depression a report confirms or hasn't ruled out is always shown, whatever the filters say.
   const isReported = (f) => !!(f.reports && f.reports.some((r) => r.verified !== 'N'));
   const REPORT_LABEL = { Y: 'Confirmed sinkhole', N: 'Checked: not a sinkhole', U: 'Reported, not verified' };
@@ -880,7 +896,9 @@
               if (ownerSeesAll) continue;
             }
             const reach = f.diamM / 2 + 30;
-            if (caves.some((c) => metersBetween({ lat, lng }, c) <= reach)) { view.skipKnown(); continue; }
+            const knownCave = caves.find((c) => metersBetween({ lat, lng }, c) <= reach);
+            // left out of the list, but kept so a sinkhole report there still finds its depression
+            if (knownCave) { view.skipKnown(Object.assign({}, f, { lat, lng, outline, cave: knownCave })); continue; }
             add.push(Object.assign({}, f, { lat, lng, outline, roadShare: roads ? alongRoadShare(outline, roads) : null }));
           }
           done++;
@@ -900,6 +918,7 @@
     function buildResultsView(b, ui, sectionCount) {
       const all = [];
       let skippedKnown = 0, timer = null, isDone = false;
+      const known = [];       // depressions left out because a cave in the database is there
       let reportsHere = [];   // Florida sinkhole reports inside the scanned area
       let reportsOpen = null; // whether the member opened or closed the reports list
       results = { all, shown: [], bounds: b, reports: reportsHere };
@@ -1000,6 +1019,7 @@
       function applyFilter() {
         try { localStorage.setItem('sinkscan-filter', JSON.stringify(filter)); } catch (_) { /* ignore; Infinity is saved as null */ }
         matchReports(all, reportsHere);
+        matchKnown(known, reportsHere);
         results.shown = all.filter((f) => {
           if (isReported(f)) return true;
           const dFt = f.depthM * FT, wFt = f.diamM * FT;
@@ -1051,6 +1071,7 @@
             const row = el('div'); row.className = 'ss-row';
             row.appendChild(el('div', `font-weight:600;color:${REPORT_COLOR[r.verified] || REPORT_COLOR.U};`, `${REPORT_LABEL[r.verified] || REPORT_LABEL.U}${r.date ? ', reported ' + r.date : ''}`));
             const where = r.match ? `In depression #${r.match.n} (${ft(r.match.depthM)} ft deep, ${ft(r.match.diamM)} ft across)`
+              : r.known ? knownText(r)
               : r.precise ? 'No depression found here in the elevation data: it may have been filled or repaired, or be too small to show'
               : 'Only roughly located: ' + (r.accuracy || '').replace(/^Located to /, '');
             const sub = el('div', null, where); sub.className = 'ss-sub'; row.appendChild(sub);
@@ -1098,7 +1119,7 @@
           all.forEach((f, i) => { f.n = i + 1; });   // deepest first; final once the scan is done
           refresh();
         },
-        skipKnown() { skippedKnown++; writeNote(); },
+        skipKnown(f) { skippedKnown++; if (f) known.push(f); writeNote(); },
         progress(done, text) {
           fill.style.width = `${Math.round(100 * done / sectionCount)}%`;
           statusLine.textContent = text || (done < sectionCount ? `Scanned ${done} of ${sectionCount} sections…` : '');
@@ -1212,7 +1233,7 @@
     function reportPopup(r) {
       const box = el('div', 'font:13px system-ui,sans-serif;min-width:190px;');
       box.appendChild(reportDetails(r));
-      box.appendChild(el('div', 'margin-top:6px;font-size:11px;color:#64748b;', r.precise
+      box.appendChild(el('div', 'margin-top:6px;font-size:11px;color:#64748b;', r.known ? knownText(r) : r.precise
         ? 'Sink Scan found no closed depression here. It may have been filled or repaired before the elevation survey, or be too small or shallow to show.'
         : 'This report is only roughly located, so the hole may be some way from this point.'));
       const coords = `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}`;
