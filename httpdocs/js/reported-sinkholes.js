@@ -14,6 +14,16 @@
     U: 'Reported, not verified',
   };
 
+  // Where the reports come from, cited on every popup, on the map and in exports
+  const SOURCE = {
+    name: 'Florida Department of Environmental Protection, Florida Geological Survey: Subsidence Incident Reports',
+    short: 'FDEP Florida Geological Survey, Subsidence Incident Reports',
+    about: 'https://floridadep.gov/fgs/sinkholes/content/subsidence-incident-reports',
+    limits: 'https://floridadep.gov/fgs/sinkholes/content/sirs-disclaimer',
+  };
+  const ATTRIBUTION = 'Sinkhole reports: <a href="' + SOURCE.about + '" target="_blank" rel="noopener noreferrer">FDEP Florida Geological Survey</a>';
+  let fetchedAt = null;   // when this site last downloaded them from FDEP
+
   let getMap = () => null;
   let layer = null;       // L.layerGroup of the markers
   let reports = null;     // the downloaded list
@@ -35,6 +45,7 @@
         .then((r) => r.json().then((body) => {
           if (!r.ok) throw new Error(body && body.error || 'Could not load the reports.');
           reports = Array.isArray(body.reports) ? body.reports : [];
+          fetchedAt = body.fetchedAt || null;
           return reports;
         }))
         .finally(() => { loading = null; });
@@ -78,6 +89,19 @@
     return wrap;
   }
 
+  // "Source: ..." with links to FDEP's page about the reports and its notes on their limits
+  function citation(r) {
+    const p = document.createElement('p');
+    p.className = 'reported-sinkhole-source';
+    const when = fetchedAt ? new Date(fetchedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+    p.appendChild(document.createTextNode('Source: ' + SOURCE.name + (r && r.ref ? ', report ' + r.ref : '') + (when ? ' (retrieved ' + when + ')' : '') + '. '));
+    const link = (text, href) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = text; return a; };
+    p.appendChild(link('About the reports', SOURCE.about));
+    p.appendChild(document.createTextNode(' · '));
+    p.appendChild(link('Limitations', SOURCE.limits));
+    return p;
+  }
+
   // Built from DOM nodes, never HTML strings: the text comes from a public
   // service, not from us.
   function popupFor(r) {
@@ -112,12 +136,13 @@
     line('Location', r.accuracy);
     line('FDEP report', r.ref);
     if (r.hasNotes) box.appendChild(fieldNotes(r));
-    const note = document.createElement('p');
-    note.className = 'reported-sinkhole-note';
-    note.textContent = r.verified === 'U'
-      ? 'Most reports were never checked by a geologist. Many turn out to be other things, such as settling, leaks or erosion.'
-      : 'Source: Florida Geological Survey subsidence incident reports.';
-    box.appendChild(note);
+    if (r.verified === 'U') {
+      const note = document.createElement('p');
+      note.className = 'reported-sinkhole-note';
+      note.textContent = 'Most reports were never checked by a geologist. Many turn out to be other things, such as settling, leaks or erosion.';
+      box.appendChild(note);
+    }
+    box.appendChild(citation(r));
     return box;
   }
 
@@ -159,6 +184,9 @@
   function setOn(value) {
     on = !!value;
     const map = getMap();
+    if (map && map.attributionControl) {
+      if (on) map.attributionControl.addAttribution(ATTRIBUTION); else map.attributionControl.removeAttribution(ATTRIBUTION);
+    }
     if (!on) {
       if (layer && map && map.hasLayer(layer)) map.removeLayer(layer);
       setStatus('');
@@ -186,5 +214,5 @@
     }
   }
 
-  window.ReportedSinkholes = { init, setOn, load, popupFor, size, COLORS, LABELS };
+  window.ReportedSinkholes = { init, setOn, load, popupFor, size, COLORS, LABELS, SOURCE };
 })();

@@ -28,7 +28,7 @@
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
 <link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
- <link rel="stylesheet" href="styles.css?v=18">
+ <link rel="stylesheet" href="styles.css?v=19">
 <!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
@@ -776,7 +776,7 @@
       <label class="mc-setting"><span><input id="reported-sinkholes-confirmed" type="checkbox"/> Confirmed sinkholes only</span></label>
       <div class="mc-key" aria-hidden="true"><span class="rs-dot" style="background:#c0262d"></span>confirmed <span class="rs-dot" style="background:#e08a1e"></span>not verified <span class="rs-dot" style="background:#7a7f87"></span>not a sinkhole</div>
       <div class="mc-key" id="reported-sinkholes-status" aria-live="polite"></div>
-      <div class="mc-key">Florida Geological Survey reports. Faint, dashed dots are only roughly located.</div>
+      <div class="mc-key">Source: <a href="https://floridadep.gov/fgs/sinkholes/content/subsidence-incident-reports" target="_blank" rel="noopener noreferrer">Florida Department of Environmental Protection, Florida Geological Survey: Subsidence Incident Reports</a> (<a href="https://floridadep.gov/fgs/sinkholes/content/sirs-disclaimer" target="_blank" rel="noopener noreferrer">limitations</a>). Faint, dashed dots are only roughly located.</div>
     </div>
   </section>
 </div>
@@ -1430,8 +1430,8 @@
 <!-- 3D terrain view (Interactive Map "3D" button); needs geotiff.js above -->
 <script src="js/terrain3d.js?v=15"></script>
 <!-- "Sink Scan" button on the Interactive Map: finds possible sinkholes in LiDAR elevation (needs terrain3d.js) -->
-<script src="js/reported-sinkholes.js?v=2"></script>
-<script src="js/sinkhole-scan.js?v=16"></script>
+<script src="js/reported-sinkholes.js?v=3"></script>
+<script src="js/sinkhole-scan.js?v=17"></script>
 <script src="js/water-scan.js?v=9"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>

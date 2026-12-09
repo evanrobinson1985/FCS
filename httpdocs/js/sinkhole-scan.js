@@ -1260,6 +1260,7 @@
         fdep_report: r ? r.ref : '', fdep_status: r ? (REPORT_LABEL[r.verified] || REPORT_LABEL.U) : '', fdep_date: r ? (r.date || '') : '',
         fdep_size_ft: r && (r.lengthFt || r.widthFt || r.depthFt) ? `${r.lengthFt || '?'} x ${r.widthFt || '?'} x ${r.depthFt || '?'} deep` : '',
         fdep_location: r ? r.accuracy : '',
+        fdep_source: r ? 'Florida Department of Environmental Protection, Florida Geological Survey: Subsidence Incident Reports (https://floridadep.gov/fgs/sinkholes/content/subsidence-incident-reports)' : '',
       };
     }
     function stamp() { return new Date().toISOString().slice(0, 10); }
