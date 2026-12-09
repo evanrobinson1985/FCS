@@ -30,7 +30,7 @@
   const WB_TYPES = { 390: 'lake or pond', 436: 'reservoir', 466: 'swamp or marsh', 493: 'estuary', 361: 'playa', 378: 'ice mass' };
 
   // ---------- download ----------
-  async function queryAll(url, b, fields, signal, onPage) {
+  async function queryAll(url, b, fields, signal, onPage, onRetry) {
     const out = [];
     for (let offset = 0; offset < MAX_FEATURES; offset += PAGE) {
       const q = new URLSearchParams({
@@ -39,11 +39,14 @@
         resultOffset: String(offset), resultRecordCount: String(PAGE), f: 'json',
       });
       let data = null, lastErr = null;
-      for (let attempt = 0; attempt < 3 && !data; attempt++) {
+      // USGS's water server can be slow (30-70 s an answer) and sometimes times out (504), so
+      // give each try two minutes and try up to four times
+      for (let attempt = 0; attempt < 4 && !data; attempt++) {
+        if (attempt && onRetry) onRetry(attempt + 1);
         const ctl = new AbortController();
         const stop = () => ctl.abort();
         if (signal) signal.addEventListener('abort', stop, { once: true });
-        const timer = setTimeout(stop, 60000);
+        const timer = setTimeout(stop, 120000);
         try {
           const res = await fetch(`${url}/query?${q}`, { signal: ctl.signal });
           if (!res.ok) throw new Error(`USGS answered ${res.status}`);
@@ -53,7 +56,7 @@
         } catch (err) {
           if (signal && signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
           lastErr = err;
-          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
         } finally {
           clearTimeout(timer);
           if (signal) signal.removeEventListener('abort', stop);
@@ -71,13 +74,15 @@
   const r6 = (v) => Math.round(v * 1e6) / 1e6;
   async function download(b, signal, onProgress) {
     const say = onProgress || (() => {});
-    say('Downloading National Map streams…');
-    const fl = await queryAll(FLOWLINES, b, 'permanent_identifier,gnis_name,ftype,fcode,flowdir,lengthkm', signal, (n) => say(`Downloading National Map streams… ${n}`));
-    say('Downloading National Map lakes and ponds…');
-    const wb = await queryAll(WATERBODIES, b, 'permanent_identifier,gnis_name,ftype,fcode,areasqkm', signal, (n) => say(`Downloading National Map lakes and ponds… ${n}`));
-    say('Downloading National Map sinks…');
+    const slow = ' (USGS can take a minute to answer)';
+    const retry = (what) => (n) => say(`Downloading National Map ${what}… USGS is slow to answer; trying again (${n} of 4)`);
+    say(`Downloading National Map streams…${slow}`);
+    const fl = await queryAll(FLOWLINES, b, 'permanent_identifier,gnis_name,ftype,fcode,flowdir,lengthkm', signal, (n) => say(`Downloading National Map streams… ${n}`), retry('streams'));
+    say(`Downloading National Map lakes and ponds…${slow}`);
+    const wb = await queryAll(WATERBODIES, b, 'permanent_identifier,gnis_name,ftype,fcode,areasqkm', signal, (n) => say(`Downloading National Map lakes and ponds… ${n}`), retry('lakes and ponds'));
+    say(`Downloading National Map sinks…${slow}`);
     let sk = [];
-    try { sk = await queryAll(SINKS, b, 'purpcode,sourcefc', signal); } catch (err) { if (err.name === 'AbortError') throw err; sk = []; }
+    try { sk = await queryAll(SINKS, b, 'purpcode,sourcefc', signal, null, retry('sinks')); } catch (err) { if (err.name === 'AbortError') throw err; sk = []; }
     const a = (f) => f.attributes || {};
     return {
       bounds: { n: b.n, s: b.s, e: b.e, w: b.w },

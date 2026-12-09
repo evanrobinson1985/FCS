@@ -1133,7 +1133,7 @@
         } catch (err) {
           if (err.name === 'AbortError') return;
           ui.title.textContent = 'Water Scan';
-          status.textContent = 'Could not download the National Map water data from USGS. Their server may be busy; try again in a minute.';
+          status.textContent = 'Could not download the National Map water data: the USGS water server did not answer after four tries. It is sometimes overloaded; try again later, or use "Trace it from LiDAR elevation".';
           console.error('NHD download failed:', err);
           return;
         }
