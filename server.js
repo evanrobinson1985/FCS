@@ -1058,16 +1058,23 @@ function describeAttribution(a) {
   }
 }
 
+// Only what is likely to matter is emailed; everything is still listed in
+// Website Management > Security Alerts. Any public website gets a steady
+// stream of bots trying the same tricks (even "high" ones like a path trick
+// for /proc/self/environ), so an anonymous address is only emailed for a
+// sustained attack.
+const SUSTAINED_ATTACK_PER_HOUR = 10;
+function securityEventIsUrgent(event, eventsFromIpThisHour) {
+  const who = event.attribution.type;
+  if (who === "forged") return true;                                    // someone holds a tampered login token
+  if (who === "member") return event.severity !== "low";                // attacks from a member's own login
+  if (who === "ip-match") return event.severity === "high";             // from an address a member has used
+  return event.severity === "high" && eventsFromIpThisHour >= SUSTAINED_ATTACK_PER_HOUR;
+}
+app.locals.securityEventIsUrgent = securityEventIsUrgent; // for the test suite
+
 function maybeEmailSecurityEvent(event, eventsFromIpThisHour) {
-  // A member asking for their own reset link is normal; only a run of them
-  // from one address (someone working through members' emails) is emailed
-  if (event.categories.every((c) => c === "reset") && eventsFromIpThisHour < 5) return;
-  const probeOnly = event.severity === "low";
-  const notable =
-    event.severity === "high" ||
-    event.attribution.type !== "anonymous" ||
-    (probeOnly ? eventsFromIpThisHour >= 25 : eventsFromIpThisHour >= 3);
-  if (!notable) return;
+  if (!securityEventIsUrgent(event, eventsFromIpThisHour)) return;
   const now = Date.now();
   if (now - (lastSecurityEmail.get(event.ip) || 0) < SECURITY_EMAIL_PER_IP_MS) return;
   const hour = Math.floor(now / 3600000);
@@ -1089,7 +1096,7 @@ function maybeEmailSecurityEvent(event, eventsFromIpThisHour) {
     (event.samples.length ? `Matched: ${event.samples.map((s) => untrusted(`${s.field ? s.field + ": " : ""}${s.sample}`, 160)).join(" | ")}\n` : "") +
     (event.detail ? `Detail: ${untrusted(event.detail, 300)}\n` : "") +
     `Browser/tool: ${untrusted(event.userAgent || "(none given)", 200)}\n\n` +
-    `More details are in Website Management > Security Alerts. You'll get at most one email per address every 6 hours.`;
+    `You're only emailed about serious attacks: forged logins, attacks from a member's login or address, and sustained attacks (${SUSTAINED_ATTACK_PER_HOUR}+ an hour from one address). Everything else is listed in Website Management > Security Alerts. You'll get at most one email per address every 6 hours.`;
   sendAdminNotification(getNotificationRecipients(["webmaster"]), `Florida Cave and Karst Survey - Security alert: ${labels}`, text)
     .catch((err) => console.error("Failed to send security alert:", err));
 }

@@ -4411,12 +4411,15 @@ describe("attack detection and Security Alerts", () => {
     await seedUser({ username: "guessme", password: "GuessMePass123!", role: "member" });
   });
 
-  test("an anonymous injection attempt is logged with its IP and emailed", async () => {
+  test("an anonymous injection attempt is logged with its IP; only a sustained attack is emailed", async () => {
     const originalLog = console.log;
     const lines = [];
     console.log = (...args) => { lines.push(args.join(" ")); originalLog(...args); };
+    const emailed = () => lines.some((l) => /Security alert: Script injection/.test(l) && /203\.0\.113\.9/.test(l));
     try {
       await request(app).get("/api/cave-count?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E").set("X-Forwarded-For", "203.0.113.9");
+      assert.ok(!emailed(), "a one-off bot attempt emails no webmaster");
+      for (let i = 0; i < 9; i++) await request(app).get(`/api/cave-count?q=%3Cscript%3Ealert(${i})%3C%2Fscript%3E`).set("X-Forwarded-For", "203.0.113.9");
     } finally {
       console.log = originalLog;
     }
@@ -4425,7 +4428,21 @@ describe("attack detection and Security Alerts", () => {
     assert.equal(g.whoType, "anonymous");
     assert.equal(g.severity, "high");
     assert.ok(g.categories.xss);
-    assert.ok(lines.some((l) => /Security alert: Script injection/.test(l) && /203\.0\.113\.9/.test(l)), "webmasters are emailed");
+    assert.ok(emailed(), "10 in an hour from one address: webmasters are emailed");
+  });
+
+  test("only serious attacks are emailed", () => {
+    const urgent = app.locals.securityEventIsUrgent;
+    const ev = (type, severity) => ({ attribution: { type }, severity });
+    assert.equal(urgent(ev("anonymous", "high"), 1), false, "a drive-by bot");
+    assert.equal(urgent(ev("anonymous", "low"), 50), false, "lots of probing for files");
+    assert.equal(urgent(ev("anonymous", "medium"), 50), false, "password guessing or an attack tool, no injection");
+    assert.equal(urgent(ev("anonymous", "high"), 10), true, "a sustained attack");
+    assert.equal(urgent(ev("forged", "high"), 1), true);
+    assert.equal(urgent(ev("member", "medium"), 1), true);
+    assert.equal(urgent(ev("member", "low"), 1), false);
+    assert.equal(urgent(ev("ip-match", "high"), 1), true);
+    assert.equal(urgent(ev("ip-match", "low"), 1), false);
   });
 
   test("counts how often the magic-word screen is shown, by version (not the fun link, not reloads)", async () => {
