@@ -457,7 +457,7 @@
     try { wm = await window.registerExport('profile', 1, c.id); } catch (err) { alert('The download was stopped: ' + err.message + '. Please try again.'); return; }
     const lines = [];
     const add = (k, v) => { if (v !== '' && v != null) lines.push(`${k}: ${v}`); };
-    lines.push(`FLORIDA CAVE SURVEY - CAVE PROFILE`, `${c.id} - ${c.name || ''}`, wm.notice, '');
+    lines.push(`FLORIDA CAVE AND KARST SURVEY - CAVE PROFILE`, `${c.id} - ${c.name || ''}`, wm.notice, '');
     add('County', c.county); add('Type', c.type); add('Latitude', pick(c, 'latitude', 'lat')); add('Longitude', pick(c, 'longitude', 'lng'));
     add('Location accuracy', label('edit-location-accuracy', c.locationAccuracy)); add('Elevation (ft)', pick(c, 'elevation'));
     add('Entrance type', label('edit-entrance-type', c.entranceType)); add('Field indication', label('edit-field-indication', c.fieldIndication));
