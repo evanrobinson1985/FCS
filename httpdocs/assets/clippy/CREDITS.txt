@@ -1,0 +1,13 @@
+Clippy 3D model (clippy.glb, and clippy.png rendered from it)
+
+"Clippy" by Fog - https://sketchfab.com/fog_
+Source: https://sketchfab.com/3d-models/clippy-fe8e85c14ecd4f6fa5e02ea6ac296eef
+Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Changes: clippy.glb is the model as downloaded. On this site it is posed and
+animated in the browser (js/clippy.bundle.js, built from scripts/clippy/), and
+clippy.png is a still picture rendered from it.
+
+The character is based on Microsoft's Office Assistant "Clippit". This site is
+not affiliated with or endorsed by Microsoft.

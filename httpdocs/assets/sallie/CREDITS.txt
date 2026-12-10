@@ -1,0 +1,21 @@
+Sallie, the salamander tip helper (sallie.glb, and sallie.png rendered from it)
+
+Salamander: "Ensatina salamander" by Fayer Wildlife 3D - https://sketchfab.com/faerbogdan99
+Source: https://sketchfab.com/3d-models/ensatina-salamander-d7e14c7257cc47e6be2366d8b9d4d097
+Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Helmet: "Industrial Helmet / Climbing Helmet" by Mayday Academy - https://sketchfab.com/Mayday-Academy
+Source: https://sketchfab.com/3d-models/industrial-helmet-climbing-helmet-d4b0738c10fc4b6a9ccfaaffdedbf52c
+Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Changes: the two models are combined into sallie.glb by
+scripts/clippy/build-sallie-model.mjs. The salamander is simplified (about
+5% of its triangles, 1024 px textures, no roughness map) so it can load on a
+web page; the helmet loses its chin straps and a small stray piece, is
+simplified, scaled down and set on her head, and gets a small caving
+headlamp (made for this site) on its front. On this site she is animated in
+the browser (js/clippy.bundle.js, built from scripts/clippy/) by bending the
+model: her head turns, her tail swishes and her body sways as she walks.
+sallie.png is a still picture rendered from it.
