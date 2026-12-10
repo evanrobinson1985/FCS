@@ -24,6 +24,7 @@ const multer = require("multer");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const dues = require("./lib/dues");
+const nssVerify = require("./lib/nss-verify");
 const votes = require("./lib/votes");
 const { checkEmail } = require("./lib/email-check");
 const githubUpdates = require("./lib/github-updates");
@@ -1351,6 +1352,8 @@ function bulkGuard(kind, itemOf) {
 // (with a backup first) whenever a webmaster changes something via
 // POST /api/site-config.
 const DEFAULT_SITE_CONFIG = {
+  // Where "Open the NSS Member Directory" goes (Account Management)
+  nssDirectoryUrl: "https://caves.org/",
   maintenanceMode: false,
   maintenanceMessage: "",
   // Optional automatic window (ISO datetime strings): maintenance turns
@@ -2799,6 +2802,54 @@ app.post("/api/dues/members/:username/status", authenticateToken, requireDuesMan
   }
   saveUsers(users);
   res.json({ success: true, status: user.status });
+});
+
+// NSS membership checks (lib/nss-verify.js): the list, recording a check, and
+// the directory link. Webmasters and the Treasurer; the site never signs in
+// to caves.org itself.
+app.get("/api/nss-verify", authenticateToken, requireDuesManager, (req, res) => {
+  const now = Date.now();
+  const list = loadUsers()
+    .filter((u) => u.status !== "deleted")
+    .map((u) => ({
+      username: u.username,
+      fullName: u.firstName && u.lastName ? `${u.firstName} ${u.lastName}` : "",
+      firstName: u.firstName || "",
+      lastName: u.lastName || "",
+      memberNumber: u.memberNumber || null,
+      nssNumber: u.nssNumber || "",
+      role: u.role,
+      status: u.status,
+      nss: nssVerify.view(u, now),
+    }))
+    .sort((a, b) => (a.lastName || a.username).localeCompare(b.lastName || b.username) || a.username.localeCompare(b.username));
+  res.json({ members: list, directoryUrl: siteConfig.nssDirectoryUrl || DEFAULT_SITE_CONFIG.nssDirectoryUrl, canEditLink: req.user.role === "webmaster", staleDays: nssVerify.STALE_DAYS });
+});
+
+app.post("/api/nss-verify/:username", authenticateToken, requireDuesManager, express.json(), (req, res) => {
+  const users = loadUsers();
+  const user = users.find((u) => u.username === req.params.username);
+  if (!user) return res.status(404).json({ error: "Account not found." });
+  const r = nssVerify.parse(req.body, user, req.user.username);
+  if (r.error) return res.status(400).json({ error: r.error });
+  if (r.entry) {
+    user.nssVerify = r.entry;
+    addDuesLog(user, "NSS Membership Checked", req.user.username,
+      `NSS #${user.nssNumber}: ${r.entry.state === "active" ? "active member" : "not an active member"}${r.entry.expires ? `, expires ${r.entry.expires}` : ""}${r.entry.note ? ` (${r.entry.note})` : ""}`);
+  } else if (user.nssVerify) {
+    delete user.nssVerify;
+    addDuesLog(user, "NSS Check Cleared", req.user.username, "NSS membership check cleared");
+  }
+  saveUsers(users);
+  res.json({ success: true, nss: nssVerify.view(user) });
+});
+
+app.post("/api/nss-verify-settings", authenticateToken, requireRole("webmaster"), express.json(), (req, res) => {
+  const url = nssVerify.cleanDirectoryUrl((req.body || {}).directoryUrl);
+  if (!url) return res.status(400).json({ error: "Give the directory's full https:// address." });
+  siteConfig = { ...siteConfig, nssDirectoryUrl: url };
+  saveSiteConfig(siteConfig);
+  res.json({ success: true, directoryUrl: url });
 });
 
 app.get("/api/dues/settings", authenticateToken, requireDuesManager, (req, res) => {

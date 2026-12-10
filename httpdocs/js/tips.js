@@ -381,6 +381,8 @@
     { id: 'accounts', tab: 'account-management', staff: true,
       title: 'Account Management',
       text: 'Approve new sign-ups, change roles, and turn accounts on or off. "Send reset link" emails a member a link to set a new password; their password stays the same unless they use it.' },
+    { id: 'acct-nss-verify', tab: 'account-management', staff: true, target: '#nss-verify-section', title: 'Checking NSS membership',
+      text: 'NSS Membership Verification lists everyone who needs their NSS membership checked. Tap "Open the NSS Member Directory", sign in there with your own NSS login (this site never sees it), and search each person by name or NSS number - the Copy buttons help. Then tap Active (add the expiry date if the directory shows one) or Not active. Checks come due again after a year, when the NSS membership expires, or if a member changes their NSS number.' },
     { id: 'acct-pending', tab: 'account-management', staff: true, target: '#pending-approvals-section', title: 'New sign-ups',
       text: 'People who sign up wait here until a webmaster approves them. The number beside the heading shows how many are waiting.' },
     { id: 'acct-search', tab: 'account-management', staff: true, target: '#user-account-search', title: 'Finding a member',

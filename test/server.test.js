@@ -6191,3 +6191,39 @@ describe("meeting reminder emails", () => {
     await request(app).delete(`/api/meetings/${m.id}`).set(webmaster);
   });
 });
+
+describe("NSS membership verification", () => {
+  let wm;
+  before(async () => {
+    wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    await seedUser({ username: "nss-member", password: MEMBER_PASSWORD, role: "member", extra: { firstName: "Nora", lastName: "Spelunk", nssNumber: "54321" } });
+  });
+
+  test("a webmaster records a check and it shows in the list", async () => {
+    let list = await request(app).get("/api/nss-verify").set(wm);
+    assert.equal(list.status, 200);
+    let m = list.body.members.find((x) => x.username === "nss-member");
+    assert.equal(m.nss.needsCheck, true);
+    assert.equal(m.nss.reason, "Never checked");
+    assert.equal(list.body.canEditLink, true);
+    const res = await request(app).post("/api/nss-verify/nss-member").set(wm).send({ state: "active", expires: "2099-01-31" });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.nss.needsCheck, false);
+    list = await request(app).get("/api/nss-verify").set(wm);
+    m = list.body.members.find((x) => x.username === "nss-member");
+    assert.equal(m.nss.state, "active");
+    assert.equal(m.nss.by, "webmaster1");
+    assert.equal((await request(app).post("/api/nss-verify/nss-member").set(wm).send({ state: "clear" })).body.nss.reason, "Never checked");
+  });
+
+  test("members can't see or change it; only webmasters change the link", async () => {
+    const t = { Authorization: `Bearer ${await login("nss-member", MEMBER_PASSWORD)}` };
+    assert.equal((await request(app).get("/api/nss-verify").set(t)).status, 403);
+    assert.equal((await request(app).post("/api/nss-verify/nss-member").set(t).send({ state: "active" })).status, 403);
+    assert.equal((await request(app).post("/api/nss-verify-settings").set(t).send({ directoryUrl: "https://example.com/" })).status, 403);
+    assert.equal((await request(app).post("/api/nss-verify-settings").set(wm).send({ directoryUrl: "http://caves.org/" })).status, 400);
+    const ok = await request(app).post("/api/nss-verify-settings").set(wm).send({ directoryUrl: "https://caves.org/directory" });
+    assert.equal(ok.body.directoryUrl, "https://caves.org/directory");
+    assert.equal((await request(app).get("/api/nss-verify").set(wm)).body.directoryUrl, "https://caves.org/directory");
+  });
+});

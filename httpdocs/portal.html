@@ -1437,9 +1437,10 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=29"></script>
+<script src="js/tips.js?v=30"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=12"></script>
+<script src="js/nss-verify.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=6"></script>
@@ -9633,6 +9634,7 @@ window.addEventListener('error', function(e) {
         // Add this to your existing tab click handler
         if (tabContentId === 'account-management') {
           const currentRole = FCSRole.get();
+          if ((currentRole === 'webmaster' || FCSRole.isTreasurer()) && window.NssVerify) NssVerify.show();
           if (currentRole === 'webmaster') {
             if (window.Membership) Membership.showWebmasterView();
             loadAccountManagement();
