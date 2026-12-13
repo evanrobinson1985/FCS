@@ -4536,6 +4536,22 @@ describe("attack detection and Security Alerts", () => {
     assert.equal(await groupFor("192.0.2.80"), undefined);
   });
 
+  test("webmasters can export every alert as CSV or JSON, with formulas made harmless", async () => {
+    await request(app).get("/api/cave-count?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E").set("X-Forwarded-For", "198.51.100.77").set("User-Agent", "=HYPERLINK(\"http://evil\")");
+    const h = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    assert.equal((await request(app).get("/api/security-alerts/export").set(h)).status, 403);
+    const csv = await request(app).get("/api/security-alerts/export").set(wm);
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers["content-type"], /text\/csv/);
+    assert.match(csv.headers["content-disposition"], /attachment; filename="fcks-security-alerts-\d{4}-\d{2}-\d{2}\.csv"/);
+    assert.match(csv.text, /Time \(UTC\),IP address,Severity/);
+    const row = csv.text.split("\r\n").find((l) => l.includes("198.51.100.77"));
+    assert.ok(row, "the attack is in the export");
+    assert.match(row, /"'=HYPERLINK/, "a formula from an attacker is plain text in a spreadsheet");
+    const json = await request(app).get("/api/security-alerts/export?format=json").set(wm);
+    assert.ok(json.body.events.some((e) => e.ip === "198.51.100.77"));
+  });
+
   test("only webmasters can see, review or clear alerts", async () => {
     const h = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
     assert.equal((await request(app).get("/api/security-alerts").set(h)).status, 403);

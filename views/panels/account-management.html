@@ -101,7 +101,11 @@
     </div>
     
     <div class="control-section">
-      <h4>Security Logs</h4>
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <h4 style="margin: 0;">Security Logs</h4>
+        <button type="button" onclick="exportSecurityLogs()" title="Every entry (not just the 50 shown) as a spreadsheet">Export (CSV)</button>
+        <span id="security-logs-export-status" style="color: #555; font-size: 0.9em;"></span>
+      </div>
       <div id="security-logs" style="max-height: 300px; overflow-y: auto; border: 1px solid #ddd; padding: 10px;">
         <!-- Security logs will be populated here -->
       </div>

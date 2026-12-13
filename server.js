@@ -9164,6 +9164,42 @@ app.get("/api/security-alerts", authenticateToken, requireRole("webmaster"), (re
   });
 });
 
+// Every logged attack as a spreadsheet (CSV) or JSON, for keeping a record
+// or sending to someone. Attackers choose the URLs and browser names, so a
+// cell that a spreadsheet would run as a formula is made plain text.
+function csvCell(v) {
+  let t = v == null ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+}
+
+app.get("/api/security-alerts/export", authenticateToken, requireRole("webmaster"), (req, res) => {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const events = [...securityLog.events].reverse();
+  res.set("Cache-Control", "no-store");
+  if (req.query.format === "json") {
+    res.set("Content-Disposition", `attachment; filename="fcks-security-alerts-${stamp}.json"`);
+    return res.json({ exportedAt: new Date().toISOString(), exportedBy: req.user.username, reviewedAt: securityLog.reviewedAt, events });
+  }
+  const header = ["Time (UTC)", "IP address", "Severity", "Attack type", "Who", "Method", "Address requested", "What was sent", "Outcome", "Browser / tool"];
+  const rows = events.map((e) => [
+    e.at,
+    e.ip,
+    e.severity,
+    e.categories.map((c) => attackDetect.CATEGORY_LABELS[c] || c).join("; "),
+    describeAttribution(e.attribution || { type: "anonymous" }),
+    e.method,
+    e.url,
+    (e.samples || []).map((x) => `${x.field ? x.field + ": " : ""}${x.sample}`).join(" | "),
+    e.detail || "",
+    e.userAgent,
+  ]);
+  console.log(`Security alerts exported by ${req.user.username} (${events.length} events)`);
+  res.set("Content-Type", "text/csv; charset=utf-8");
+  res.set("Content-Disposition", `attachment; filename="fcks-security-alerts-${stamp}.csv"`);
+  res.send("\uFEFF" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n");
+});
+
 app.post("/api/security-alerts/reviewed", authenticateToken, requireRole("webmaster"), (req, res) => {
   securityLog.reviewedAt = new Date().toISOString();
   saveSecurityLogSoon();

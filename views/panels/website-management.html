@@ -14,6 +14,8 @@
       <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
         <button type="button" class="btn-success" onclick="loadSecurityAlerts()">Refresh</button>
         <button type="button" onclick="markSecurityAlertsReviewed()">Mark all as reviewed</button>
+        <button type="button" onclick="exportSecurityAlerts('csv')" title="Every logged attack as a spreadsheet (opens in Excel or Google Sheets)">Export (CSV)</button>
+        <button type="button" onclick="exportSecurityAlerts('json')" title="Every logged attack with all its details, as JSON">Export (JSON)</button>
         <button type="button" class="btn-danger" onclick="clearSecurityAlerts()">Clear log</button>
         <span id="security-alerts-status" style="align-self: center; color: #555;"></span>
       </div>

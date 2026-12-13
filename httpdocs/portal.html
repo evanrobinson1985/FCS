@@ -1440,7 +1440,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=31"></script>
+<script src="js/tips.js?v=32"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=12"></script>
 <script src="js/nss-verify.js?v=1"></script>
@@ -13583,6 +13583,66 @@ async function loadSecurityLogs() {
     logsContainer.scrollTop = scrollTop;
   } catch (error) {
     console.error('Error loading security logs:', error);
+  }
+}
+
+// Saves a file the server sends (logged-in requests can't be plain links)
+async function downloadFromServer(url, fallbackName) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    let msg = `HTTP ${response.status}`;
+    try { msg = (await response.json()).error || msg; } catch (_) {}
+    throw new Error(msg);
+  }
+  const blob = await response.blob();
+  const m = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = m ? m[1] : fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function exportSecurityAlerts(format) {
+  const status = document.getElementById('security-alerts-status');
+  try {
+    if (status) status.textContent = 'Exporting…';
+    await downloadFromServer(`/api/security-alerts/export?format=${format === 'json' ? 'json' : 'csv'}`, `fcks-security-alerts.${format}`);
+    if (status) status.textContent = 'Exported.';
+  } catch (error) {
+    if (status) status.textContent = 'Export failed: ' + error.message;
+  }
+}
+
+// The whole Security Logs list (the page shows the newest 50) as a CSV.
+// Cells a spreadsheet would run as a formula are made plain text.
+async function exportSecurityLogs() {
+  const status = document.getElementById('security-logs-export-status');
+  try {
+    if (status) status.textContent = 'Exporting…';
+    const response = await fetch('/api/security-logs');
+    const logs = await response.json();
+    if (!response.ok) throw new Error(logs.error || `HTTP ${response.status}`);
+    const cell = (v) => {
+      let t = v == null ? '' : String(v);
+      if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+      return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const rows = [['Time (UTC)', 'Event', 'Username', 'IP address', 'Details']]
+      .concat(logs.map((l) => [l.timestamp, l.action, l.username, l.ipAddress, l.details]));
+    const csv = '\uFEFF' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `fcks-security-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    if (status) status.textContent = `Exported ${logs.length} entr${logs.length === 1 ? 'y' : 'ies'}.`;
+  } catch (error) {
+    if (status) status.textContent = 'Export failed: ' + error.message;
   }
 }
 
