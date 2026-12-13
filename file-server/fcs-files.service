@@ -3,8 +3,8 @@
 #           sudo systemctl daemon-reload && sudo systemctl enable --now fcs-files
 [Unit]
 Description=FCS file server (cave photos and maps)
-After=network-online.target
-Wants=network-online.target
+After=network-online.target clamav-daemon.service
+Wants=network-online.target clamav-daemon.service
 
 [Service]
 User=fcsfiles

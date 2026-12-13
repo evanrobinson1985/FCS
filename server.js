@@ -212,9 +212,6 @@ if (FILE_SERVER_URL) {
   }
 }
 const FILE_SERVER_ORIGINS = FILE_SERVER_ORIGIN ? [FILE_SERVER_ORIGIN] : [];
-// Largest single map upload passed on to the file server (Cloudflare's free
-// plan stops requests over 100 MB)
-const FILE_SERVER_MAX_UPLOAD_MB = parseInt(process.env.FILE_SERVER_MAX_UPLOAD_MB || "95", 10);
 
 // --- Outbound email (password reset) ---------------------------------------
 //
@@ -4838,6 +4835,7 @@ app.use(
   authenticateToken,
   requireLargeFilesEnabled,
   bulkGuard("photos", (req) => req.path),
+  photoReviewGate,
   FILE_SERVER_URL ? sendToFileServer("pictures") : express.static(CAVE_PICTURES_DIR)
 );
 
@@ -6484,6 +6482,9 @@ const CAVE_MAP_EXTENSIONS = new Set([
   ".zip",
 ]);
 const UPLOAD_TMP_DIR = path.join(DATA_DIR, "upload-tmp");
+// Without the file server, photos are virus-scanned here if VIRUS_SCAN names
+// a ClamAV command (with the file server, it scans them itself)
+const localScanner = require("./file-server/virus-scan").createScanner({ command: process.env.VIRUS_SCAN || "off" });
 fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
 // Unlike narrative image uploads, the name can't be fully randomized: a
 // shapefile is only complete when its .shp/.shx/.dbf/.prj share one base
@@ -6521,6 +6522,12 @@ app.post(
     next();
   },
   (req, res) => {
+    // With the file server, maps go straight there from the browser (see
+    // /api/uploads/start) and never pass through this server
+    if (fileStore.remote) {
+      req.resume();
+      return res.status(400).json({ error: "Maps are sent straight to the data server now. Please reload the page and try again." });
+    }
     caveMapUpload.array("mapFiles", 20)(req, res, async (err) => {
       const uploaded = req.files || [];
       const discard = () => Promise.all(uploaded.map((f) => fsp.unlink(f.path).catch(() => {})));
@@ -6530,13 +6537,6 @@ app.post(
       }
       if (uploaded.length === 0) {
         return res.status(400).json({ error: "No files uploaded" });
-      }
-      // Through Cloudflare's free plan one upload can be at most 100 MB; a
-      // bigger map is copied straight into the file server's maps folder
-      const tooBig = fileStore.remote && uploaded.find((f) => f.size > FILE_SERVER_MAX_UPLOAD_MB * 1024 * 1024);
-      if (tooBig) {
-        await discard();
-        return res.status(400).json({ error: `${caveMapFileName(tooBig.originalname)} is larger than ${FILE_SERVER_MAX_UPLOAD_MB} MB. Copy files this big straight into the maps folder on the file server instead; they show up on the site by themselves.` });
       }
       // Never silently replace a map that's already there; delete the old
       // one first to replace it
@@ -6738,6 +6738,142 @@ function loadImageOwners() {
 function saveImageOwners(owners) {
   writeFileAtomicSync(IMAGE_OWNERS_FILE, JSON.stringify(owners, null, 2));
 }
+
+// ---- Members' photos wait for a reviewer ----------------------------------
+// A photo uploaded by a member (not an admin or webmaster) is "pending" until
+// a reviewer approves it in Pending Submissions. Until then only its
+// uploader and reviewers see it; everyone else sees a "waiting for approval"
+// picture in its place. Rejecting it deletes the file and takes it out of
+// the narrative.
+const PHOTO_REVIEWS_FILE = path.join(DATA_DIR, "photo-reviews.json");
+const isReviewer = (user) => !!user && ["admin", "webmaster"].includes(user.role);
+let photoReviewsCache = null;
+
+function loadPhotoReviews() {
+  if (photoReviewsCache) return photoReviewsCache;
+  let data = {};
+  try {
+    if (fs.existsSync(PHOTO_REVIEWS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(PHOTO_REVIEWS_FILE, "utf8"));
+      if (isPlainObject(parsed)) data = parsed;
+    }
+  } catch (err) {
+    console.error("Error loading photo reviews:", err);
+  }
+  photoReviewsCache = data;
+  return data;
+}
+
+function savePhotoReviews(data) {
+  writeFileAtomicSync(PHOTO_REVIEWS_FILE, JSON.stringify(data, null, 2));
+  photoReviewsCache = data;
+}
+
+// Records a newly stored photo: who uploaded it, and (for members) that it
+// waits for review. Returns true if it's waiting. Safe to call twice.
+function recordUploadedPhoto(filename, user) {
+  let isNew = true;
+  try {
+    const owners = loadImageOwners();
+    isNew = !owners[filename];
+    owners[filename] = user.id;
+    saveImageOwners(owners);
+  } catch (err) {
+    console.error("Failed to record narrative image owner:", err);
+  }
+  if (isReviewer(user)) return false;
+  const reviews = loadPhotoReviews();
+  if (isNew && !reviews[filename]) {
+    savePhotoReviews({ ...reviews, [filename]: { uploader: user.username, userId: user.id, uploadedAt: new Date().toISOString() } });
+  }
+  return !!loadPhotoReviews()[filename];
+}
+
+// In front of /cave-pictures: a photo still waiting for review is only sent
+// to its uploader and reviewers
+function photoReviewGate(req, res, next) {
+  let file;
+  try { file = path.basename(decodeURIComponent(req.path)); } catch { return next(); }
+  const pending = loadPhotoReviews()[file];
+  if (pending && !isReviewer(req.user) && pending.userId !== req.user.id) {
+    res.set("Cache-Control", "no-store");
+    return res.redirect(302, "/images/photo-awaiting-approval.svg");
+  }
+  next();
+}
+
+// Which cave's narrative uses a photo (for the reviewer's list)
+function caveUsingPhoto(file) {
+  const needle = `/cave-pictures/${file}`;
+  let names = [];
+  try { names = fs.readdirSync(NARRATIVE_DIR).filter((f) => f.endsWith(".json") && f !== "deletion-log.json"); } catch { return null; }
+  for (const f of names) {
+    const hit = readNarrativeFile(path.join(NARRATIVE_DIR, f)).find((n) => n && (
+      (Array.isArray(n.images) && n.images.some((img) => img && typeof img.url === "string" && img.url.includes(needle))) ||
+      (typeof n.html === "string" && n.html.includes(needle))));
+    if (hit) return { caveId: f.slice(0, -5), caveName: hit.name || "" };
+  }
+  return null;
+}
+
+// Takes a rejected photo out of every narrative that shows it
+function removePhotoFromNarratives(file) {
+  const needle = `/cave-pictures/${file}`;
+  const imgTag = new RegExp(`<img[^>]*${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^>]*>`, "g");
+  let names = [];
+  try { names = fs.readdirSync(NARRATIVE_DIR).filter((f) => f.endsWith(".json") && f !== "deletion-log.json"); } catch { return; }
+  for (const f of names) {
+    const full = path.join(NARRATIVE_DIR, f);
+    const list = readNarrativeFile(full);
+    let changed = false;
+    for (const n of list) {
+      if (!n) continue;
+      if (Array.isArray(n.images)) {
+        const kept = n.images.filter((img) => !(img && typeof img.url === "string" && img.url.includes(needle)));
+        if (kept.length !== n.images.length) { n.images = kept; changed = true; }
+      }
+      if (typeof n.html === "string" && n.html.includes(needle)) { n.html = n.html.replace(imgTag, ""); changed = true; }
+    }
+    if (changed) writeFileAtomicSync(full, JSON.stringify(list, null, 2));
+  }
+}
+
+app.get("/api/photo-reviews", authenticateToken, requireRole("admin", "webmaster"), (req, res) => {
+  const reviews = loadPhotoReviews();
+  const list = Object.entries(reviews).map(([file, r]) => ({
+    file,
+    url: `/cave-pictures/${file}`,
+    uploader: r.uploader,
+    uploadedAt: r.uploadedAt,
+    ...(caveUsingPhoto(file) || { caveId: null, caveName: "" }),
+  }));
+  list.sort((a, b) => String(a.uploadedAt).localeCompare(String(b.uploadedAt)));
+  res.json(list);
+});
+
+app.post("/api/photo-reviews/:file", authenticateToken, requireRole("admin", "webmaster"), async (req, res) => {
+  const file = path.basename(String(req.params.file || ""));
+  const reviews = loadPhotoReviews();
+  const entry = reviews[file];
+  if (!entry) return res.status(404).json({ error: "That photo isn't waiting for review." });
+  const decision = req.body && req.body.decision;
+  if (!["approve", "reject"].includes(decision)) return res.status(400).json({ error: "decision must be approve or reject." });
+  if (decision === "reject") {
+    try {
+      await fileStore.remove("pictures", file);
+    } catch (err) {
+      return fileStoreError(res, err, "Couldn't delete the photo.");
+    }
+    removePhotoFromNarratives(file);
+    const owners = loadImageOwners();
+    if (owners[file]) { delete owners[file]; saveImageOwners(owners); }
+  }
+  const rest = { ...reviews };
+  delete rest[file];
+  savePhotoReviews(rest);
+  console.log(`Photo ${file} from ${entry.uploader} ${decision === "approve" ? "approved" : "rejected and deleted"} by ${req.user.username}`);
+  res.json({ ok: true, decision });
+});
 
 // The photo's file name from a /cave-pictures/ URL, or null if the URL
 // isn't one of this site's narrative photos.
@@ -7364,6 +7500,12 @@ const upload = multer({
 });
 
 app.post("/upload-narrative-image", authenticateToken, requireNotReadOnly, requireLargeFilesEnabled, photoUploadLimiter, (req, res) => {
+  // With the file server, photos go straight there from the browser (see
+  // /api/uploads/start) and never pass through this server
+  if (fileStore.remote) {
+    req.resume();
+    return res.status(400).json({ error: "Photos are sent straight to the data server now. Please reload the page and try again." });
+  }
   upload.single("image")(req, res, async (err) => {
     if (err) {
       return res.status(400).json({ error: err.message || "Upload failed" });
@@ -7376,6 +7518,16 @@ app.post("/upload-narrative-image", authenticateToken, requireNotReadOnly, requi
     }
 
     const filename = `${Date.now()}-${crypto.randomBytes(12).toString("hex")}.${detected.ext}`;
+    if (localScanner.enabled) {
+      const tmp = path.join(UPLOAD_TMP_DIR, `scan-${filename}`);
+      fs.writeFileSync(tmp, req.file.buffer);
+      const result = await localScanner.scan(tmp);
+      fs.rmSync(tmp, { force: true });
+      if (!result.clean) {
+        if (result.virus) console.warn(`VIRUS FOUND in a photo from ${req.user.username}: ${result.virus}`);
+        return res.status(result.virus ? 422 : 503).json({ error: result.virus ? `The virus scanner found ${result.virus} in this file, so it wasn't stored.` : result.error });
+      }
+    }
     try {
       await fileStore.write("pictures", filename, req.file.buffer);
     } catch (writeErr) {
@@ -7384,17 +7536,117 @@ app.post("/upload-narrative-image", authenticateToken, requireNotReadOnly, requi
       return res.status(500).json({ error: "Failed to save image." });
     }
 
-    // Record who uploaded it (see sanitizeNarrativeImages)
-    try {
-      const owners = loadImageOwners();
-      owners[filename] = req.user.id;
-      saveImageOwners(owners);
-    } catch (ownerErr) {
-      console.error("Failed to record narrative image owner:", ownerErr);
-    }
-
-    res.json({ imageUrl: `/cave-pictures/${filename}` });
+    const pendingReview = recordUploadedPhoto(filename, req.user);
+    res.json({ imageUrl: `/cave-pictures/${filename}`, pendingReview });
   });
+});
+
+// ---- Uploads straight to the file server ----------------------------------
+// With FILE_SERVER_URL set, a member's browser sends photos and maps to the
+// survey's own file server itself, in pieces; none of the file passes
+// through this server. This server only checks who's uploading what, signs a
+// ticket for that one file (name, exact size, who), and afterwards records
+// it. The file server checks the ticket, checks the content matches its
+// name, and virus-scans the file before storing it.
+const DIRECT_CHUNK_BYTES = 32 * 1024 * 1024;
+const DIRECT_MAX_PHOTO_MB = 50;
+const DIRECT_MAX_MAP_GB = parseFloat(process.env.FILE_SERVER_MAX_DIRECT_UPLOAD_GB || "100");
+const PHOTO_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp" };
+
+app.post(
+  "/api/uploads/start",
+  authenticateToken,
+  requireNotReadOnly,
+  requireLargeFilesEnabled,
+  (req, res, next) => (req.body && req.body.kind === "photo" ? photoUploadLimiter(req, res, next) : next()),
+  async (req, res) => {
+    if (!fileStore.remote) return res.json({ direct: false });
+    const { kind, name, type } = req.body || {};
+    const size = Number(req.body && req.body.size);
+    if (!Number.isSafeInteger(size) || size < 1) return res.status(400).json({ error: "That file is empty." });
+    let area, rel, check, label;
+    let caveId = "";
+    if (kind === "photo") {
+      const ext = PHOTO_TYPES[String(type || "").toLowerCase()];
+      if (!ext) return res.status(400).json({ error: "Only JPEG, PNG, GIF, and WebP images are allowed" });
+      if (size > DIRECT_MAX_PHOTO_MB * 1024 * 1024) return res.status(400).json({ error: `Photos can be up to ${DIRECT_MAX_PHOTO_MB} MB.` });
+      area = "pictures";
+      rel = `${Date.now()}-${crypto.randomBytes(12).toString("hex")}.${ext}`;
+      check = "image";
+      label = rel;
+    } else if (kind === "map") {
+      if (!["admin", "webmaster"].includes(req.user.role)) return res.status(403).json({ error: "Only admins and webmasters can upload cave maps." });
+      if (req.user.role !== "webmaster" && (siteConfig.hiddenMapTools || []).includes("cave-map-upload")) {
+        return res.status(403).json({ error: "Uploading cave maps is turned off right now." });
+      }
+      if (typeof name !== "string" || !name || name.length > 200) return res.status(400).json({ error: "Missing file name." });
+      label = caveMapFileName(name);
+      const ext = path.extname(label).toLowerCase();
+      if (!CAVE_MAP_EXTENSIONS.has(ext)) return res.status(400).json({ error: `Unsupported file type: ${ext || "(no extension)"}` });
+      if (size > DIRECT_MAX_MAP_GB * 1024 ** 3) return res.status(400).json({ error: `Map files can be up to ${DIRECT_MAX_MAP_GB} GB.` });
+      area = "maps";
+      rel = `${caveMapFolder(label)}/${label}`;
+      check = "map";
+      const linkTo = typeof req.body.caveId === "string" ? req.body.caveId.trim().toUpperCase() : "";
+      if (linkTo && isSafeRecordId(linkTo) && caveDatabase.some((c) => c.id === linkTo)) caveId = linkTo;
+      try {
+        if (await fileStore.stat("maps", rel)) {
+          return res.status(400).json({ error: `A map file named ${label} already exists. Delete it first if you want to replace it.` });
+        }
+      } catch (err) {
+        return fileStoreError(res, err, "Couldn't check the data server.");
+      }
+    } else {
+      return res.status(400).json({ error: "Unknown kind of upload." });
+    }
+    const { ticket } = fileSigning.makeUploadTicket(process.env.FILE_SERVER_SECRET, { area, rel, size, check, k: kind, u: req.user.id, c: caveId });
+    res.json({ direct: true, uploadUrl: `${FILE_SERVER_URL}/up`, ticket, chunkBytes: DIRECT_CHUNK_BYTES, name: label });
+  }
+);
+
+// A fresh ticket for an upload under way (tickets last 30 minutes). Only for
+// the member who started it, and only while they're still logged in: this
+// is what stops an upload once someone logs out or is suspended.
+app.post("/api/uploads/renew", authenticateToken, requireNotReadOnly, requireLargeFilesEnabled, (req, res) => {
+  if (!fileStore.remote) return res.status(400).json({ error: "There's no data server to upload to." });
+  const t = fileSigning.readUploadTicket(process.env.FILE_SERVER_SECRET, req.body && req.body.ticket, { graceSeconds: 24 * 3600 });
+  if (!t || t.u !== req.user.id) return res.status(403).json({ error: "This upload's permission isn't valid." });
+  if (t.k === "map" && !["admin", "webmaster"].includes(req.user.role)) return res.status(403).json({ error: "Only admins and webmasters can upload cave maps." });
+  const { id: _id, e: _e, ...fields } = t;
+  const { ticket } = fileSigning.makeUploadTicket(process.env.FILE_SERVER_SECRET, fields, Date.now(), t.id);
+  res.json({ ticket });
+});
+
+// The browser says it has finished sending a file: check it's really there
+// whole, then record it like an upload through this server
+app.post("/api/uploads/finish", authenticateToken, requireNotReadOnly, async (req, res) => {
+  if (!fileStore.remote) return res.status(400).json({ error: "There's no data server to upload to." });
+  const t = fileSigning.readUploadTicket(process.env.FILE_SERVER_SECRET, req.body && req.body.ticket, { graceSeconds: 24 * 3600 });
+  if (!t || t.u !== req.user.id) return res.status(403).json({ error: "This upload's permission isn't valid." });
+  let st;
+  try {
+    st = await fileStore.stat(t.area, t.rel);
+  } catch (err) {
+    return fileStoreError(res, err, "Couldn't check the data server.");
+  }
+  if (!st || st.size !== t.size) return res.status(409).json({ error: "The file hasn't finished arriving on the data server." });
+  fileStore.invalidate(t.area);
+  if (t.k === "photo") {
+    const pendingReview = recordUploadedPhoto(t.rel, req.user);
+    return res.json({ imageUrl: `/cave-pictures/${t.rel}`, pendingReview });
+  }
+  const name = path.basename(t.rel);
+  console.log(`Uploaded cave map file ${name} (straight to the data server, ${t.size} bytes) by ${req.user.username}`);
+  let linked = null;
+  if (t.c && caveDatabase.some((c) => c.id === t.c)) {
+    const data = loadMapLinks();
+    const ext = path.extname(name).toLowerCase();
+    const key = ext === ".tif" || ext === ".tiff" ? `geotiff:${name}` : `shapefile:${name.slice(0, -ext.length)}`;
+    data.links[key] = t.c;
+    saveMapLinks(data);
+    linked = t.c;
+  }
+  res.json({ message: `Uploaded ${name}.${linked ? ` Linked to cave ${linked}.` : ""}`, files: [name], linkedTo: linked });
 });
 
 const narrativesDir = NARRATIVE_DIR;

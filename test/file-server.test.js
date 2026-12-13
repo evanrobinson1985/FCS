@@ -21,11 +21,22 @@ let app;
 let request;
 let wm;
 let member;
+let other2;
+
+// Stands in for ClamAV: anything containing the test marker is "infected"
+const fakeScanner = {
+  enabled: true,
+  name: "fake",
+  scan: async (file) => (fs.readFileSync(file).includes("EICAR-TEST-MARKER") ? { clean: false, virus: "Eicar-Test-Signature" } : { clean: true }),
+};
+const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TIFF = Buffer.concat([Buffer.from("49492a00", "hex"), Buffer.from("TIFFDATA")]);
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" + "1f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082", "hex");
 
 before(async () => {
-  fileServer = createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {} });
+  fileServer = startFileServer();
   await new Promise((r) => fileServer.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${fileServer.address().port}`;
 
@@ -45,7 +56,7 @@ before(async () => {
     { id: "FAL001", name: "Gulch Hollow Cave", state: "FL", county: "Alachua", latitude: "29.7", longitude: "-82.4" },
   ]));
   const users = [];
-  for (const [username, role] of [["boss", "webmaster"], ["caver", "member"]]) {
+  for (const [username, role] of [["boss", "webmaster"], ["caver", "member"], ["other", "member"]]) {
     users.push({ id: `${role}-${username}`, username, email: `${username}@example.com`, passwordHash: await bcrypt.hash("SomePassword123!", 4),
       fullName: username, role, status: "active", allowedStates: [], created: new Date().toISOString(), isEmailVerified: true, loginIPs: [] });
   }
@@ -56,11 +67,36 @@ before(async () => {
   const login = async (u) => `Bearer ${(await request(app).post("/api/login").send({ username: u, password: "SomePassword123!" })).body.token}`;
   wm = { Authorization: await login("boss") };
   member = { Authorization: await login("caver") };
+  other2 = { Authorization: await login("other") };
 });
 
 after(async () => {
   await new Promise((r) => fileServer.close(r));
 });
+
+// A browser upload straight to the file server: permission from the
+// website, the file in `pieces` pieces, wait for the scan, then "finished"
+async function directUpload(auth, { kind, name, type, body, caveId, pieces = 1 }) {
+  const start = await request(app).post("/api/uploads/start").set(auth).send({ kind, name, type, size: body.length, caveId });
+  if (start.status !== 200 || !start.body.direct) return { start };
+  const { uploadUrl, ticket } = start.body;
+  const step = Math.ceil(body.length / pieces);
+  for (let off = 0; off < body.length; off += step) {
+    const put = await fetch(`${uploadUrl}?offset=${off}`, { method: "PUT", headers: { "X-FCS-Upload": ticket, Origin: SITE }, body: body.subarray(off, off + step) });
+    const putBody = await put.json();
+    if (![200, 202].includes(put.status)) return { start, put: { status: put.status, body: putBody } };
+  }
+  let state;
+  for (let i = 0; i < 100; i++) {
+    const r = await fetch(uploadUrl, { headers: { "X-FCS-Upload": ticket } });
+    state = { status: r.status, body: await r.json() };
+    if (state.status !== 200 || state.body.done) break;
+    await sleep(10);
+  }
+  if (state.status !== 200) return { start, state };
+  const finish = await request(app).post("/api/uploads/finish").set(auth).send({ ticket });
+  return { start, state, finish, ticket };
+}
 
 const signedFetch = (method, pathAndQuery, extra = {}) =>
   fetch(base + pathAndQuery, { method, headers: signing.apiHeaders(SECRET, method, pathAndQuery), ...extra });
@@ -143,15 +179,17 @@ describe("the file server on its own", () => {
 });
 
 describe("the website with its files on the file server", () => {
-  test("a narrative photo is stored on the file server and shown through a signed link", async () => {
-    const up = await request(app).post("/upload-narrative-image").set(member).attach("image", PNG, "photo.png");
-    assert.equal(up.status, 200, JSON.stringify(up.body));
-    const name = path.basename(up.body.imageUrl);
+  test("a narrative photo goes straight to the file server and is shown through a signed link", async () => {
+    const r = await directUpload(wm, { kind: "photo", name: "photo.png", type: "image/png", body: PNG });
+    assert.equal(r.finish.status, 200, JSON.stringify(r.finish.body));
+    assert.equal(r.finish.body.pendingReview, false, "a webmaster's photo needs no review");
+    const name = path.basename(r.finish.body.imageUrl);
     assert.ok(fs.existsSync(path.join(HOME.pictures, name)), "on the file server");
     assert.ok(!fs.existsSync(path.join(process.env.CAVE_PICTURES_DIR, name)), "not on the website's server");
+    assert.deepEqual(fs.readdirSync(path.join(HOME.pictures, ".partial")).filter((f) => !f.endsWith(".result")), [], "no leftover pieces");
 
-    assert.equal((await request(app).get(up.body.imageUrl)).status, 401, "still needs a login");
-    const res = await request(app).get(up.body.imageUrl).set(member);
+    assert.equal((await request(app).get(r.finish.body.imageUrl)).status, 401, "still needs a login");
+    const res = await request(app).get(r.finish.body.imageUrl).set(member);
     assert.equal(res.status, 302);
     assert.ok(res.headers.location.startsWith(`${base}/f/pictures/${name}?`));
     const img = await fetch(res.headers.location);
@@ -163,20 +201,148 @@ describe("the website with its files on the file server", () => {
     assert.match(dl.headers.location, /[?&]d=1/);
   });
 
+  test("uploads no longer pass through the website when there's a file server", async () => {
+    const up = await request(app).post("/upload-narrative-image").set(member).attach("image", PNG, "photo.png");
+    assert.equal(up.status, 400);
+    const maps = await request(app).post("/api/cave-maps/upload").set(wm).attach("mapFiles", TIFF, "x.tif");
+    assert.equal(maps.status, 400);
+  });
+
+  test("a member's photo waits for a reviewer before others can see it", async () => {
+    const r = await directUpload(member, { kind: "photo", name: "mine.png", type: "image/png", body: PNG });
+    assert.equal(r.finish.status, 200, JSON.stringify(r.finish.body));
+    assert.equal(r.finish.body.pendingReview, true);
+    const url = r.finish.body.imageUrl;
+    const file = path.basename(url);
+
+    const own = await request(app).get(url).set(member);
+    assert.ok(own.headers.location.startsWith(`${base}/f/`), "the uploader sees it");
+    const staff = await request(app).get(url).set(wm);
+    assert.ok(staff.headers.location.startsWith(`${base}/f/`), "reviewers see it");
+    const other = await request(app).get(url).set(other2);
+    assert.equal(other.headers.location, "/images/photo-awaiting-approval.svg", "other members see a placeholder");
+
+    assert.equal((await request(app).get("/api/photo-reviews").set(member)).status, 403);
+    const list = await request(app).get("/api/photo-reviews").set(wm);
+    assert.ok(list.body.some((p) => p.file === file && p.uploader === "caver"));
+
+    assert.equal((await request(app).post(`/api/photo-reviews/${file}`).set(member).send({ decision: "approve" })).status, 403);
+    assert.equal((await request(app).post(`/api/photo-reviews/${file}`).set(wm).send({ decision: "approve" })).status, 200);
+    const after = await request(app).get(url).set(other2);
+    assert.ok(after.headers.location.startsWith(`${base}/f/`), "shown to everyone once approved");
+    // finishing the same upload again doesn't put it back in the queue
+    await request(app).post("/api/uploads/finish").set(member).send({ ticket: r.ticket });
+    assert.ok(!(await request(app).get("/api/photo-reviews").set(wm)).body.some((p) => p.file === file));
+  });
+
+  test("rejecting a photo deletes it and takes it out of the narrative", async () => {
+    const r = await directUpload(member, { kind: "photo", name: "bad.png", type: "image/png", body: PNG });
+    const url = r.finish.body.imageUrl;
+    const file = path.basename(url);
+    const saved = await request(app).post("/save-narrative").set(member).send({
+      id: "FAL001", name: "Gulch Hollow Cave", html: `<p>Entrance</p><p><img src="${url}"></p>`, images: [{ url, alt: "bad" }],
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const list = await request(app).get("/api/photo-reviews").set(wm);
+    assert.equal(list.body.find((p) => p.file === file).caveId, "FAL001");
+
+    assert.equal((await request(app).post(`/api/photo-reviews/${file}`).set(wm).send({ decision: "reject" })).status, 200);
+    assert.ok(!fs.existsSync(path.join(HOME.pictures, file)), "deleted from the file server");
+    const narratives = (await request(app).get("/get-narrative?id=FAL001").set(member)).body;
+    const mine = narratives.find((n) => n.user === "caver");
+    assert.ok(!mine.html.includes(file) && !mine.images.some((i) => i.url.includes(file)));
+    assert.match(mine.html, /Entrance/);
+  });
+
+  test("an infected upload is deleted, never stored", async () => {
+    const infected = Buffer.concat([PNG, Buffer.from("EICAR-TEST-MARKER")]);
+    const r = await directUpload(member, { kind: "photo", name: "virus.png", type: "image/png", body: infected });
+    assert.equal(r.state.status, 422);
+    assert.match(r.state.body.error, /Eicar-Test-Signature/);
+    const name = JSON.parse(Buffer.from(r.start.body.ticket.split(".")[0], "base64url")).rel;
+    assert.ok(!fs.existsSync(path.join(HOME.pictures, name)));
+    assert.equal((await request(app).post("/api/uploads/finish").set(member).send({ ticket: r.start.body.ticket })).status, 409, "and can't be recorded");
+  });
+
+  test("a file must really be what its name says", async () => {
+    const r = await directUpload(member, { kind: "photo", name: "fake.png", type: "image/png", body: Buffer.from("<svg onload=alert(1)>") });
+    assert.equal(r.state.status, 415);
+    const svg = await request(app).post("/api/uploads/start").set(member).send({ kind: "photo", name: "x.svg", type: "image/svg+xml", size: 10 });
+    assert.equal(svg.status, 400);
+  });
+
+  test("an upload's ticket is for one file, one size, one member", async () => {
+    const start = await request(app).post("/api/uploads/start").set(member).send({ kind: "photo", name: "p.png", type: "image/png", size: PNG.length });
+    const { uploadUrl, ticket } = start.body;
+    assert.equal((await fetch(`${uploadUrl}?offset=0`, { method: "PUT", body: PNG })).status, 403, "no ticket");
+    const [token] = ticket.split(".");
+    const body = JSON.parse(Buffer.from(token, "base64url"));
+    const forged = Buffer.from(JSON.stringify({ ...body, size: 10 ** 12 })).toString("base64url") + "." + ticket.split(".")[1];
+    assert.equal((await fetch(`${uploadUrl}?offset=0`, { method: "PUT", headers: { "X-FCS-Upload": forged }, body: PNG })).status, 403, "altered ticket");
+    const tooBig = await fetch(`${uploadUrl}?offset=0`, { method: "PUT", headers: { "X-FCS-Upload": ticket }, body: Buffer.concat([PNG, PNG]) });
+    assert.equal(tooBig.status, 400, "more than the ticket's size");
+    // the piece arrives, but someone else can't record it as theirs
+    await fetch(`${uploadUrl}?offset=0`, { method: "PUT", headers: { "X-FCS-Upload": ticket }, body: PNG });
+    assert.equal((await request(app).post("/api/uploads/finish").set(other2).send({ ticket })).status, 403);
+    const preflight = await fetch(uploadUrl, { method: "OPTIONS", headers: { Origin: SITE, "Access-Control-Request-Method": "PUT" } });
+    assert.equal(preflight.headers.get("access-control-allow-origin"), SITE);
+    assert.match(preflight.headers.get("access-control-allow-headers"), /X-FCS-Upload/);
+  });
+
+  test("only logged-in members can upload; logging out stops an upload", async () => {
+    assert.equal((await request(app).post("/api/uploads/start").send({ kind: "photo", name: "p.png", type: "image/png", size: PNG.length })).status, 401, "no login, no ticket");
+    const start = await request(app).post("/api/uploads/start").set(member).send({ kind: "photo", name: "p.png", type: "image/png", size: PNG.length * 2 });
+    const { uploadUrl, ticket } = start.body;
+    const body = JSON.parse(Buffer.from(ticket.split(".")[0], "base64url"));
+    assert.ok(body.e * 1000 - Date.now() <= 30 * 60 * 1000 + 5000, "a ticket lasts 30 minutes");
+    assert.equal((await fetch(`${uploadUrl}?offset=0`, { method: "PUT", headers: { "X-FCS-Upload": ticket }, body: PNG })).status, 200);
+    // an expired ticket is refused by the file server
+    const old = signing.makeUploadTicket(SECRET, { area: body.area, rel: body.rel, size: body.size, check: "image", k: "photo", u: body.u }, Date.now() - 31 * 60 * 1000, body.id).ticket;
+    assert.equal((await fetch(`${uploadUrl}?offset=${PNG.length}`, { method: "PUT", headers: { "X-FCS-Upload": old }, body: PNG })).status, 403);
+    // a fresh ticket needs a login, and the same member
+    assert.equal((await request(app).post("/api/uploads/renew").send({ ticket })).status, 401);
+    assert.equal((await request(app).post("/api/uploads/renew").set(other2).send({ ticket })).status, 403);
+    const renewed = await request(app).post("/api/uploads/renew").set(member).send({ ticket: old });
+    assert.equal(renewed.status, 200);
+    const fresh = JSON.parse(Buffer.from(renewed.body.ticket.split(".")[0], "base64url"));
+    assert.equal(fresh.id, body.id, "the same upload carries on");
+    const r = await fetch(`${uploadUrl}?offset=${PNG.length}`, { method: "PUT", headers: { "X-FCS-Upload": renewed.body.ticket }, body: PNG });
+    assert.equal(r.status, 202);
+  });
+
+  test("a big map goes up in pieces, and a broken upload carries on where it stopped", async () => {
+    const big = Buffer.concat([TIFF, Buffer.alloc(300000, 7)]);
+    assert.equal((await request(app).post("/api/uploads/start").set(member).send({ kind: "map", name: "m.tif", size: big.length })).status, 403, "members can't upload maps");
+    const start = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "Gulch Hollow big.tif", size: big.length, caveId: "fal001" });
+    assert.equal(start.status, 200, JSON.stringify(start.body));
+    const { uploadUrl, ticket } = start.body;
+    const put = (off, end) => fetch(`${uploadUrl}?offset=${off}`, { method: "PUT", headers: { "X-FCS-Upload": ticket }, body: big.subarray(off, end) });
+    assert.equal((await put(0, 100000)).status, 200);
+    const skip = await put(200000, 300000);
+    assert.equal(skip.status, 409, "a piece out of order");
+    assert.equal((await skip.json()).received, 100000);
+    const status = await (await fetch(uploadUrl, { headers: { "X-FCS-Upload": ticket } })).json();
+    assert.equal(status.received, 100000, "the browser can ask where it got to");
+    assert.equal((await put(100000, big.length)).status, 202);
+    let state;
+    for (let i = 0; i < 100 && !(state && state.done); i++) { await sleep(10); state = await (await fetch(uploadUrl, { headers: { "X-FCS-Upload": ticket } })).json(); }
+    assert.equal(state.done, true);
+    const fin = await request(app).post("/api/uploads/finish").set(wm).send({ ticket });
+    assert.equal(fin.status, 200, JSON.stringify(fin.body));
+    assert.equal(fin.body.linkedTo, "FAL001");
+    assert.deepEqual(fs.readFileSync(path.join(HOME.maps, "geotiff", "Gulch_Hollow_big.tif")), big);
+    const again = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "Gulch Hollow big.tif", size: 5 });
+    assert.equal(again.status, 400, "an existing map is never silently replaced");
+    assert.equal((await request(app).delete("/api/cave-maps/geotiff/Gulch_Hollow_big.tif").set(wm)).status, 200);
+  });
+
   test("cave maps upload, list, check, download (logged) and delete on the file server", async () => {
-    const up = await request(app).post("/api/cave-maps/upload").set(wm)
-      .attach("mapFiles", Buffer.from("TIFFDATA"), "Gulch_Hollow_survey.tif")
-      .attach("mapFiles", Buffer.from("shp"), "lines.shp")
-      .attach("mapFiles", Buffer.from("shx"), "lines.shx")
-      .attach("mapFiles", Buffer.from("dbf"), "lines.dbf");
-    assert.equal(up.status, 200, JSON.stringify(up.body));
+    for (const [name, body] of [["Gulch_Hollow_survey.tif", TIFF], ["lines.shp", Buffer.from("shp")], ["lines.shx", Buffer.from("shx")], ["lines.dbf", Buffer.from("dbf")]]) {
+      const r = await directUpload(wm, { kind: "map", name, body });
+      assert.equal(r.finish && r.finish.status, 200, JSON.stringify(r.put || r.state || r.start.body));
+    }
     assert.ok(fs.existsSync(path.join(HOME.maps, "geotiff", "Gulch_Hollow_survey.tif")));
     assert.ok(fs.existsSync(path.join(HOME.maps, "shapefiles", "lines.dbf")));
-    assert.deepEqual(fs.readdirSync(path.join(process.env.DATA_DIR, "upload-tmp")), [], "temporary copies removed");
-
-    const again = await request(app).post("/api/cave-maps/upload").set(wm).attach("mapFiles", Buffer.from("new"), "Gulch_Hollow_survey.tif");
-    assert.equal(again.status, 400, "an existing map is never silently replaced");
-    assert.equal(fs.readFileSync(path.join(HOME.maps, "geotiff", "Gulch_Hollow_survey.tif"), "utf8"), "TIFFDATA");
 
     const list = await request(app).get("/api/cave-maps/list").set(member);
     assert.ok(list.body.some((m) => m.type === "geotiff" && m.name === "Gulch_Hollow_survey"));
@@ -186,7 +352,7 @@ describe("the website with its files on the file server", () => {
 
     const go = await request(app).get("/cave-maps/geotiff/Gulch_Hollow_survey.tif").set(member);
     assert.equal(go.status, 302);
-    assert.equal(await (await fetch(go.headers.location)).text(), "TIFFDATA");
+    assert.deepEqual(Buffer.from(await (await fetch(go.headers.location)).arrayBuffer()), TIFF);
     const save = await request(app).get("/cave-maps/geotiff/Gulch_Hollow_survey.tif?download=1").set(member);
     assert.match(save.headers.location, /[?&]d=1/, "the profile's Download link saves the file");
     const log = await request(app).get("/api/download-log").set(wm);
@@ -244,12 +410,43 @@ describe("the website with its files on the file server", () => {
       assert.ok([200, 503].includes(list.status));
       assert.equal(collection.status, 503);
       assert.match(collection.body.error, /isn't reachable/);
-      const up = await request(app).post("/upload-narrative-image").set(member).attach("image", PNG, "photo.png");
+      const up = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "offline.tif", size: 10 });
       assert.equal(up.status, 503);
       assert.equal((await request(app).get("/api/cave-database").set(member)).status, 200, "cave data still loads");
     } finally {
-      fileServer = createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {} });
+      fileServer = startFileServer();
       await new Promise((r) => fileServer.listen(Number(base.split(":").pop()), "127.0.0.1", r));
     }
+  });
+});
+
+describe("the ClamAV virus scan", () => {
+  const { createScanner } = require("../file-server/virus-scan");
+  // A stand-in for clamdscan that answers the way ClamAV does
+  const fake = path.join(ROOT, "fake-clamdscan");
+  before(() => {
+    fs.writeFileSync(fake, `#!/bin/sh
+f="$(eval echo \\$$#)"
+if grep -q EICAR "$f"; then echo "$f: Eicar-Signature FOUND"; exit 1; fi
+if grep -q BROKEN "$f"; then echo "ERROR: Can't connect to clamd"; exit 2; fi
+echo "$f: OK"; exit 0
+`, { mode: 0o755 });
+  });
+
+  test("clean, infected, and a scan that can't run", async () => {
+    const scanner = createScanner({ command: fake });
+    const file = path.join(ROOT, "scan-me");
+    fs.writeFileSync(file, "hello");
+    assert.deepEqual(await scanner.scan(file), { clean: true });
+    fs.writeFileSync(file, "x EICAR x");
+    assert.deepEqual(await scanner.scan(file), { clean: false, virus: "Eicar-Signature" });
+    fs.writeFileSync(file, "BROKEN");
+    const broken = await scanner.scan(file);
+    assert.equal(broken.clean, false, "a failed scan never counts as clean");
+    assert.match(broken.error, /Can't connect to clamd/);
+    const missing = await createScanner({ command: path.join(ROOT, "no-such-clamdscan") }).scan(file);
+    assert.equal(missing.clean, false);
+    assert.match(missing.error, /isn't installed/);
+    assert.equal(createScanner({ command: "off" }).enabled, false);
   });
 });

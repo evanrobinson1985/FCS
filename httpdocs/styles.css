@@ -1527,3 +1527,25 @@ html[data-theme="dark"] .my-submissions { background: #17212b; border-color: #2c
 html[data-theme="dark"] .my-submissions .my-sub-help, html[data-theme="dark"] .my-sub-card .my-sub-meta { color: #a3b3c2; }
 html[data-theme="dark"] .my-sub-card { background: #1c2833; border-color: #2c3e50; }
 html[data-theme="dark"] .editing-submission-banner { background: #3a2a06; color: #fde68a; border-color: #b45309; }
+
+/* Upload progress (js/direct-upload.js) */
+.fcs-upload-progress { margin: 8px 0; max-width: 520px; }
+.fcs-upload-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcs-upload-bar { height: 10px; background: #e2e8f0; border-radius: 5px; overflow: hidden; margin: 4px 0; }
+.fcs-upload-fill { height: 100%; width: 0; background: #2563eb; transition: width 0.2s; }
+.fcs-upload-progress.scanning .fcs-upload-fill {
+  background: repeating-linear-gradient(45deg, #7c3aed, #7c3aed 10px, #a78bfa 10px, #a78bfa 20px);
+  background-size: 28px 28px; animation: fcs-scan 1s linear infinite;
+}
+@keyframes fcs-scan { from { background-position: 0 0; } to { background-position: 28px 0; } }
+.fcs-upload-progress.ok .fcs-upload-fill { background: #16a34a; }
+.fcs-upload-progress.failed .fcs-upload-fill { background: #dc2626; }
+.fcs-upload-text { font-size: 12px; color: #475569; }
+.fcs-upload-progress.failed .fcs-upload-text { color: #b91c1c; }
+@media (prefers-reduced-motion: reduce) { .fcs-upload-progress.scanning .fcs-upload-fill { animation: none; } }
+
+/* Photos waiting for approval (js/photo-reviews.js) */
+.photo-review-card { display: flex; gap: 12px; align-items: flex-start; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; margin: 8px 0; background: #fff; }
+.photo-review-card img { width: 160px; height: 120px; object-fit: cover; border-radius: 4px; border: 1px solid #cbd5e1; }
+.photo-review-info { font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.photo-review-actions { display: flex; gap: 8px; margin-top: 6px; }

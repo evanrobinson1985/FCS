@@ -9,8 +9,20 @@ How it fits together:
   writes the download log, and then sends the browser on to a link like
   `https://files.YOURDOMAIN.org/f/maps/geotiff/x.tif?e=…&s=…`. That link is
   signed for one file and stops working after 5 to 10 minutes.
-- **The website uploads, lists and deletes** files here with requests signed
-  with a shared secret. Nothing else is accepted.
+- **Uploads go straight from the member's browser to this machine.** The
+  website checks who is uploading what and gives the browser a signed ticket
+  for that one file; the browser then sends it here in 32 MB pieces, so the
+  file never passes through the website's hosting (no data limits there),
+  and a dropped connection only costs one piece.
+- **Every upload is checked and virus-scanned with ClamAV** before it's
+  stored: a photo must really be a JPEG/PNG/GIF/WebP and a GeoTIFF a TIFF,
+  and an infected file is deleted. If ClamAV isn't working, uploads are
+  refused rather than stored unscanned.
+- **Members' photos wait for approval.** A photo a member (not an admin or
+  webmaster) adds is only shown to them and to reviewers until a reviewer
+  approves it in **Pending Submissions → Photos Waiting for Approval**.
+- **The website lists and deletes** files here with requests signed with a
+  shared secret. Nothing else is accepted.
 - **Cloudflare Tunnel** carries the traffic. The machine makes an outgoing
   connection to Cloudflare, so no ports are opened on the home router and
   the home internet address stays hidden.
@@ -37,6 +49,29 @@ timedatectl status
 `timedatectl` must say `System clock synchronized: yes`: the website's
 requests are refused if the two clocks differ by more than 5 minutes.
 
+Install ClamAV, the virus scanner (the `clamav-daemon` keeps its virus
+list loaded so each scan is quick; `freshclam` updates the list every hour):
+
+```bash
+sudo apt install -y clamav clamav-daemon
+sudo systemctl stop clamav-freshclam
+sudo freshclam
+sudo systemctl enable --now clamav-freshclam clamav-daemon
+```
+
+By default ClamAV skips files over 100 MB. To scan big maps, open
+`sudo nano /etc/clamav/clamd.conf` and set (or add) these lines, then
+`sudo systemctl restart clamav-daemon`:
+
+```
+MaxFileSize 4000M
+MaxScanSize 4000M
+MaxScanTime 1800000
+```
+
+4000M is ClamAV's limit: bigger files are stored after their type check but
+can't be fully scanned. The daemon needs about 1–1.5 GB of memory.
+
 Install Node.js 22 from NodeSource:
 
 ```bash
@@ -53,7 +88,8 @@ sudo mkdir -p /opt/fcs-file-server /srv/fcs-files/cave-pictures /srv/fcs-files/c
 ```
 
 Copy the files from this folder of the repository (`server.js`,
-`signing.js`, `package.json`, `fcs-files.service`, `fcs-files.env.example`)
+`signing.js`, `virus-scan.js`, `package.json`, `fcs-files.service`,
+`fcs-files.env.example`)
 into `/opt/fcs-file-server`
 (for example with `scp`, or by cloning the repository and copying the folder).
 
@@ -89,6 +125,17 @@ curl http://127.0.0.1:8787/healthz
 
 The last line should print `ok`. Logs: `journalctl -u fcs-files -f`.
 
+Check the virus scan works (EICAR is a harmless test file every virus
+scanner reports):
+
+```bash
+echo 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/eicar.txt
+clamdscan --fdpass /tmp/eicar.txt; rm /tmp/eicar.txt
+```
+
+It should say `Eicar-Signature FOUND`. Infected uploads are logged as
+`VIRUS FOUND` in `journalctl -u fcs-files`.
+
 ## 5. Put the files in place
 
 - Cave photos go straight into `/srv/fcs-files/cave-pictures/` (the file
@@ -98,8 +145,8 @@ The last line should print `ok`. Logs: `journalctl -u fcs-files -f`.
 
 After copying, run `sudo chown -R fcsfiles:fcsfiles /srv/fcs-files`. Files
 copied in by hand show up on the website within a minute; there's no import
-step. This is also the way to add a map over 95 MB, which is too big to
-upload through the website on Cloudflare's free plan.
+step. Files copied in by hand aren't virus-scanned automatically; to scan a
+folder: `clamdscan --fdpass -m /srv/fcs-files/cave-maps/`.
 
 ## 6. Cloudflare Tunnel
 
@@ -151,6 +198,6 @@ it running through short outages.
 
 ## Updating
 
-Copy the new `server.js` and `signing.js` over the old ones, then
+Copy the new `server.js`, `signing.js` and `virus-scan.js` over the old ones, then
 `sudo systemctl restart fcs-files`. Update the website and this server
 together: they share the signing rules in `signing.js`.

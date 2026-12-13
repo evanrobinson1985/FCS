@@ -9,6 +9,11 @@
 //     (and logging the download). No link, a wrong link or an old link: 403.
 //   - /api/...  lets the website list, upload and delete files, only with a
 //     request signed with the shared secret (see signing.js).
+//   - /up  takes a file straight from a member's browser, in pieces, only
+//     with an upload ticket the website signed for that one file. The file
+//     never passes through the website's hosting.
+// Every uploaded file is virus-scanned with ClamAV before it's stored
+// (virus-scan.js); an infected file is deleted.
 // Nothing else is served. No libraries needed: plain Node.js 20 or newer.
 //
 // Settings (environment variables, e.g. from /etc/fcs-files.env):
@@ -18,7 +23,9 @@
 //   MAPS_DIR            folder for maps (geotiff/, shapefiles/, cavemaps/ inside)
 //   HOST, PORT          where to listen (default 127.0.0.1:8787 - only this
 //                       machine; Cloudflare Tunnel connects to it locally)
-//   MAX_UPLOAD_MB       largest file the website may upload (default 250)
+//   MAX_UPLOAD_MB       largest file the website itself may send (default 250);
+//                       browser uploads are limited by their ticket instead
+//   VIRUS_SCAN          clamdscan (default), clamscan, or off (tests only)
 "use strict";
 const http = require("http");
 const fs = require("fs");
@@ -26,6 +33,38 @@ const fsp = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
 const signing = require("./signing");
+const { createScanner } = require("./virus-scan");
+
+// What a file's first bytes must look like for its name, so a file can't
+// pass itself off as a photo or map it isn't
+const IMAGE_MAGIC = [
+  { exts: [".jpg", ".jpeg"], test: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  { exts: [".png"], test: (b) => b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  { exts: [".gif"], test: (b) => /^GIF8[79]a/.test(b.slice(0, 6).toString("latin1")) },
+  { exts: [".webp"], test: (b) => b.slice(0, 4).toString("latin1") === "RIFF" && b.slice(8, 12).toString("latin1") === "WEBP" },
+];
+const isTiff = (b) => ["49492a00", "4d4d002a", "49492b00", "4d4d002b"].includes(b.slice(0, 4).toString("hex"));
+
+function contentMatchesName(check, rel, head) {
+  const ext = path.extname(rel).toLowerCase();
+  if (check === "image") return IMAGE_MAGIC.some((m) => m.exts.includes(ext) && m.test(head));
+  if (ext === ".tif" || ext === ".tiff") return isTiff(head);
+  return true;
+}
+
+async function readHead(file) {
+  const fh = await fsp.open(file, "r");
+  try {
+    const buf = Buffer.alloc(16);
+    const { bytesRead } = await fh.read(buf, 0, 16, 0);
+    return buf.slice(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
+}
+
+const CHUNK_MAX = 96 * 1024 * 1024; // each piece stays under Cloudflare's 100 MB request limit
+const FREE_SPACE_MARGIN = 1024 * 1024 * 1024; // keep 1 GB free
 
 const CONTENT_TYPES = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
@@ -39,6 +78,7 @@ function createFileServer(options = {}) {
   const roots = { pictures: path.resolve(options.picturesDir), maps: path.resolve(options.mapsDir) };
   const maxUpload = (options.maxUploadMb || 250) * 1024 * 1024;
   const log = options.log || ((...a) => console.log(new Date().toISOString(), ...a));
+  const scanner = options.scanner || createScanner({ command: options.virusScan });
   if (!signing.checkSecret(secret)) throw new Error("FILE_SERVER_SECRET must be at least 32 characters.");
   if (!/^https?:\/\/[^/]+$/.test(siteOrigin)) throw new Error("SITE_ORIGIN must be the website's address, like https://example.org");
   for (const dir of Object.values(roots)) fs.mkdirSync(dir, { recursive: true });
@@ -48,6 +88,47 @@ function createFileServer(options = {}) {
     const cutoff = Date.now() - 2 * signing.API_WINDOW_SECONDS * 1000;
     for (const [n, t] of seenNonces) if (t < cutoff) seenNonces.delete(n);
   }, 60 * 1000).unref();
+
+  // Unfinished browser uploads untouched for two days are removed
+  setInterval(() => cleanPartials().catch(() => {}), 60 * 60 * 1000).unref();
+  async function cleanPartials() {
+    const cutoff = Date.now() - 48 * 3600 * 1000;
+    for (const area of signing.AREAS) {
+      const dir = path.join(roots[area], ".partial");
+      let names = [];
+      try { names = await fsp.readdir(dir); } catch { continue; }
+      for (const n of names) {
+        try {
+          const st = await fsp.stat(path.join(dir, n));
+          if (st.mtimeMs < cutoff) await fsp.unlink(path.join(dir, n));
+        } catch { /* gone */ }
+      }
+    }
+  }
+
+  // Scans a finished upload and checks its content matches its name. Returns
+  // null if it may be stored, or [status, message] to refuse it. A refused
+  // file is deleted.
+  async function vet(file, area, rel, check) {
+    let head;
+    try { head = await readHead(file); } catch { head = Buffer.alloc(0); }
+    if (!contentMatchesName(check, rel, head)) {
+      await fsp.unlink(file).catch(() => {});
+      log(`refused ${area}/${rel}: content doesn't match its file type`);
+      return [415, check === "image"
+        ? "That file isn't really a JPEG, PNG, GIF or WebP image."
+        : "That file isn't really the kind of file its name says."];
+    }
+    const result = await scanner.scan(file);
+    if (result.clean) return null;
+    await fsp.unlink(file).catch(() => {});
+    if (result.virus) {
+      log(`VIRUS FOUND in upload ${area}/${rel}: ${result.virus} - deleted`);
+      return [422, `The virus scanner found ${result.virus} in this file, so it was deleted and not stored.`];
+    }
+    log(`virus scan failed for ${area}/${rel}: ${result.error}`);
+    return [503, `${result.error} The file wasn't stored. Please tell the webmaster.`];
+  }
 
   // The real file for an area + path, or null if it would fall outside the area
   function resolve(area, rel) {
@@ -217,6 +298,8 @@ function createFileServer(options = {}) {
       await cleanup();
       return send(res, 400, { error: "The file didn't arrive intact." });
     }
+    const refused = await vet(tmp, area, rel, area === "pictures" ? "image" : "map");
+    if (refused) return send(res, refused[0], { error: refused[1] });
     try {
       if (overwrite) await fsp.rename(tmp, full);
       else { await fsp.link(tmp, full); await cleanup(); } // fails if the name was taken meanwhile
@@ -229,6 +312,134 @@ function createFileServer(options = {}) {
     return send(res, 201, { stored: true, size: received });
   }
 
+  // ---- /up (a member's browser, with an upload ticket) ----
+  // GET tells the browser how much has arrived, so a broken upload can carry
+  // on from there. PUT ?offset=N adds the next piece; the last piece
+  // finishes the file: checked, virus-scanned, then put in place.
+  const uploading = new Set();
+  async function handleDirectUpload(req, res, url) {
+    const cors = corsHeaders(req);
+    if (req.method === "OPTIONS") {
+      return send(res, 204, "", cors["Access-Control-Allow-Origin"] ? {
+        ...cors,
+        "Access-Control-Allow-Methods": "GET, PUT",
+        "Access-Control-Allow-Headers": "X-FCS-Upload, Content-Type",
+        "Access-Control-Max-Age": "600",
+      } : {});
+    }
+    const t = signing.readUploadTicket(secret, String(req.headers["x-fcs-upload"] || ""));
+    const full = t && resolve(t.area, t.rel);
+    if (!t || !full) {
+      req.resume();
+      return send(res, 403, { error: "This upload's permission has expired or isn't valid. Start the upload again from the website." }, cors);
+    }
+    const dir = path.join(roots[t.area], ".partial");
+    const part = path.join(dir, t.id);
+    const resultFile = path.join(dir, `${t.id}.result`);
+    let have = 0;
+    try { have = (await fsp.stat(part)).size; } catch { have = 0; }
+    // How a finished upload ended: { done: true } or { status, error }
+    const readResult = async () => { try { return JSON.parse(await fsp.readFile(resultFile, "utf8")); } catch { return null; } };
+    const scanning = () => uploading.has(t.id) && have === t.size;
+
+    if (req.method === "GET") {
+      const result = await readResult();
+      if (result && result.done) return send(res, 200, { received: t.size, done: true }, cors);
+      if (result) return send(res, result.status || 400, { error: result.error, received: 0 }, cors);
+      return send(res, 200, { received: have, done: false, scanning: scanning() }, cors);
+    }
+    if (req.method !== "PUT") { req.resume(); return send(res, 405, { error: "Method not allowed." }, cors); }
+    const earlier = await readResult();
+    if (earlier) { req.resume(); return send(res, earlier.done ? 200 : earlier.status || 400, earlier.done ? { received: t.size, done: true } : { error: earlier.error }, cors); }
+    if (uploading.has(t.id)) { req.resume(); return send(res, 409, { error: "This file is already being sent.", received: have, scanning: scanning() }, cors); }
+
+    const offset = Number(url.searchParams.get("offset"));
+    const declared = Number(req.headers["content-length"]);
+    if (offset !== have) { req.resume(); return send(res, 409, { error: "Out of step.", received: have }, cors); }
+    if (!Number.isInteger(declared) || declared < 1 || declared > CHUNK_MAX || offset + declared > t.size) {
+      req.resume();
+      return send(res, 400, { error: "That piece of the file is the wrong size." }, cors);
+    }
+    if (offset === 0) {
+      if (fs.existsSync(full)) { req.resume(); return send(res, 409, { error: "A file with that name already exists." }, cors); }
+      try {
+        const s = await fsp.statfs(roots[t.area]);
+        if (s.bavail * s.bsize < t.size + FREE_SPACE_MARGIN) {
+          req.resume();
+          log(`refused ${t.area}/${t.rel}: not enough free space for ${t.size} bytes`);
+          return send(res, 507, { error: "The data server doesn't have enough free space for this file. Please tell the webmaster." }, cors);
+        }
+      } catch { /* older Node: no free-space check */ }
+    }
+
+    uploading.add(t.id);
+    let finishing = false;
+    try {
+      await fsp.mkdir(dir, { recursive: true });
+      let received = 0;
+      const out = fs.createWriteStream(part, { flags: "a" });
+      try {
+        await new Promise((resolveP, rejectP) => {
+          req.on("data", (chunk) => {
+            received += chunk.length;
+            if (received > declared) { req.destroy(); rejectP(new Error("too much")); return; }
+            if (!out.write(chunk)) { req.pause(); out.once("drain", () => req.resume()); }
+          });
+          req.on("end", () => out.end(resolveP));
+          req.on("aborted", () => rejectP(new Error("aborted")));
+          req.on("error", rejectP);
+          out.on("error", rejectP);
+        });
+      } catch {
+        out.destroy();
+        await fsp.truncate(part, offset).catch(() => {});
+        if (!res.headersSent && !res.destroyed) send(res, 400, { error: "That piece didn't arrive. Trying again should work.", received: offset }, cors);
+        return;
+      }
+      if (received !== declared) {
+        await fsp.truncate(part, offset).catch(() => {});
+        return send(res, 400, { error: "That piece didn't arrive whole.", received: offset }, cors);
+      }
+      const now = offset + received;
+      if (now < t.size) return send(res, 200, { received: now, done: false }, cors);
+
+      // The whole file is here. Checking and scanning a big file can take
+      // minutes, longer than Cloudflare keeps a request open, so the browser
+      // is answered now and asks (GET) until it's finished.
+      finishing = true;
+      send(res, 202, { received: t.size, done: false, scanning: true }, cors);
+      finishUpload(t, part, full, resultFile).finally(() => uploading.delete(t.id));
+    } finally {
+      if (!finishing) uploading.delete(t.id);
+    }
+  }
+
+  async function finishUpload(t, part, full, resultFile) {
+    const record = (result) => fsp.writeFile(resultFile, JSON.stringify(result)).catch(() => {});
+    try {
+      const refused = await vet(part, t.area, t.rel, t.check);
+      if (refused) return record({ status: refused[0], error: refused[1] });
+      await fsp.mkdir(path.dirname(full), { recursive: true });
+      try {
+        await fsp.link(part, full); // fails if the name was taken meanwhile
+      } catch (err) {
+        if (err.code === "EEXIST") {
+          await fsp.unlink(part).catch(() => {});
+          return record({ status: 409, error: "A file with that name already exists." });
+        }
+        if (err.code !== "EXDEV") throw err;
+        await fsp.copyFile(part, full, fs.constants.COPYFILE_EXCL);
+      }
+      await fsp.unlink(part).catch(() => {});
+      log(`stored ${t.area}/${t.rel} (${t.size} bytes, from a browser upload${scanner.enabled ? ", virus-scanned" : ""})`);
+      return record({ done: true });
+    } catch (err) {
+      log(`couldn't finish upload ${t.area}/${t.rel}: ${err.message}`);
+      await fsp.unlink(part).catch(() => {});
+      return record({ status: 500, error: "The data server couldn't store the file." });
+    }
+  }
+
   async function handleApi(req, res, url) {
     if (!checkApiSignature(req, url)) {
       req.resume();
@@ -239,7 +450,7 @@ function createFileServer(options = {}) {
     if (op === "/api/health" && req.method === "GET") {
       let free = null;
       try { const s = await fsp.statfs(roots.maps); free = s.bavail * s.bsize; } catch { /* older Node */ }
-      return send(res, 200, { ok: true, freeBytes: free });
+      return send(res, 200, { ok: true, freeBytes: free, virusScan: scanner.name });
     }
     if (op === "/api/usage" && req.method === "GET") {
       return send(res, 200, { pictures: await usage("pictures"), maps: await usage("maps") });
@@ -298,6 +509,7 @@ function createFileServer(options = {}) {
         return send(res, 405, "Method not allowed");
       }
       if (url.pathname.startsWith("/api/")) return await handleApi(req, res, url);
+      if (url.pathname === "/up") return await handleDirectUpload(req, res, url);
       return send(res, 404, "Not found");
     } catch (err) {
       log("error:", err.message);
@@ -319,6 +531,7 @@ if (require.main === module) {
       picturesDir: env.PICTURES_DIR || path.join(__dirname, "storage", "cave-pictures"),
       mapsDir: env.MAPS_DIR || path.join(__dirname, "storage", "cave-maps"),
       maxUploadMb: parseInt(env.MAX_UPLOAD_MB || "250", 10),
+      virusScan: env.VIRUS_SCAN || "clamdscan",
     });
   } catch (err) {
     console.error("FATAL:", err.message);
@@ -327,5 +540,8 @@ if (require.main === module) {
   const host = env.HOST || "127.0.0.1";
   const port = parseInt(env.PORT || "8787", 10);
   server.requestTimeout = 30 * 60 * 1000; // big uploads on slow connections
-  server.listen(port, host, () => console.log(`FCS file server listening on http://${host}:${port}`));
+  server.listen(port, host, () => {
+    console.log(`FCS file server listening on http://${host}:${port}`);
+    if ((env.VIRUS_SCAN || "clamdscan") === "off") console.warn("WARNING: virus scanning is OFF (VIRUS_SCAN=off). Turn it on before members upload files.");
+  });
 }

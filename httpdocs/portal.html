@@ -28,7 +28,7 @@
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
 <link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
- <link rel="stylesheet" href="styles.css?v=22">
+ <link rel="stylesheet" href="styles.css?v=23">
 <!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
@@ -809,6 +809,9 @@
 <h3>Pending Submissions</h3>
 <div id="pending-submissions-list">
 </div>
+<h3 id="photo-reviews-heading" style="margin-top: 24px;">Photos Waiting for Approval</h3>
+<p style="color: #555; margin-top: 0;">Photos members add to narratives are hidden from other members until approved here. Rejecting a photo deletes it and takes it out of the narrative.</p>
+<div id="photo-reviews-list"></div>
 </div>
 <div class="tab-content" id="approved-submissions">
 <h3>Approved Submissions</h3>
@@ -1437,10 +1440,12 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=30"></script>
+<script src="js/tips.js?v=31"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=12"></script>
 <script src="js/nss-verify.js?v=1"></script>
+<script src="js/direct-upload.js?v=1"></script>
+<script src="js/photo-reviews.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=7"></script>
@@ -6626,6 +6631,7 @@ function loadFcsDatabaseTable() {
     async function loadSubmissions() {
       const pendingList = document.getElementById('pending-submissions-list');
       if (!pendingList) return;
+      if (window.PhotoReviews) window.PhotoReviews.load();
       pendingList.innerHTML = '<p>Loading pending submissions...</p>';
 
       try {
@@ -10763,22 +10769,53 @@ window.addEventListener('error', function(e) {
       throw new Error("GeoTIFF libraries not available");
     }
     
-    const url = selectedMap.url + '?t=' + Date.now();
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-    
-    const arrayBuffer = await response.arrayBuffer();
-    if (arrayBuffer.byteLength === 0) {
-      throw new Error("Empty file received");
-    }
-    
     if (typeof proj4 !== 'undefined' && proj4 && !proj4.defs["EPSG:4269"]) {
       proj4.defs("EPSG:4269", "+proj=longlat +datum=NAD83 +no_defs");
     }
-    
-    const georaster = await parseGeoraster(arrayBuffer);
+
+    // Big GeoTIFFs are read in pieces: only the part of the map in view, at
+    // the detail the zoom needs, using range requests (the file server and
+    // this server both support them). That only works well for a
+    // Cloud-Optimized GeoTIFF (tiled, with overviews); any other big file
+    // would mean reading all of it, so small files are simply downloaded
+    // whole, and big non-optimized ones only after asking.
+    const MB = 1024 * 1024;
+    const WHOLE_FILE_MB = 40, MAX_WHOLE_FILE_MB = 300;
+    const sizeMb = (selectedMap.size || 0) / MB;
+    const url = selectedMap.url + '?t=' + Date.now();
+    let georaster = null, inPieces = false;
+    if (sizeMb > WHOLE_FILE_MB) {
+      const absolute = new URL(withAuthToken(url), window.location.href).href;
+      const streamed = await parseGeoraster(absolute);
+      const tiff = streamed && streamed._geotiff;
+      let optimized = false;
+      if (tiff) {
+        try {
+          const first = await tiff.getImage(0);
+          optimized = first.isTiled && (await tiff.getImageCount()) > 1;
+        } catch (_) { optimized = false; }
+      }
+      if (optimized) {
+        georaster = streamed;
+        inPieces = true;
+      } else if (sizeMb > MAX_WHOLE_FILE_MB) {
+        throw new Error(`this GeoTIFF is ${Math.round(sizeMb)} MB and isn't cloud-optimized, so it would have to be loaded whole - too big for a browser. ` +
+          'A webmaster can convert it to a Cloud-Optimized GeoTIFF (see the file server setup guide) and it will then load in pieces.');
+      } else if (!confirm(`${selectedMap.name} is ${Math.round(sizeMb)} MB and isn't cloud-optimized, so the whole file has to load first. That can be slow, especially on a phone. Load it anyway?`)) {
+        return null;
+      }
+    }
+    if (!georaster) {
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+      const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength === 0) {
+        throw new Error("Empty file received");
+      }
+      georaster = await parseGeoraster(arrayBuffer);
+    }
     
     if (!map.getPane('caveMapsPane')) {
       map.createPane('caveMapsPane');
@@ -10789,7 +10826,8 @@ window.addEventListener('error', function(e) {
       georaster,
       pane: 'caveMapsPane',
       opacity: 0.7,
-      resolution: 1000,
+      // in pieces: fewer, smaller reads per map tile
+      resolution: inPieces ? 256 : 1000,
       pixelValuesToColorFn: function(pixelValues) {
         if (!pixelValues || pixelValues.length < 3) return null;
         const r = pixelValues[0], g = pixelValues[1], b = pixelValues[2];
@@ -11018,10 +11056,42 @@ window.addEventListener('error', function(e) {
       return;
     }
 
-    const formData = new FormData();
     const linkCave = (document.getElementById('cave-map-upload-cave') || {}).value;
+    const files = Array.from(input.files);
+
+    // Straight to the data server, one file at a time, each with a progress
+    // bar and a virus scan. Without a data server: through this website.
+    let holder = document.getElementById('cave-map-upload-progress');
+    if (!holder) {
+      holder = document.createElement('div');
+      holder.id = 'cave-map-upload-progress';
+      input.parentNode.appendChild(holder);
+    }
+    holder.innerHTML = '';
+    let direct = true;
+    const stored = [];
+    for (const file of files) {
+      const bar = FCSUpload.progress(holder, file.name);
+      try {
+        const result = await FCSUpload.send(file, { kind: 'map', caveId: (linkCave || '').trim(), onProgress: (f, phase) => bar.update(f, phase) });
+        if (!result) { holder.removeChild(bar.element); direct = false; break; }
+        bar.done(`Uploaded and virus-scanned ✓${result.linkedTo ? ` Linked to cave ${result.linkedTo}.` : ''}`);
+        stored.push(file.name);
+      } catch (err) {
+        bar.fail(`Not uploaded: ${err.message}`);
+      }
+    }
+    if (direct) {
+      if (stored.length) {
+        input.value = '';
+        if (typeof loadAvailableCaveMaps === 'function') loadAvailableCaveMaps();
+      }
+      return;
+    }
+
+    const formData = new FormData();
     if (linkCave && linkCave.trim()) formData.append('caveId', linkCave.trim());
-    Array.from(input.files).forEach(file => formData.append('mapFiles', file));
+    files.forEach(file => formData.append('mapFiles', file));
 
     try {
       const response = await fetch('/api/cave-maps/upload', {
@@ -12097,34 +12167,34 @@ function setupImageUploadForDynamicEditor() {
     if (files.length === 0) return;
     
     console.log(`Uploading ${files.length} image(s)...`);
-    imageContainer.innerHTML = '<p>Uploading images...</p>';
-    
+    imageContainer.innerHTML = '';
+    const bars = new Map(files.map((file) => [file, FCSUpload.progress(imageContainer, file.name)]));
+
     try {
+      // Straight to the data server when there is one (with a progress bar
+      // and a virus scan); otherwise through this website as before
       const uploadPromises = files.map(async (file) => {
-        const formData = new FormData();
-        formData.append('image', file);
-        
-        const response = await fetch('/upload-narrative-image', {
-          method: 'POST',
-          body: formData
-        });
-        
-        if (!response.ok) {
-          throw new Error(`Failed to upload ${file.name}`);
+        const bar = bars.get(file);
+        try {
+          let result = await FCSUpload.send(file, { kind: 'photo', onProgress: (f, phase) => bar.update(f, phase) });
+          if (!result) {
+            const formData = new FormData();
+            formData.append('image', file);
+            bar.update(0.5, 'saving');
+            const response = await fetch('/upload-narrative-image', { method: 'POST', body: formData });
+            result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || `Failed to upload ${file.name}`);
+          }
+          const scanned = result.pendingReview !== undefined && FCSUpload.lastWasDirect ? 'Uploaded and virus-scanned ✓' : 'Uploaded ✓';
+          bar.done(result.pendingReview ? `${scanned} Other members will see it once a webmaster approves it.` : scanned);
+          return { url: result.imageUrl, alt: file.name, originalName: file.name };
+        } catch (err) {
+          bar.fail(`${file.name}: ${err.message}`);
+          throw err;
         }
-        
-        const result = await response.json();
-        return {
-          url: result.imageUrl,
-          alt: file.name,
-          originalName: file.name
-        };
       });
-      
+
       const uploadedImages = await Promise.all(uploadPromises);
-      
-      // Clear the uploading message
-      imageContainer.innerHTML = '';
       
       // Insert images into the Quill editor. Displayed with a token
       // appended (/cave-pictures requires login - see server.js); the
@@ -12154,7 +12224,10 @@ function setupImageUploadForDynamicEditor() {
       
     } catch (error) {
       console.error('Upload error:', error);
-      imageContainer.innerHTML = `<p style="color: red;">Upload failed: ${error.message}</p>`;
+      const p = document.createElement('p');
+      p.style.color = 'red';
+      p.textContent = `Upload failed: ${error.message}`;
+      imageContainer.appendChild(p);
     }
   });
 }

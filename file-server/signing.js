@@ -88,7 +88,44 @@ function apiHeaders(secret, method, pathAndQuery, bodyHash = EMPTY_SHA256, now =
   };
 }
 
+// ---- uploads straight from a member's browser ----
+// The website checks the member and the file name, then hands the browser a
+// ticket for one file of one exact size. The browser sends the file to the
+// file server in pieces with that ticket, so the file itself never passes
+// through the website's hosting. The ticket is the website's signed word;
+// the file server needs nothing else.
+// A ticket lasts 30 minutes. A longer upload asks the website for a fresh
+// one for the same file (same id) as it goes, which needs the member to be
+// still logged in, so logging out or being suspended stops an upload.
+const UPLOAD_TICKET_MINUTES = 30;
+
+function makeUploadTicket(secret, fields, now = Date.now(), sameUploadAs = null) {
+  const id = sameUploadAs && /^[a-f0-9]{32}$/.test(sameUploadAs) ? sameUploadAs : crypto.randomBytes(16).toString("hex");
+  const body = { ...fields, id, e: Math.floor(now / 1000) + UPLOAD_TICKET_MINUTES * 60 };
+  const token = Buffer.from(JSON.stringify(body)).toString("base64url");
+  return { id, ticket: `${token}.${hmac(secret, `upload\n${token}`)}`, expires: body.e };
+}
+
+// The ticket's fields if it's genuine, for a real file path and size, and
+// not expired (graceSeconds lets the website accept a "finished" note a
+// little after the upload's own deadline). Otherwise null.
+function readUploadTicket(secret, ticket, { now = Date.now(), graceSeconds = 0 } = {}) {
+  if (typeof ticket !== "string" || ticket.length > 4000) return null;
+  const dot = ticket.lastIndexOf(".");
+  if (dot < 1) return null;
+  const token = ticket.slice(0, dot);
+  if (!safeEqual(ticket.slice(dot + 1), hmac(secret, `upload\n${token}`))) return null;
+  let body;
+  try { body = JSON.parse(Buffer.from(token, "base64url").toString("utf8")); } catch { return null; }
+  if (!body || typeof body !== "object") return null;
+  if (!isArea(body.area) || cleanPath(body.rel) !== body.rel) return null;
+  if (!Number.isSafeInteger(body.size) || body.size < 1 || !/^[a-f0-9]{32}$/.test(String(body.id))) return null;
+  if (!Number.isInteger(body.e) || body.e * 1000 + graceSeconds * 1000 < now) return null;
+  return body;
+}
+
 module.exports = {
+  UPLOAD_TICKET_MINUTES, makeUploadTicket, readUploadTicket,
   AREAS, isArea, cleanPath, sha256, EMPTY_SHA256, safeEqual, checkSecret,
   LINK_BUCKET_SECONDS, API_WINDOW_SECONDS,
   linkSignature, linkExpiry, linkPath, makeLink, verifyLink,

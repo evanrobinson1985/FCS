@@ -208,7 +208,7 @@
     { id: 'map-georef', tab: 'map-tab', requires: ['tool:georeferencer'], target: '[data-map-tool="georeferencer"]', title: 'Map Georeferencer',
       text: 'Have a scanned or PDF cave map? The Map Georeferencer lines it up with the real world, so it can be added as an overlay.' },
     { id: 'map-upload', tab: 'map-tab', requires: ['tool:cave-map-upload', 'files'], target: '#cave-map-upload-panel', staff: true, title: 'Uploading cave maps',
-      text: 'Upload georeferenced cave maps here. Add the cave ID so the map is linked to its cave and shows on its profile.' },
+      text: 'Upload georeferenced cave maps here. Add the cave ID so the map is linked to its cave and shows on its profile. Files go straight to the survey\'s data server with a progress bar, however big they are, and each one is virus-scanned before it\'s stored.' },
 
     // ---- Cave Database ----
     { id: 'db-search', tab: 'cave-database', target: '#database-search',
@@ -316,7 +316,7 @@
     { id: 'narr-format', tab: 'narrative-tab', requires: ['write'], target: '#narrative-cave-select', title: 'Formatting',
       text: 'The toolbar over your narrative adds headings, bold, colours, lists and links, so a long trip report stays easy to read.' },
     { id: 'narr-photos', tab: 'narrative-tab', requires: ['write', 'files'], target: '#narrative-cave-select', title: 'Adding photos',
-      text: 'Under your narrative, choose photos to add (several at once is fine). They show with your trip report and on the cave\'s profile. You can delete your own photos later.' },
+      text: 'Under your narrative, choose photos to add (several at once is fine). A bar shows each one uploading, then a virus scan. You see them straight away; other members see them once a webmaster approves them. You can delete your own photos later.' },
     { id: 'narr-recent', tab: 'narrative-tab', target: '#narrative-log-container', title: 'What\'s new',
       text: 'Recent Narrative Activity lists the latest trip reports from everyone. Tap it to see them all.' },
     { id: 'narr-search', tab: 'narrative-tab', target: '#narrative-search', title: 'Finding a cave',
@@ -377,6 +377,10 @@
     { id: 'pending-review', tab: 'pending-submissions', staff: true,
       title: 'Reviewing submissions',
       text: 'New caves and changes from members wait here. Check each one, then approve it (it goes into the database) or reject it with a reason the member will see.' },
+
+    { id: 'photo-review', tab: 'pending-submissions', staff: true, needsTarget: true, target: '#photo-reviews-heading',
+      title: 'Photos waiting for approval',
+      text: 'Photos members add to narratives are hidden from everyone else until you approve them here. Tap a photo to see it full size. Rejecting deletes it and takes it out of the narrative. Every photo was already virus-scanned when it was uploaded.' },
 
     { id: 'accounts', tab: 'account-management', staff: true,
       title: 'Account Management',
