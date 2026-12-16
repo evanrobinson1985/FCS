@@ -693,6 +693,8 @@
         close();
         // a new NSS number can match another account's member number
         if (numberChanged && typeof loadAccountManagement === 'function') loadAccountManagement();
+        // and it shows in the NSS verification list straight away
+        else if (window.NssVerify) NssVerify.show();
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }
     });
   }

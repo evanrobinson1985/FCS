@@ -1448,7 +1448,7 @@
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
 <script src="js/tips.js?v=32"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
-<script src="js/membership.js?v=12"></script>
+<script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
 <script src="js/direct-upload.js?v=1"></script>
 <script src="js/photo-reviews.js?v=1"></script>
@@ -9648,7 +9648,8 @@ window.addEventListener('error', function(e) {
         // Add this to your existing tab click handler
         if (tabContentId === 'account-management') {
           const currentRole = FCSRole.get();
-          if ((currentRole === 'webmaster' || FCSRole.isTreasurer()) && window.NssVerify) NssVerify.show();
+          // (a webmaster's comes with loadAccountManagement below)
+          if (currentRole !== 'webmaster' && FCSRole.isTreasurer() && window.NssVerify) NssVerify.show();
           if (currentRole === 'webmaster') {
             if (window.Membership) Membership.showWebmasterView();
             loadAccountManagement();
@@ -13210,6 +13211,9 @@ async function loadAccountManagement() {
     lastLoadedUsers = users;
     displayUsers(users);
     loadSecurityLogs();
+    // The NSS verification list follows every change to the accounts
+    // (new account, NSS number added, account removed...)
+    if (window.NssVerify) NssVerify.show();
   } catch (error) {
     console.error('Error loading account management:', error);
   }
