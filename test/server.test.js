@@ -215,8 +215,20 @@ describe("login", () => {
     const fake = await run("no-such-warn-target", "198.51.100.141");
     assert.deepEqual(fake, real, "a made-up username gets exactly the same replies");
     const page = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
-    assert.match(page, /response\.status === 429\) \{\s*window\.location\.href = '\/security-lockout\?mode=password'/);
+    assert.match(page, /response\.status === 429 && result && result\.lockout === 'password'\) \{\s*window\.location\.href = '\/security-lockout\?mode=password'/);
     assert.ok(!/failedLogins/.test(page), "the page no longer counts on its own");
+  });
+
+  test("a webmaster is never locked out by wrong passwords, and never gets the lockout reply", async () => {
+    await seedUser({ username: "never-locked-wm", password: "CorrectPass123!", role: "webmaster" });
+    for (let i = 0; i < 12; i++) {
+      const r = await request(app).post("/api/login").set("X-Forwarded-For", "198.51.100.150").send({ username: "never-locked-wm", password: "wrong" + i });
+      assert.equal(r.status, 401, `try ${i + 1}`);
+      assert.equal(r.body.lockout, undefined);
+      assert.equal(r.body.attemptsLeft, undefined);
+    }
+    const ok = await request(app).post("/api/login").set("X-Forwarded-For", "198.51.100.150").send({ username: "never-locked-wm", password: "CorrectPass123!" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
   });
 
   test("the wrong-password screen goes back to the login page by itself", () => {
@@ -5325,12 +5337,13 @@ describe("security review, third pass", () => {
   });
 
   test("wrong passwords lock out the guessing address, not the account owner", async () => {
+    await seedUser({ username: "lockme-member", password: "LockMeMember123!", role: "member" });
     for (let i = 0; i < 6; i++) {
-      await request(app).post("/api/login").set("X-Forwarded-For", "198.51.100.66").send({ username: "lockme-wm", password: "wrong-" + i });
+      await request(app).post("/api/login").set("X-Forwarded-For", "198.51.100.66").send({ username: "lockme-member", password: "wrong-" + i });
     }
-    const attacker = await request(app).post("/api/login").set("X-Forwarded-For", "198.51.100.66").send({ username: "lockme-wm", password: "LockMeWebmaster123!" });
+    const attacker = await request(app).post("/api/login").set("X-Forwarded-For", "198.51.100.66").send({ username: "lockme-member", password: "LockMeMember123!" });
     assert.equal(attacker.status, 429, "the guessing address is locked out");
-    const owner = await request(app).post("/api/login").set("X-Forwarded-For", "203.0.113.77").send({ username: "lockme-wm", password: "LockMeWebmaster123!" });
+    const owner = await request(app).post("/api/login").set("X-Forwarded-For", "203.0.113.77").send({ username: "lockme-member", password: "LockMeMember123!" });
     assert.equal(owner.status, 200, "the owner, from their own address, still gets in");
   });
 

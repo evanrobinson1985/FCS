@@ -117,7 +117,7 @@
         }
         if (response.status === 401 && !window.__fcsRestrictedShown) {
           response.clone().json().then(function (body) {
-            if (body && body.signedOut) endedForWrongPasswords();
+            if (body && body.signedOut) endedForWrongPasswords(body);
           }).catch(function () {});
         }
         return response;
@@ -125,13 +125,19 @@
     };
     // The server ended this session after too many wrong passwords in a row
     // (see passwordConfirmFailed in server.js): the wagging-finger screen
-    function endedForWrongPasswords() {
+    function endedForWrongPasswords(body) {
       if (window.__fcsRestrictedShown) return;
       window.__fcsRestrictedShown = true;
       try {
         ["sessionToken", "assetToken", "role"].forEach(function (k) { sessionStorage.removeItem(k); });
         localStorage.removeItem("role");
       } catch (e) { /* storage blocked */ }
+      // A webmaster is just signed out, back to the login page
+      if (body && body.quiet) {
+        alert(body.error || "You've been signed out - please log in again.");
+        window.location.href = "/";
+        return;
+      }
       window.location.href = "/security-lockout?mode=password";
     }
   })();
@@ -9483,7 +9489,9 @@ window.addEventListener('error', function(e) {
           window.location.href = '/security-lockout?mode=attack';
           return;
         }
-        if (response.status === 429) {
+        // Only for a real lockout. A webmaster is never locked out, and an
+        // address that's just busy gets "try again in a few minutes".
+        if (response.status === 429 && result && result.lockout === 'password') {
           window.location.href = '/security-lockout?mode=password';
           return;
         }

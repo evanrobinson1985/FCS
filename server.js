@@ -977,6 +977,15 @@ function saveSecurityLogSoon() {
 
 // Usernames whose logins or sign-ups came from this IP (refreshed each minute)
 let ipOwners = { at: 0, map: new Map() };
+// True if a webmaster has logged in from (or signed up at) this address.
+// Webmasters are never locked out or rate-limited at login from their own
+// addresses (their account also needs an emailed code when email is set up).
+function webmasterSeenAt(ip) {
+  const names = membersSeenAt(ip);
+  if (!names.length) return false;
+  const users = loadUsers();
+  return names.some((n) => { const u = users.find((x) => x.username === n); return !!u && u.role === "webmaster"; });
+}
 function membersSeenAt(ip) {
   if (!ip) return [];
   if (Date.now() - ipOwners.at > 60 * 1000) {
@@ -1283,6 +1292,7 @@ app.all(scrapeGuard.TRAP_PATH, (req, res) => {
   recordSecurityEvent(req, [{ category: "scraper", field: "address", sample: "Followed the hidden trap link" }], known ? undefined : "Address refused for 12 hours");
   if (req.suspectUsername) noteSuspicious(req, 10, "scrape");
   else if (!known) blockedAddresses.block(clientAddress(req), TRAP_BLOCK_MS);
+  if (webmasterSeenAt(req.ip)) return res.status(404).type("text/plain").send("Not found");
   sendLockoutPage(req, res, "attack", 403);
 });
 
@@ -3232,7 +3242,7 @@ const authLimiter = rateLimit({
   // concerned - skip it under NODE_ENV=test so tests exercise the actual
   // per-account lockout logic in /api/login instead of tripping over this
   // unrelated global limiter. Never skipped outside of tests.
-  skip: () => process.env.NODE_ENV === "test",
+  skip: (req) => process.env.NODE_ENV === "test" || webmasterSeenAt(req.ip),
 });
 
 // ---- Confirm your password ("step-up") -------------------------------------
@@ -3278,6 +3288,9 @@ function passwordConfirmFailed(req) {
 }
 function passwordConfirmRefusal(req, res, message) {
   const signedOut = passwordConfirmFailed(req);
+  if (signedOut && req.user.role === "webmaster") {
+    return res.status(401).json({ error: PASSWORD_CONFIRM_SIGNED_OUT, signedOut: true, quiet: true });
+  }
   return res.status(401).json(signedOut ? { error: PASSWORD_CONFIRM_SIGNED_OUT, signedOut: true } : { error: message });
 }
 // A password to check against a stored hash: text of a sensible length
@@ -3687,6 +3700,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
         recordSecurityEvent(req, [{ category: "bruteforce", field: "username", sample: `"${username.slice(0, 40)}" (no such account)` }]);
         return res.status(429).json({
           error: `Too many failed login attempts. Please try again in ${siteConfig.loginLockoutMinutes} minutes.`,
+          lockout: "password",
         });
       }
       // Signed up but hasn't opened the email link yet (only said once the
@@ -3707,14 +3721,29 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
     // webmaster-set number of tries (Website Management, 6 by default), and the
     // whole account only after many more (see isAddressLockedOut above).
     const lockoutMs = siteConfig.loginLockoutMinutes * 60 * 1000;
-    const accountLocked =
+    // A webmaster is never locked out by wrong passwords (nor shown the
+    // lockout screen): a plain "wrong password" each time. Repeated failures
+    // are still logged as an alert, so a guessing attack shows up.
+    if (user.role === "webmaster") {
+      const ok = !!user.passwordHash && (await bcrypt.compare(password, user.passwordHash));
+      if (!ok) {
+        recordAddressLoginFailure(user.username, clientAddress(req));
+        const f = ipLoginFailures.get(ipFailureKey(user.username, clientAddress(req)));
+        if (f && f.count >= siteConfig.loginLockoutThreshold) {
+          recordSecurityEvent(req, [{ category: "bruteforce", field: "username", sample: `"${user.username}" (a webmaster account, not locked)` }]);
+        }
+        return res.status(401).json({ error: "Invalid username or password" });
+      }
+    }
+    const accountLocked = user.role !== "webmaster" &&
       user.loginAttempts >= accountWideLockoutThreshold() &&
       user.lastFailedLogin &&
       Date.now() - new Date(user.lastFailedLogin).getTime() < lockoutMs;
-    if (accountLocked || isAddressLockedOut(user.username, clientAddress(req))) {
+    if (accountLocked || (user.role !== "webmaster" && isAddressLockedOut(user.username, clientAddress(req)))) {
       recordSecurityEvent(req, [{ category: "bruteforce", field: "username", sample: `"${user.username}" (a real ${user.role} account)` }]);
       return res.status(429).json({
         error: `Too many failed login attempts. Please try again in ${siteConfig.loginLockoutMinutes} minutes.`,
+        lockout: "password",
       });
     }
 
