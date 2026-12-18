@@ -115,6 +115,7 @@ function backupDataFile(filePath) {
         fs.unlinkSync(path.join(BACKUP_DIR, f));
       });
     }
+    return path.basename(backupPath);
   } catch (err) {
     // A failed backup should never block the actual save.
     console.error(`Failed to back up ${filePath}:`, err);
@@ -5083,14 +5084,43 @@ app.get("/api/states", (req, res) => {
 // Promise-returning version so callers that need to await the write (e.g.
 // the submission-approval route, which writes the cave database and then
 // the submissions file) can do so without nesting callbacks.
-function persistCaveDatabase(caves) {
-  backupDataFile(CAVE_DB_FILE);
+// What a cave database change was, for the change history (Website
+// Management -> Cave Database History). Keyed by the name of the backup taken
+// just before the change; saves that pass no label are described by their
+// differences alone.
+const CAVE_CHANGE_LABELS_FILE = path.join(BACKUP_DIR, "cave-database-change-labels.json");
+function readCaveChangeLabels() {
+  try {
+    const labels = JSON.parse(fs.readFileSync(CAVE_CHANGE_LABELS_FILE, "utf8"));
+    return labels && typeof labels === "object" && !Array.isArray(labels) ? labels : {};
+  } catch { return {}; }
+}
+function noteCaveChange(backupName, label) {
+  if (!backupName || !label) return;
+  try {
+    const labels = readCaveChangeLabels();
+    labels[backupName] = { what: String(label.what || "").slice(0, 200), by: String(label.by || "").slice(0, 100) };
+    if (label.undoOf) labels[backupName].undoOf = String(label.undoOf).slice(0, 40);
+    // forget labels whose backups have been rotated away
+    const kept = new Set(fs.readdirSync(BACKUP_DIR));
+    for (const k of Object.keys(labels)) if (!kept.has(k)) delete labels[k];
+    writeFileAtomicSync(CAVE_CHANGE_LABELS_FILE, JSON.stringify(labels, null, 2));
+  } catch (err) {
+    console.error("Couldn't note what a cave database change was:", err);
+  }
+}
+
+// Resolves with the name of the backup of the previous version (the one to
+// go back to, to undo this save), when there was one.
+function persistCaveDatabase(caves, label) {
+  const backupName = backupDataFile(CAVE_DB_FILE);
+  noteCaveChange(backupName, label);
   const json = JSON.stringify(caves, null, 2);
   return new Promise((resolve, reject) => {
     try {
       writeFileAtomicSync(CAVE_DB_FILE, json);
       reloadCaveDatabase();
-      resolve();
+      resolve(backupName || null);
     } catch (err) {
       reject(err);
     }
@@ -7362,7 +7392,98 @@ app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"
     return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was added." });
   }
   console.log(`Cave import by ${req.user.username}: ${toAdd.length} added, ${result.existing.length} already in the database, ${result.sameName.length} with a matching name skipped, ${result.invalid.length} refused`);
-  writeCaveDatabase(caves.concat(toAdd), res, { preview: false, source, ...result });
+  persistCaveDatabase(caves.concat(toAdd), { what: `Added ${toAdd.length} cave${toAdd.length === 1 ? "" : "s"} from ${source || "an old index"}`, by: req.user.username })
+    .then((undoTo) => res.json({ preview: false, source, undoTo, ...result }))
+    .catch((err) => {
+      console.error("Failed to write cave database:", err);
+      res.status(500).json({ error: "Failed to save cave database." });
+    });
+});
+
+// ---- Cave database history and undo ----------------------------------------
+// Every save of the cave database first copies the previous version to
+// BACKUP_DIR as cave-database.<time>.json (see backupDataFile; the last
+// MAX_BACKUPS_PER_FILE are kept). So each of those copies marks one change:
+// the copy is the database as it was just before it, and the next copy (or
+// today's file) is the database just after. Undoing a change puts back that
+// copy - the cave database only, nobody is signed out - and, being a save
+// itself, first backs up the current version, so an undo can be undone too.
+const CAVE_BACKUP_RE = /^cave-database\.(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.json$/;
+function caveBackupTime(name) {
+  const m = CAVE_BACKUP_RE.exec(name);
+  if (!m) return null;
+  const iso = m[1].replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, "T$1:$2:$3.$4Z");
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+function readCaveVersion(file) {
+  try {
+    const caves = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(caves) ? caves : null;
+  } catch { return null; }
+}
+function caveVersionDiff(before, after) {
+  const key = (c, i) => (c && typeof c.id === "string" && c.id) || `#${i}`;
+  const was = new Map(before.map((c, i) => [key(c, i), c]));
+  const now = new Map(after.map((c, i) => [key(c, i), c]));
+  const pick = (c, id) => ({ id, name: (c && c.name) || "" });
+  const added = [], removed = [], changed = [];
+  const by = new Set();
+  for (const [id, c] of now) {
+    const old = was.get(id);
+    if (!old) { added.push(pick(c, id)); if (c && c.createdBy) by.add(String(c.createdBy)); }
+    else if (JSON.stringify(old) !== JSON.stringify(c)) { changed.push(pick(c, id)); if (c && c.updatedBy) by.add(String(c.updatedBy)); }
+  }
+  for (const [id, c] of was) if (!now.has(id)) removed.push(pick(c, id));
+  const few = (list) => list.slice(0, 25);
+  return {
+    counts: { added: added.length, removed: removed.length, changed: changed.length },
+    added: few(added), removed: few(removed), changed: few(changed),
+    by: [...by].slice(0, 5),
+  };
+}
+
+app.get("/api/cave-database/history", authenticateToken, requireRole("webmaster"), (req, res) => {
+  let names = [];
+  try { names = fs.readdirSync(BACKUP_DIR).filter((f) => CAVE_BACKUP_RE.test(f)).sort().reverse(); } catch { names = []; }
+  const labels = readCaveChangeLabels();
+  let after = caveDatabase;
+  const changes = [];
+  for (const name of names) {
+    const before = readCaveVersion(path.join(BACKUP_DIR, name));
+    if (!before) { changes.push({ file: name, at: caveBackupTime(name), unreadable: true }); continue; }
+    const label = labels[name] || {};
+    const diff = caveVersionDiff(before, after);
+    changes.push({
+      ...diff,
+      file: name,
+      at: caveBackupTime(name),
+      cavesBefore: before.length,
+      cavesAfter: after.length,
+      what: label.what || "",
+      undoOf: label.undoOf || null,
+      // who saved it, or else who the changed caves were last updated by
+      by: label.by || diff.by.join(", "),
+    });
+    after = before;
+  }
+  res.set("Cache-Control", "no-store");
+  res.json({ current: caveDatabase.length, keep: MAX_BACKUPS_PER_FILE, changes });
+});
+
+app.post("/api/cave-database/undo", authenticateToken, requireRole("webmaster"), requireNotReadOnly, requireRecentAuth, express.json(), (req, res) => {
+  const file = req.body && typeof req.body.file === "string" ? req.body.file : "";
+  if (!CAVE_BACKUP_RE.test(file)) return res.status(400).json({ error: "Choose a change to undo." });
+  const caves = readCaveVersion(path.join(BACKUP_DIR, file));
+  if (!caves) return res.status(404).json({ error: "That saved version is gone or can't be read." });
+  const at = caveBackupTime(file);
+  console.log(`Cave database put back to before ${at} by ${req.user.username} (${caveDatabase.length} -> ${caves.length} caves)`);
+  persistCaveDatabase(caves, { what: "Undo: put back the cave database as it was before", undoOf: at, by: req.user.username })
+    .then((undoTo) => res.json({ success: true, restoredTo: at, caves: caves.length, undoTo }))
+    .catch((err) => {
+      console.error("Undoing a cave database change failed:", err);
+      res.status(500).json({ error: "The cave database couldn't be put back." });
+    });
 });
 
 // Delete a specific narrative

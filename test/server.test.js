@@ -4930,6 +4930,58 @@ describe("moving a cave that has already been moved", () => {
   });
 });
 
+describe("cave database history and undo", () => {
+  const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
+  beforeEach(() => {
+    if (!fs.existsSync(caveFile())) fs.writeFileSync(caveFile(), JSON.stringify([{ id: "FAL0001", county: "AL", name: "Seed Cave", latitude: 29.6, longitude: -82.4 }]));
+  });
+  test("an import can be undone, only the cave database changes, and the undo can be undone", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const before = fs.readFileSync(caveFile(), "utf8");
+    try {
+      const run = await request(app).post("/api/caves/import-missing").set(wm)
+        .send({ caves: [{ county: "CI", number: 97001, name: "Undo Me Cave", latitude: 28.75, longitude: -82.45 }], source: "Undo Test" });
+      assert.equal(run.status, 200);
+      assert.match(run.body.undoTo, /^cave-database\..+\.json$/);
+      assert.ok(JSON.parse(fs.readFileSync(caveFile(), "utf8")).some((c) => c.id === "FCI97001"));
+
+      const hist = await request(app).get("/api/cave-database/history").set(wm);
+      assert.equal(hist.status, 200);
+      const latest = hist.body.changes[0];
+      assert.equal(latest.file, run.body.undoTo);
+      assert.deepEqual(latest.counts, { added: 1, removed: 0, changed: 0 });
+      assert.equal(latest.added[0].id, "FCI97001");
+      assert.match(latest.what, /Added 1 cave from Undo Test/);
+      assert.equal(latest.by, "webmaster1");
+
+      // (a password confirmed recently - signing in counts - is required)
+      assert.equal((await request(app).post("/api/reauth").set(wm).send({ password: WEBMASTER_PASSWORD })).status, 200);
+      assert.equal((await request(app).post("/api/cave-database/undo").set(wm).send({ file: "../users.json" })).status, 400);
+
+      const undo = await request(app).post("/api/cave-database/undo").set(wm).send({ file: latest.file });
+      assert.equal(undo.status, 200);
+      assert.deepEqual(JSON.parse(fs.readFileSync(caveFile(), "utf8")), JSON.parse(before), "back exactly as it was");
+      assert.ok(!app.caveDatabaseForTests().some((c) => c.id === "FCI97001"), "the live copy is reloaded");
+      assert.equal((await request(app).get("/api/cave-database/history").set(wm)).status, 200, "still signed in");
+
+      // and the undo itself is listed and can be undone
+      const hist2 = await request(app).get("/api/cave-database/history").set(wm);
+      assert.match(hist2.body.changes[0].what, /^Undo:/);
+      assert.deepEqual(hist2.body.changes[0].counts, { added: 0, removed: 1, changed: 0 });
+      const redo = await request(app).post("/api/cave-database/undo").set(wm).send({ file: hist2.body.changes[0].file });
+      assert.equal(redo.status, 200);
+      assert.ok(JSON.parse(fs.readFileSync(caveFile(), "utf8")).some((c) => c.id === "FCI97001"));
+    } finally {
+      fs.writeFileSync(caveFile(), before);
+    }
+  });
+  test("only a webmaster can see the history or undo", async () => {
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    assert.equal((await request(app).get("/api/cave-database/history").set(member)).status, 403);
+    assert.equal((await request(app).post("/api/cave-database/undo").set(member).send({ file: "cave-database.2026-01-01T00-00-00-000Z.json" })).status, 403);
+  });
+});
+
 describe("adding missing caves from an old index", () => {
   const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
   beforeEach(() => {

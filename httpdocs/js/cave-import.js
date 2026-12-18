@@ -28,9 +28,24 @@
     out.textContent = '';
     out.appendChild(el('p', r.preview
       ? `Preview: ${r.added.length} cave(s) would be added. Nothing has been saved yet.`
-      : `Done: ${r.added.length} cave(s) added. A backup was made first (Backups & Recovery).`, 'font-weight:600;margin:6px 0;'));
+      : `Done: ${r.added.length} cave(s) added. A backup was made first; "Undo this import" below takes them back out.`, 'font-weight:600;margin:6px 0;'));
     const describe = (x) => `${x.id}: ${x.name}${x.entrances ? ` (+${x.entrances} more entrance${x.entrances > 1 ? 's' : ''})` : ''}`;
     if (r.added.length && !r.preview) out.appendChild(list('Added', r.added, describe, false));
+    if (!r.preview && r.undoTo && r.added.length && typeof window.undoCaveDatabaseChange === 'function') {
+      // Puts the cave database back as it was just before this import
+      const u = el('button', 'Undo this import'); u.type = 'button'; u.className = 'btn-danger';
+      u.style.margin = '6px 0';
+      u.onclick = async () => {
+        u.disabled = true;
+        const at = r.undoTo.replace(/^cave-database\.|\.json$/g, '').replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, 'T$1:$2:$3.$4Z');
+        const done = await window.undoCaveDatabaseChange(r.undoTo, at, () => {
+          u.replaceWith(el('p', 'Undone: the caves from this import were taken back out.', 'font-weight:600;color:#1f5d27;'));
+          if (typeof window.loadCaveHistory === 'function') window.loadCaveHistory();
+        });
+        if (!done) u.disabled = false;
+      };
+      out.appendChild(u);
+    }
     if (r.added.length && r.preview) {
       // Each cave can be unticked so it isn't added
       const d = list('Would be added - untick any cave you don\'t want added', r.added, () => '', true);
@@ -140,6 +155,7 @@
     try {
       show(await send(false));
       if (typeof window.loadCaveDatabaseFromServer === 'function') { try { window.loadCaveDatabaseFromServer(); } catch { /* the map refreshes on next load */ } }
+      if (typeof window.loadCaveHistory === 'function') window.loadCaveHistory();
     } catch (e) {
       document.getElementById('cave-import-result').appendChild(el('p', e.message, 'color:#b3261e;'));
     } finally { go.disabled = false; }
