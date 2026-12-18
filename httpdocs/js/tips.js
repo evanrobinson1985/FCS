@@ -310,7 +310,7 @@
     // ---- Narrative ----
     { id: 'narratives', tab: 'narrative-tab', target: '#narrative-cave-select',
       title: 'Narratives and trip reports',
-      text: 'Pick a cave to read its narratives and trip reports. Untick "Show only caves with narratives" to see every cave.' },
+      text: 'Pick a cave to read its narratives and trip reports. Untick "Show only caves with narratives" to see every cave. "Go to on Map" shows the picked cave on the Interactive Map, and it\'s still picked when you come back here.' },
     { id: 'narr-write', tab: 'narrative-tab', requires: ['write'], target: '#narrative-cave-select', title: 'Writing a trip report',
       text: 'Choose a cave and scroll to "Your Narrative" to write your own: what you saw, who went, conditions, anything the next caver should know. Tap Save Your Narrative when you\'re done; you can come back and change it any time.' },
     { id: 'narr-format', tab: 'narrative-tab', requires: ['write'], target: '#narrative-cave-select', title: 'Formatting',

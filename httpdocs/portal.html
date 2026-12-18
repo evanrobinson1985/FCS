@@ -550,9 +550,12 @@
     </label>
   </div>
 
-  <select id="narrative-cave-select">
-    <option value="">-- Select a cave --</option>
-  </select>
+  <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+    <select id="narrative-cave-select" style="flex: 1; min-width: 220px;">
+      <option value="">-- Select a cave --</option>
+    </select>
+    <button type="button" id="narrative-goto-map" class="btn-view-map" hidden onclick="goToNarrativeCaveOnMap()" title="Show this cave on the Interactive Map">Go to on Map</button>
+  </div>
 
   <div id="narrative-editor-section" style="display: none; margin-top: 20px;">
     <div><strong id="narrative-cave-id-name"></strong></div>
@@ -1446,7 +1449,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=32"></script>
+<script src="js/tips.js?v=33"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
@@ -3132,6 +3135,7 @@
         });
         
         // Add marker to the caves layer
+        marker.caveId = cave.id; // (found by focusOnCave)
         cavesLayer.addLayer(marker);
       });
       
@@ -3204,10 +3208,7 @@
       
       // Find and open the popup for this cave
       cavesLayer.eachLayer(function(layer) {
-        const popupContent = layer.getPopup().getContent();
-        if (popupContent.includes(`ID:</strong> ${caveId}`)) {
-          layer.openPopup();
-        }
+        if (layer.caveId === caveId && layer.getPopup()) layer.openPopup();
       });
     }
     
@@ -8358,6 +8359,7 @@ window.addEventListener('error', function(e) {
         });
         
         // Add marker to the caves layer
+        marker.caveId = cave.id; // (found by focusOnCave)
         cavesLayer.addLayer(marker);
       });
       
@@ -9542,6 +9544,7 @@ window.addEventListener('error', function(e) {
         localStorage.removeItem('role');
         sessionStorage.removeItem('role');
         sessionStorage.removeItem('sessionToken');
+        sessionStorage.removeItem('fcs-narrative-cave'); // (the next person to sign in here starts fresh)
         sessionStorage.removeItem('assetToken');
         sessionStorage.removeItem('twoFactorEnabled');
         sessionStorage.removeItem('isTreasurer');
@@ -9634,7 +9637,9 @@ window.addEventListener('error', function(e) {
           console.log("Narrative tab clicked");
           // Make sure cave data is available and dropdown is populated
           if (typeof caveDataStore !== 'undefined' && caveDataStore.length > 0) {
-            populateNarrativeDropdown();
+            const search = document.getElementById('narrative-search');
+            populateNarrativeDropdown(search ? search.value.trim() : '');
+            restoreNarrativeCave();
           } else {
             console.log("Cave data not available when narrative tab clicked");
           }
@@ -11553,8 +11558,53 @@ function populateNarrativeDropdown(filter = "") {
       select.appendChild(opt);
     }
   });
-  // keep the cave that was picked, if it's still in the list
+  // keep the cave that was picked - even if the list is narrowed so it
+  // wouldn't be in it (no narratives yet, or a search for something else)
+  if (previous && !select.querySelector(`option[value="${CSS.escape(previous)}"]`)) {
+    const cave = caveDataStore.find((c) => c.id === previous);
+    if (cave) {
+      const opt = document.createElement('option');
+      opt.value = cave.id;
+      opt.textContent = `${cave.id} – ${cave.name}`;
+      select.insertBefore(opt, select.options[1] || null);
+    }
+  }
   if (previous && select.querySelector(`option[value="${CSS.escape(previous)}"]`)) select.value = previous;
+}
+
+// The cave picked on the Narrative tab, remembered for this browser tab so
+// it's still there after visiting the map (or reloading the page)
+const NARRATIVE_CAVE_KEY = 'fcs-narrative-cave';
+function rememberedNarrativeCave() {
+  try { return sessionStorage.getItem(NARRATIVE_CAVE_KEY) || ''; } catch { return ''; }
+}
+// Shows the picked cave again when the Narrative tab is opened, if it isn't
+// already showing
+function restoreNarrativeCave() {
+  const select = document.getElementById('narrative-cave-select');
+  if (!select) return;
+  if (!select.dataset.selected) {
+    const saved = rememberedNarrativeCave();
+    if (!saved || !caveDataStore.some((c) => c.id === saved)) return;
+    select.dataset.selected = saved;
+    const search = document.getElementById('narrative-search');
+    populateNarrativeDropdown(search ? search.value.trim() : '');
+  }
+  const shown = document.getElementById('narrative-editor-section').style.display !== 'none' &&
+    document.getElementById('narrative-cave-id-name').innerText === select.dataset.selected;
+  if (select.value && !shown) loadNarrativeEditor();
+  else document.getElementById('narrative-goto-map').hidden = !select.value;
+}
+
+function goToNarrativeCaveOnMap() {
+  const caveId = document.getElementById('narrative-cave-select').value;
+  const cave = caveDataStore.find((c) => c.id === caveId);
+  if (!cave) return;
+  const lat = parseFloat(cave.lat ?? cave.latitude);
+  const lng = parseFloat(cave.lng ?? cave.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) { alert('This cave has no coordinates, so it can\'t be shown on the map.'); return; }
+  document.querySelector('[data-tab="map-tab"]').click();
+  focusOnCave(caveId, lat, lng);
 }
 
 async function loadCavesWithNarratives() {
@@ -11575,7 +11625,9 @@ async function loadCavesWithNarratives() {
 async function loadNarrativeEditor() {
   const caveId = document.getElementById('narrative-cave-select').value;
   document.getElementById('narrative-cave-select').dataset.selected = caveId;
-  if (!caveId) return;
+  try { if (caveId) sessionStorage.setItem(NARRATIVE_CAVE_KEY, caveId); else sessionStorage.removeItem(NARRATIVE_CAVE_KEY); } catch { /* private mode */ }
+  document.getElementById('narrative-goto-map').hidden = !caveId;
+  if (!caveId) { document.getElementById('narrative-editor-section').style.display = 'none'; return; }
 
   document.getElementById('narrative-cave-id-name').innerText = caveId;
   document.getElementById('narrative-editor-section').style.display = 'block';
@@ -12367,6 +12419,9 @@ function initializeNarrativeDataAfterLogin() {
     if (typeof caveDataStore !== 'undefined' && caveDataStore.length > 0) {
       console.log("Cave data available, populating narrative dropdown");
       populateNarrativeDropdown();
+      // (shown again if the Narrative tab is the one open after a reload)
+      const tab = document.getElementById('narrative-tab');
+      if (tab && tab.classList.contains('active')) restoreNarrativeCave();
 
       // Add event listener for dropdown changes
       const select = document.getElementById('narrative-cave-select');
