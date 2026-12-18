@@ -6,7 +6,7 @@
 // server.js for exactly this purpose - these tests can never read or write
 // real application data.
 
-const { test, describe, before, after } = require("node:test");
+const { test, describe, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
@@ -4932,6 +4932,9 @@ describe("moving a cave that has already been moved", () => {
 
 describe("adding missing caves from an old index", () => {
   const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
+  beforeEach(() => {
+    if (!fs.existsSync(caveFile())) fs.writeFileSync(caveFile(), JSON.stringify([{ id: "FAL0001", county: "AL", name: "Seed Cave", latitude: 29.6, longitude: -82.4 }]));
+  });
   test("adds only caves the database lacks, never changes existing ones, and refuses caves without coordinates", async () => {
     const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
     const before = fs.readFileSync(caveFile(), "utf8");
@@ -4971,6 +4974,36 @@ describe("adding missing caves from an old index", () => {
 
       const again = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source });
       assert.equal(again.body.added.length, 0, "running it again adds nothing");
+    } finally {
+      fs.writeFileSync(caveFile(), before);
+    }
+  });
+
+  test("skips a cave whose name matches one already in that county, unless ticked to add anyway", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const before = fs.readFileSync(caveFile(), "utf8");
+    try {
+      const db = JSON.parse(before);
+      db.push({ id: "FMR0901", county: "MR", name: "Devil's Millhopper", latitude: 29.2, longitude: -82.1, entrances: [{ name: "Air Raid Pit" }] });
+      fs.writeFileSync(caveFile(), JSON.stringify(db));
+      const caves = [
+        { county: "MR", number: 9901, name: "AIRRAID PIT", latitude: 29.21, longitude: -82.11 },
+        { county: "MR", number: 9902, name: "DEVILS MILHOPER", latitude: 29.22, longitude: -82.12 },
+        { county: "MR", number: 9903, name: "Quiet Hollow", alsoKnownAs: ["Devil's Millhopper"], latitude: 29.23, longitude: -82.13 },
+        { county: "MR", number: 9904, name: "Unnamed Cave #158", latitude: 29.24, longitude: -82.14 },
+        { county: "AL", number: 9905, name: "Devil's Millhopper", latitude: 29.6, longitude: -82.3 },
+      ];
+      const preview = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source: "t", preview: true });
+      assert.equal(preview.status, 200);
+      const byRef = Object.fromEntries(preview.body.sameName.map((x) => [x.ref, x.matches[0].how]));
+      assert.deepEqual(byRef, { "FMR 9901": "same name", "FMR 9902": "similar name", "FMR 9903": "same name" });
+      assert.deepEqual(preview.body.added.map((a) => a.id).sort(), ["FAL9905", "FMR9904"], "a different county or a different number in the name isn't a match");
+
+      const run = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source: "t", addAnyway: ["FMR 9902"] });
+      assert.equal(run.status, 200);
+      const ids = JSON.parse(fs.readFileSync(caveFile(), "utf8")).map((c) => c.id);
+      assert.ok(ids.includes("FMR9902"), "ticked to add anyway");
+      assert.ok(!ids.includes("FMR9901") && !ids.includes("FMR9903"));
     } finally {
       fs.writeFileSync(caveFile(), before);
     }

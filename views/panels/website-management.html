@@ -286,7 +286,7 @@
 
     <div class="control-section">
       <h4>Add Missing Caves</h4>
-      <p style="margin-bottom: 10px;">Adds caves from an older survey index (prepared as a cave file, .json) that aren't in the database yet. A cave whose number is already in the database is skipped and left exactly as it is, and a cave without coordinates is never added. "Check File" shows what would be added before anything is saved; a backup is made before adding.</p>
+      <p style="margin-bottom: 10px;">Adds caves from an older survey index (prepared as a cave file, .json) that aren't in the database yet. A cave whose number is already in the database is skipped and left exactly as it is, and so is one with the same or a similar name as a cave already in that county (you can tick those to add anyway). A cave without coordinates is never added. "Check File" shows what would be added before anything is saved; a backup is made before adding.</p>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
         <input type="file" id="cave-import-file" accept=".json,application/json">
         <input type="text" id="cave-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" placeholder="Where these caves came from (noted on each)">

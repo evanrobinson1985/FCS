@@ -7172,7 +7172,10 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
 // that the database doesn't have yet. Only missing caves are added: a cave
 // whose number is already in the database - however it is padded or
 // lettered (FJK41 = FJK0041 = FJK0041a) - is skipped and left exactly as it
-// is. Every cave must have coordinates in Florida; one without is refused.
+// is. So is one whose name (or an "also known as" name) is the same as, or
+// close to, a cave or entrance already in that county, unless the webmaster
+// ticks it to add anyway (addAnyway: its refs). Every cave must have
+// coordinates in Florida; one without is refused.
 // With preview set, nothing is saved: the reply lists what would be added
 // and what is skipped, for the webmaster to check first.
 const IMPORT_TEXT_LIMITS = {
@@ -7235,6 +7238,33 @@ function importedCave(src, id, county, source, username) {
   return cave;
 }
 
+// Names are compared the way a person would: case, spacing and punctuation
+// don't matter ("AIRRAID PIT" = "Air Raid Pit"), common abbreviations are
+// spelled out (SPG = SPRING), and a leading or trailing "The" is dropped.
+const CAVE_NAME_WORDS = { SPG: "SPRING", SPGS: "SPRINGS", SPRG: "SPRING", SPRGS: "SPRINGS", MT: "MOUNT", ST: "SAINT", SH: "SINKHOLE", CN: "CAVERN", CY: "CANYON", HOL: "HOLLOW", NTRL: "NATURAL", BRG: "BRIDGE", RDG: "RIDGE", ENT: "ENTRANCE", NO: "NUMBER", NR: "NUMBER" };
+function caveNameKey(name) {
+  const words = String(name || "").toUpperCase().replace(/&/g, " AND ").replace(/['’`]/g, "").split(/[^A-Z0-9#]+/).filter(Boolean)
+    .map((w) => CAVE_NAME_WORDS[w] || w);
+  if (words[0] === "THE") words.shift();
+  if (words[words.length - 1] === "THE") words.pop();
+  return words.join("");
+}
+function nameSimilarity(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const m = a.length, n = b.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return 1 - prev[n] / Math.max(m, n);
+}
+// Names differing only in a number ("Unnamed Cave #158" / "#159") are
+// different caves, never "similar"
+function digitsOf(key) { return (key.match(/\d+/g) || []).join(","); }
+
 app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"), requireNotReadOnly, largeJson, (req, res) => {
   const { caves: incoming, preview } = req.body || {};
   const source = typeof req.body.source === "string" ? req.body.source.trim().slice(0, 200) : "";
@@ -7248,11 +7278,40 @@ app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"
 
   const caves = loadCaveDatabaseFromDisk();
   const existing = new Map();
+  const namesByCounty = new Map(); // county -> [{ key, cave, label }]
+  const addName = (county, label, cave) => {
+    const key = caveNameKey(label);
+    if (!county || key.length < 3) return;
+    if (!namesByCounty.has(county)) namesByCounty.set(county, []);
+    namesByCounty.get(county).push({ key, cave, label: String(label) });
+  };
   for (const c of caves) {
-    if (c && c.id) existing.set(caveIdNumberKey(caveBaseId(String(c.id))), c);
+    if (!c || !c.id) continue;
+    existing.set(caveIdNumberKey(caveBaseId(String(c.id))), c);
+    const county = resolveCaveStateAndCounty(c).county;
+    addName(county, c.name, c);
+    for (const e of Array.isArray(c.entrances) ? c.entrances : []) if (e && e.name) addName(county, e.name, c);
   }
+  const addAnyway = new Set(Array.isArray(req.body.addAnyway) ? req.body.addAnyway.filter((x) => typeof x === "string").slice(0, 10000) : []);
+  // Existing caves with the same or a similar name in the same county
+  const nameMatches = (county, names) => {
+    const found = new Map();
+    for (const label of names) {
+      const key = caveNameKey(label);
+      if (key.length < 3) continue;
+      for (const known of namesByCounty.get(county) || []) {
+        let how = null;
+        if (known.key === key) how = "same name";
+        else if (key.length >= 6 && known.key.length >= 6 && digitsOf(key) === digitsOf(known.key) && nameSimilarity(key, known.key) >= 0.85) how = "similar name";
+        if (!how) continue;
+        const prev = found.get(known.cave.id);
+        if (!prev || (prev.how !== "same name" && how === "same name")) found.set(known.cave.id, { id: known.cave.id, name: known.cave.name || "", matched: known.label, how });
+      }
+    }
+    return [...found.values()];
+  };
 
-  const result = { added: [], existing: [], invalid: [] };
+  const result = { added: [], existing: [], sameName: [], invalid: [] };
   const toAdd = [];
   for (const src of incoming) {
     if (!isPlainObject(src)) continue;
@@ -7275,7 +7334,14 @@ app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"
       result.invalid.push({ ref, name, reason: "no name or no coordinates in Florida" });
       continue;
     }
+    const aliases = Array.isArray(src.alsoKnownAs) ? src.alsoKnownAs.filter((a) => typeof a === "string").slice(0, 20) : [];
+    const matches = nameMatches(county, [cave.name, ...aliases]);
+    if (matches.length && !addAnyway.has(ref)) {
+      result.sameName.push({ ref, id, name: cave.name, matches });
+      continue;
+    }
     existing.set(caveIdNumberKey(id), cave); // a number listed twice is added once
+    addName(county, cave.name, cave); // and a name listed twice is caught too
     toAdd.push(cave);
     result.added.push({ ref, id, name: cave.name, entrances: cave.entrances.length });
   }
@@ -7287,7 +7353,7 @@ app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"
     console.error("Backup before importing caves failed:", err);
     return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was added." });
   }
-  console.log(`Cave import by ${req.user.username}: ${toAdd.length} added, ${result.existing.length} already in the database, ${result.invalid.length} refused`);
+  console.log(`Cave import by ${req.user.username}: ${toAdd.length} added, ${result.existing.length} already in the database, ${result.sameName.length} with a matching name skipped, ${result.invalid.length} refused`);
   writeCaveDatabase(caves.concat(toAdd), res, { preview: false, source, ...result });
 });
 

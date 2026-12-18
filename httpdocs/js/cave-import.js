@@ -31,18 +31,48 @@
       : `Done: ${r.added.length} cave(s) added. A backup was made first (Backups & Recovery).`, 'font-weight:600;margin:6px 0;'));
     if (r.added.length) out.appendChild(list(r.preview ? 'Would be added' : 'Added', r.added,
       (x) => `${x.id}: ${x.name}${x.entrances ? ` (+${x.entrances} more entrance${x.entrances > 1 ? 's' : ''})` : ''}`, false));
+    if (r.sameName && r.sameName.length) {
+      const d = list(r.preview ? 'A cave with the same or a similar name is already in that county - not added unless ticked' : 'Not added: a cave with the same or a similar name is already in that county', r.sameName, () => '', true);
+      const ul = d.querySelector('ul');
+      ul.textContent = '';
+      r.sameName.forEach((x) => {
+        const li = document.createElement('li');
+        const label = document.createElement('label');
+        if (r.preview) {
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'cave-import-anyway';
+          cb.value = x.ref;
+          cb.addEventListener('change', updateButton);
+          label.appendChild(cb);
+          label.appendChild(document.createTextNode(' Add anyway: '));
+        }
+        const m = x.matches.map((k) => `${k.how}: ${k.id} ${k.name}${k.matched && k.matched !== k.name ? ' (entrance "' + k.matched + '")' : ''}`).join('; ');
+        label.appendChild(document.createTextNode(`${x.ref} ${x.name} — ${m}`));
+        li.appendChild(label);
+        ul.appendChild(li);
+      });
+      out.appendChild(d);
+    }
     if (r.existing.length) out.appendChild(list('Already in the database, skipped', r.existing,
       (x) => `${x.ref} ${x.name} → already ${x.id}${x.existingName ? ' (' + x.existingName + ')' : ''}`, false));
     if (r.invalid.length) out.appendChild(list('Not added', r.invalid, (x) => `${x.ref} ${x.name}: ${x.reason}`, false));
+    lastPreview = r.preview ? r : null;
+    updateButton();
+  }
+  let lastPreview = null;
+  function ticked() { return [...document.querySelectorAll('.cave-import-anyway:checked')].map((cb) => cb.value); }
+  function updateButton() {
     const go = document.getElementById('cave-import-go');
-    go.hidden = !(r.preview && r.added.length);
-    go.textContent = `Add ${r.added.length} cave(s)`;
+    const n = lastPreview ? lastPreview.added.length + ticked().length : 0;
+    go.hidden = !n;
+    go.textContent = `Add ${n} cave(s)`;
   }
   async function send(preview) {
     const res = await fetch('/api/caves/import-missing', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ caves: pending.caves, source: pending.source, preview }),
+      body: JSON.stringify({ caves: pending.caves, source: pending.source, preview, addAnyway: preview ? [] : ticked() }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `The server said ${res.status}.`);
