@@ -29,8 +29,36 @@
     out.appendChild(el('p', r.preview
       ? `Preview: ${r.added.length} cave(s) would be added. Nothing has been saved yet.`
       : `Done: ${r.added.length} cave(s) added. A backup was made first (Backups & Recovery).`, 'font-weight:600;margin:6px 0;'));
-    if (r.added.length) out.appendChild(list(r.preview ? 'Would be added' : 'Added', r.added,
-      (x) => `${x.id}: ${x.name}${x.entrances ? ` (+${x.entrances} more entrance${x.entrances > 1 ? 's' : ''})` : ''}`, false));
+    const describe = (x) => `${x.id}: ${x.name}${x.entrances ? ` (+${x.entrances} more entrance${x.entrances > 1 ? 's' : ''})` : ''}`;
+    if (r.added.length && !r.preview) out.appendChild(list('Added', r.added, describe, false));
+    if (r.added.length && r.preview) {
+      // Each cave can be unticked so it isn't added
+      const d = list('Would be added - untick any cave you don\'t want added', r.added, () => '', true);
+      const ul = d.querySelector('ul');
+      ul.textContent = '';
+      const bar = el('div', null, 'display:flex;gap:6px;margin:6px 0;');
+      const all = el('button', 'Tick all'); all.type = 'button';
+      const none = el('button', 'Untick all'); none.type = 'button';
+      const setAll = (v) => { ul.querySelectorAll('.cave-import-keep').forEach((cb) => { cb.checked = v; }); updateButton(); };
+      all.addEventListener('click', () => setAll(true));
+      none.addEventListener('click', () => setAll(false));
+      bar.append(all, none);
+      d.insertBefore(bar, ul);
+      r.added.forEach((x) => {
+        const li = document.createElement('li');
+        const label = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        cb.className = 'cave-import-keep';
+        cb.value = x.ref;
+        cb.addEventListener('change', updateButton);
+        label.append(cb, document.createTextNode(' ' + describe(x)));
+        li.appendChild(label);
+        ul.appendChild(li);
+      });
+      out.appendChild(d);
+    }
     if (r.sameName && r.sameName.length) {
       const d = list(r.preview ? 'A cave with the same or a similar name is already in that county - not added unless ticked' : 'Not added: a cave with the same or a similar name is already in that county', r.sameName, () => '', true);
       const ul = d.querySelector('ul');
@@ -54,6 +82,7 @@
       });
       out.appendChild(d);
     }
+    if (r.notChosen && r.notChosen.length) out.appendChild(list('Not added: unticked', r.notChosen, (x) => `${x.ref} ${x.name}`, false));
     if (r.existing.length) out.appendChild(list('Already in the database, skipped', r.existing,
       (x) => `${x.ref} ${x.name} → already ${x.id}${x.existingName ? ' (' + x.existingName + ')' : ''}`, false));
     if (r.invalid.length) out.appendChild(list('Not added', r.invalid, (x) => `${x.ref} ${x.name}: ${x.reason}`, false));
@@ -62,9 +91,14 @@
   }
   let lastPreview = null;
   function ticked() { return [...document.querySelectorAll('.cave-import-anyway:checked')].map((cb) => cb.value); }
+  function excluded() { return new Set([...document.querySelectorAll('.cave-import-keep:not(:checked)')].map((cb) => cb.value)); }
+  function chosen() {
+    const out = excluded();
+    return (lastPreview ? lastPreview.added.map((x) => x.ref).filter((r) => !out.has(r)) : []).concat(ticked());
+  }
   function updateButton() {
     const go = document.getElementById('cave-import-go');
-    const n = lastPreview ? lastPreview.added.length + ticked().length : 0;
+    const n = lastPreview ? lastPreview.added.length - excluded().size + ticked().length : 0;
     go.hidden = !n;
     go.textContent = `Add ${n} cave(s)`;
   }
@@ -72,7 +106,10 @@
     const res = await fetch('/api/caves/import-missing', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ caves: pending.caves, source: pending.source, preview, addAnyway: preview ? [] : ticked() }),
+      // Only the caves left ticked (and any ticked to add anyway) are added
+      body: JSON.stringify(preview
+        ? { caves: pending.caves, source: pending.source, preview: true }
+        : { caves: pending.caves, source: pending.source, addAnyway: ticked(), only: chosen() }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `The server said ${res.status}.`);

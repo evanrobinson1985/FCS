@@ -7174,7 +7174,9 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
 // lettered (FJK41 = FJK0041 = FJK0041a) - is skipped and left exactly as it
 // is. So is one whose name (or an "also known as" name) is the same as, or
 // close to, a cave or entrance already in that county, unless the webmaster
-// ticks it to add anyway (addAnyway: its refs). Every cave must have
+// ticks it to add anyway (addAnyway: its refs). Once the webmaster has
+// picked from the preview, "only" lists the caves they chose, and nothing
+// else in the file is added. Every cave must have
 // coordinates in Florida; one without is refused.
 // With preview set, nothing is saved: the reply lists what would be added
 // and what is skipped, for the webmaster to check first.
@@ -7292,6 +7294,8 @@ app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"
     addName(county, c.name, c);
     for (const e of Array.isArray(c.entrances) ? c.entrances : []) if (e && e.name) addName(county, e.name, c);
   }
+  // When the webmaster has picked caves in the preview, only those are added
+  const only = Array.isArray(req.body.only) ? new Set(req.body.only.filter((x) => typeof x === "string").slice(0, 10000)) : null;
   const addAnyway = new Set(Array.isArray(req.body.addAnyway) ? req.body.addAnyway.filter((x) => typeof x === "string").slice(0, 10000) : []);
   // Existing caves with the same or a similar name in the same county
   const nameMatches = (county, names) => {
@@ -7311,7 +7315,7 @@ app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"
     return [...found.values()];
   };
 
-  const result = { added: [], existing: [], sameName: [], invalid: [] };
+  const result = { added: [], existing: [], sameName: [], invalid: [], notChosen: [] };
   const toAdd = [];
   for (const src of incoming) {
     if (!isPlainObject(src)) continue;
@@ -7324,6 +7328,10 @@ app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"
       continue;
     }
     const id = `${prefix}${county}${String(number).padStart(4, "0")}`;
+    if (only && !only.has(ref)) {
+      result.notChosen.push({ ref, name });
+      continue;
+    }
     const have = existing.get(caveIdNumberKey(id));
     if (have) {
       result.existing.push({ ref, name, id: have.id, existingName: have.name || "" });

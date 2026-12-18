@@ -5009,6 +5009,29 @@ describe("adding missing caves from an old index", () => {
     }
   });
 
+  test("adds only the caves the webmaster kept ticked", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const before = fs.readFileSync(caveFile(), "utf8");
+    try {
+      const caves = [
+        { county: "LV", number: 9801, name: "Keep Me Cave", latitude: 29.3, longitude: -82.6 },
+        { county: "LV", number: 9802, name: "Drop Me Cave", latitude: 29.31, longitude: -82.61 },
+        { county: "LV", number: 9803, name: "Drop Me Cave", latitude: 29.32, longitude: -82.62 },
+      ];
+      const preview = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source: "t", preview: true });
+      assert.deepEqual(preview.body.added.map((a) => a.ref), ["FLV 9801", "FLV 9802"]);
+      assert.deepEqual(preview.body.sameName.map((a) => a.ref), ["FLV 9803"]);
+      // FLV 9802 unticked: its same-named twin must not slip in in its place
+      const run = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source: "t", only: ["FLV 9801"], addAnyway: [] });
+      assert.equal(run.status, 200);
+      assert.deepEqual(run.body.added.map((a) => a.ref), ["FLV 9801"]);
+      const ids = JSON.parse(fs.readFileSync(caveFile(), "utf8")).map((c) => c.id);
+      assert.ok(ids.includes("FLV9801") && !ids.includes("FLV9802") && !ids.includes("FLV9803"));
+    } finally {
+      fs.writeFileSync(caveFile(), before);
+    }
+  });
+
   test("only a webmaster can add caves this way", async () => {
     const res = await request(app).post("/api/caves/import-missing").set({ Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` })
       .send({ caves: [{ county: "CI", number: 98768, name: "x", latitude: 28.7, longitude: -82.4 }], source: "s" });
