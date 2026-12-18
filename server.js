@@ -3067,6 +3067,9 @@ app.runDuesReminders = runDuesReminders; // for the test suite
 // objects, since the public API doesn't offer a way to create a cave with
 // a specific (suffixed) ID.
 app.caveBaseId = caveBaseId;
+// for the test suite - the live cave list, so a test can add caves with
+// specific (e.g. lettered) IDs for the narrative import to match against
+app.caveDatabaseForTests = () => caveDatabase;
 app.countDistinctCaves = countDistinctCaves;
 app.countTotalEntrances = countTotalEntrances;
 app.resolveCaveStateAndCounty = resolveCaveStateAndCounty;
@@ -7063,6 +7066,103 @@ app.post("/save-narrative", authenticateToken, requireNotReadOnly, narrativeLimi
     console.log(`Narrative saved for cave ${id} by ${user}`);
     res.json({ success: true, message: "Narrative saved successfully" });
   });
+});
+
+// ---- Importing an old narrative file ---------------------------------------
+// A webmaster can bring in narratives written before this site existed (e.g.
+// the survey's Word "Narrative File"): the page reads the file and sends one
+// entry per cave, each named the way the file names it ("FJK 224"). Each is
+// matched to its cave whatever the zero-padding ("FJK 224" = FJK224 =
+// FJK0224), added as a narrative, and marked with where it came from, so
+// importing the same file again adds nothing twice. With preview set, nothing
+// is saved: the reply says which entries match a cave, which are already in,
+// and which match no cave, for the webmaster to check first. A number shared
+// by lettered records (FJK0227a, FJK0227b) needs the webmaster to pick one:
+// the entry then comes back with that cave's id.
+function caveRefKey(ref) {
+  const m = /^\s*([A-Za-z]{2,4})[\s_-]*0*(\d{1,6})[a-z]?\s*$/.exec(String(ref || ""));
+  return m ? `${m[1].toUpperCase()}${m[2]}` : null;
+}
+
+function importedNarrativeHtml(text, source) {
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const paras = String(text).split(/\n+/).map((t) => t.trim()).filter(Boolean);
+  const body = paras.map((t) => `<p>${esc(t)}</p>`).join("");
+  return body + (source ? `<p><em>Source: ${esc(source)}</em></p>` : "");
+}
+
+app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), requireNotReadOnly, largeJson, (req, res) => {
+  const { entries, preview } = req.body || {};
+  const source = typeof req.body.source === "string" ? req.body.source.trim().slice(0, 200) : "";
+  if (!Array.isArray(entries) || !entries.length || entries.length > 5000) {
+    return res.status(400).json({ error: "No narratives to import." });
+  }
+  if (!source) return res.status(400).json({ error: "Say where these narratives came from." });
+
+  const byKey = new Map(); // "FJK227" -> every cave record with that number
+  for (const cave of caveDatabase) {
+    const key = cave && isSafeRecordId(cave.id) && caveRefKey(cave.id);
+    if (!key) continue;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(cave);
+  }
+
+  const result = { matched: [], already: [], unmatched: [], choose: [], empty: [] };
+  const toWrite = new Map(); // cave id -> narratives list
+  const timestamp = new Date().toISOString();
+  for (const entry of entries) {
+    const ref = entry && typeof entry.ref === "string" ? entry.ref.trim().slice(0, 40) : "";
+    const text = entry && typeof entry.text === "string" ? entry.text.trim().slice(0, 50000) : "";
+    if (!text) { result.empty.push(ref); continue; }
+    const candidates = byKey.get(caveRefKey(ref)) || [];
+    if (!candidates.length) { result.unmatched.push({ ref, preview: text.slice(0, 120) }); continue; }
+    let cave = candidates.length === 1 ? candidates[0] : null;
+    if (typeof entry.id === "string") cave = candidates.find((c) => c.id === entry.id) || null;
+    if (!cave) {
+      result.choose.push({ ref, preview: text.slice(0, 120), candidates: candidates.map((c) => ({ id: c.id, name: c.name || "" })) });
+      continue;
+    }
+
+    const importKey = crypto.createHash("sha256").update(source + "\n" + text).digest("hex").slice(0, 32);
+    let list = toWrite.get(cave.id);
+    if (!list) {
+      list = [];
+      const filePath = path.join(NARRATIVE_DIR, `${cave.id}.json`);
+      try {
+        const data = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        list = Array.isArray(data) ? data : data && data.user ? [data] : [];
+      } catch { list = []; }
+      toWrite.set(cave.id, list);
+    }
+    if (list.some((n) => n && n.importKey === importKey)) { result.already.push({ ref, id: cave.id, name: cave.name || "" }); continue; }
+    list.push({
+      id: cave.id,
+      name: String(cave.name || "").slice(0, 200),
+      html: sanitizeHtml(importedNarrativeHtml(text, source), NARRATIVE_SANITIZE_OPTIONS),
+      user: req.user.username,
+      images: [],
+      timestamp,
+      importedFrom: source,
+      importKey,
+    });
+    list.changed = true;
+    result.matched.push({ ref, id: cave.id, name: cave.name || "" });
+  }
+
+  if (!preview) {
+    for (const [id, list] of toWrite) {
+      if (!list.changed) continue;
+      try {
+        // (JSON.stringify leaves out the array's "changed" marker)
+        writeFileAtomicSync(path.join(NARRATIVE_DIR, `${id}.json`), JSON.stringify(list, null, 2));
+      } catch (err) {
+        console.error(`Narrative import: could not save ${id}:`, err.message);
+        return res.status(500).json({ error: `Could not save the narratives for ${id}. Those before it were saved; importing again finishes the rest.` });
+      }
+    }
+    console.log(`Narrative import by ${req.user.username}: ${result.matched.length} added, ${result.already.length} already in, ${result.unmatched.length} unmatched`);
+  }
+  res.json({ preview: !!preview, source, ...result });
 });
 
 // Delete a specific narrative

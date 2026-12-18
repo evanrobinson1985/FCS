@@ -285,6 +285,18 @@
     </div>
 
     <div class="control-section">
+      <h4>Import Narratives</h4>
+      <p style="margin-bottom: 10px;">Adds narratives from an older file (such as the survey's Word "Narrative File") to each cave's Narratives section. Save the file as plain text first (in Word: File &gt; Save As &gt; "Plain Text (*.txt)"). Each cave's entry must start with its number, like <code>FJK 224 - ...</code>; lines that don't continue the entry above. "Check File" shows which caves each entry matches before anything is saved, and importing the same file again won't add anything twice.</p>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <input type="file" id="narrative-import-file" accept=".txt,text/plain">
+        <input type="text" id="narrative-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" value="Florida Cave Survey Narrative File (compiled 2004, last updated 2022)" title="Shown under each imported narrative">
+        <button type="button" class="btn-success" onclick="previewNarrativeImport()">Check File</button>
+        <button type="button" class="btn-primary" id="narrative-import-go" onclick="runNarrativeImport()" hidden>Import</button>
+      </div>
+      <div id="narrative-import-result" style="margin-top: 8px;"></div>
+    </div>
+
+    <div class="control-section">
       <h4>Storage Path Diagnostics</h4>
       <p style="margin-bottom: 10px;">Shows exactly where the running server is reading/writing its data on disk right now - useful if something uploaded through Plesk's File Manager (narratives, cave maps, etc.) isn't showing up on the site, since that usually means a mismatch between where files were placed and where this app is actually looking. Shows folder paths and file names only, never file contents.</p>
       <button type="button" class="btn-success" onclick="loadStoragePathDiagnostics()">Check Storage Paths</button>

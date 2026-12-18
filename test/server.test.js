@@ -2060,6 +2060,63 @@ describe("path traversal protection", () => {
   });
 });
 
+describe("narrative import", () => {
+  const extra = [
+    { id: "FJK0224", name: "Import Test Cave" },
+    { id: "FJK0227a", name: "Import Blue Spring" },
+    { id: "FJK0227b", name: "Import Source" },
+  ];
+  test("matches entries to caves, flags shared numbers, skips unknown ones and never imports twice", async () => {
+    const caves = app.caveDatabaseForTests();
+    caves.push(...extra);
+    try {
+      const token = await login("webmaster1", WEBMASTER_PASSWORD);
+      const entries = [
+        { ref: "FJK 224", text: "First line <b>not html</b>\nSecond paragraph" },
+        { ref: "FJK 227", text: "Spring narrative" },
+        { ref: "FZZ 9999", text: "No such cave" },
+        { ref: "FJK 1464", text: "" },
+      ];
+      const source = "Test Narrative File";
+      const preview = await request(app).post("/api/narratives/import").set("Authorization", `Bearer ${token}`).send({ entries, source, preview: true });
+      assert.equal(preview.status, 200);
+      assert.deepEqual(preview.body.matched.map((m) => m.id), ["FJK0224"]);
+      assert.deepEqual(preview.body.choose[0].candidates.map((c) => c.id), ["FJK0227a", "FJK0227b"]);
+      assert.deepEqual(preview.body.unmatched.map((u) => u.ref), ["FZZ 9999"]);
+      assert.deepEqual(preview.body.empty, ["FJK 1464"]);
+      let list = await request(app).get("/get-narrative?id=FJK0224").set("Authorization", `Bearer ${token}`);
+      assert.equal(list.body.length, 0, "a preview saves nothing");
+
+      entries[1].id = "FJK0227a";
+      const run = await request(app).post("/api/narratives/import").set("Authorization", `Bearer ${token}`).send({ entries, source });
+      assert.equal(run.status, 200);
+      assert.deepEqual(run.body.matched.map((m) => m.id), ["FJK0224", "FJK0227a"]);
+      list = await request(app).get("/get-narrative?id=FJK0224").set("Authorization", `Bearer ${token}`);
+      assert.equal(list.body.length, 1);
+      assert.match(list.body[0].html, /<p>First line &lt;b&gt;not html&lt;\/b&gt;<\/p><p>Second paragraph<\/p>/);
+      assert.match(list.body[0].html, /Source: Test Narrative File/);
+      assert.equal(list.body[0].user, "webmaster1");
+      assert.equal((await request(app).get("/get-narrative?id=FJK0227b").set("Authorization", `Bearer ${token}`)).body.length, 0);
+
+      const again = await request(app).post("/api/narratives/import").set("Authorization", `Bearer ${token}`).send({ entries, source });
+      assert.equal(again.body.matched.length, 0);
+      assert.equal(again.body.already.length, 2);
+      list = await request(app).get("/get-narrative?id=FJK0224").set("Authorization", `Bearer ${token}`);
+      assert.equal(list.body.length, 1, "importing the same file again adds nothing");
+    } finally {
+      const live = app.caveDatabaseForTests();
+      for (const c of extra) { const i = live.indexOf(c); if (i !== -1) live.splice(i, 1); }
+    }
+  });
+
+  test("only a webmaster can import", async () => {
+    const token = await login("member1", MEMBER_PASSWORD);
+    const res = await request(app).post("/api/narratives/import").set("Authorization", `Bearer ${token}`)
+      .send({ entries: [{ ref: "FJK 224", text: "x" }], source: "s" });
+    assert.equal(res.status, 403);
+  });
+});
+
 describe("narrative content", () => {
   test("strips <script> and event-handler attributes from saved narrative HTML", async () => {
     const token = await login("webmaster1", WEBMASTER_PASSWORD);
