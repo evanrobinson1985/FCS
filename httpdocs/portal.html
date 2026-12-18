@@ -3203,13 +3203,28 @@
       // Clear and reload map markers
       loadCavesToMap();
       
-      // Zoom to the specific cave
-      map.setView([lat, lng], 16);
+      // Zoom to the specific cave, with its marker in the middle of the
+      // map (the map was hidden until now, so it measures itself first)
+      map.invalidateSize();
+      map.setView([lat, lng], 16, { animate: false });
       
-      // Find and open the popup for this cave
+      // Find and open the popup for this cave - without moving the map to
+      // fit it, so the cave stays centred even if the card runs off the edge
       cavesLayer.eachLayer(function(layer) {
-        if (layer.caveId === caveId && layer.getPopup()) layer.openPopup();
+        if (layer.caveId !== caveId || !layer.getPopup()) return;
+        const popup = layer.getPopup();
+        const autoPan = popup.options.autoPan;
+        popup.options.autoPan = false;
+        layer.openPopup();
+        popup.options.autoPan = autoPan;
       });
+      // (and again once the map tab has finished showing), with the map
+      // itself scrolled into view - it's below the map tools on the page
+      setTimeout(() => {
+        map.invalidateSize();
+        map.panTo([lat, lng], { animate: false });
+        map.getContainer().scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
     }
     
     // Show all caves from a specific submission on the map
