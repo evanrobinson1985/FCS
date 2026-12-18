@@ -109,7 +109,11 @@ function createFileServer(options = {}) {
   // Scans a finished upload and checks its content matches its name. Returns
   // null if it may be stored, or [status, message] to refuse it. A refused
   // file is deleted.
-  async function vet(file, area, rel, check) {
+  // Viruses found lately, for the website's Security Alerts (it asks for
+  // them with GET /api/virus-finds). Kept in memory: the website asks every
+  // few minutes, and each find is in this server's log as well.
+  const virusFinds = [];
+  async function vet(file, area, rel, check, who = {}) {
     let head;
     try { head = await readHead(file); } catch { head = Buffer.alloc(0); }
     if (!contentMatchesName(check, rel, head)) {
@@ -124,6 +128,8 @@ function createFileServer(options = {}) {
     await fsp.unlink(file).catch(() => {});
     if (result.virus) {
       log(`VIRUS FOUND in upload ${area}/${rel}: ${result.virus} - deleted`);
+      virusFinds.push({ id: crypto.randomBytes(6).toString("hex"), at: Date.now(), area, file: path.basename(rel), virus: String(result.virus).slice(0, 200), userId: who.userId || null, ip: who.ip || null });
+      if (virusFinds.length > 200) virusFinds.splice(0, virusFinds.length - 200);
       return [422, `The virus scanner found ${result.virus} in this file, so it was deleted and not stored.`];
     }
     log(`virus scan failed for ${area}/${rel}: ${result.error}`);
@@ -408,6 +414,9 @@ function createFileServer(options = {}) {
       // is answered now and asks (GET) until it's finished.
       finishing = true;
       send(res, 202, { received: t.size, done: false, scanning: true }, cors);
+      // (behind the Cloudflare Tunnel the sender's address is in this header;
+      // only used to describe a virus find, never to allow anything)
+      t.ip = String(req.headers["cf-connecting-ip"] || req.socket.remoteAddress || "").slice(0, 60);
       finishUpload(t, part, full, resultFile).finally(() => uploading.delete(t.id));
     } finally {
       if (!finishing) uploading.delete(t.id);
@@ -417,7 +426,7 @@ function createFileServer(options = {}) {
   async function finishUpload(t, part, full, resultFile) {
     const record = (result) => fsp.writeFile(resultFile, JSON.stringify(result)).catch(() => {});
     try {
-      const refused = await vet(part, t.area, t.rel, t.check);
+      const refused = await vet(part, t.area, t.rel, t.check, { userId: t.u, ip: t.ip });
       if (refused) return record({ status: refused[0], error: refused[1] });
       await fsp.mkdir(path.dirname(full), { recursive: true });
       try {
@@ -454,6 +463,10 @@ function createFileServer(options = {}) {
     }
     if (op === "/api/usage" && req.method === "GET") {
       return send(res, 200, { pictures: await usage("pictures"), maps: await usage("maps") });
+    }
+    if (op === "/api/virus-finds" && req.method === "GET") {
+      const since = Number(url.searchParams.get("since")) || 0;
+      return send(res, 200, virusFinds.filter((f) => f.at > since));
     }
     if (!signing.isArea(area)) { req.resume(); return send(res, 400, { error: "Unknown area." }); }
     if (op === "/api/list" && req.method === "GET") {

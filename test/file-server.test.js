@@ -262,6 +262,14 @@ describe("the website with its files on the file server", () => {
     const name = JSON.parse(Buffer.from(r.start.body.ticket.split(".")[0], "base64url")).rel;
     assert.ok(!fs.existsSync(path.join(HOME.pictures, name)));
     assert.equal((await request(app).post("/api/uploads/finish").set(member).send({ ticket: r.start.body.ticket })).status, 409, "and can't be recorded");
+    // ...and it shows in the website's Security Alerts, naming who sent it
+    assert.ok((await app.locals.checkFileServerVirusFinds()) >= 1);
+    const alerts = (await request(app).get("/api/security-alerts").set(wm)).body;
+    const ev = alerts.groups.flatMap((g) => g.events).find((e) => e.categories.includes("virus"));
+    assert.ok(ev, "a virus event is listed");
+    assert.match(ev.samples[0].sample, /Eicar-Test-Signature in .+ from "caver"/);
+    assert.equal(ev.severity, "high");
+    assert.equal(await app.locals.checkFileServerVirusFinds(), 0, "and isn't listed twice");
   });
 
   test("a file must really be what its name says", async () => {

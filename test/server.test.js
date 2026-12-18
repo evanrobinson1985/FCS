@@ -4470,6 +4470,71 @@ describe("Donate button switch", () => {
   });
 });
 
+describe("more things Security Alerts watches for", () => {
+  let wm;
+  const groupFor = async (ip) => (await request(app).get("/api/security-alerts").set(wm)).body.groups.find((g) => g.ip === ip);
+  async function capturing(action) {
+    const originalLog = console.log;
+    const lines = [];
+    console.log = (...args) => { lines.push(args.join(" ")); originalLog(...args); };
+    try { return { result: await action(), lines }; } finally { console.log = originalLog; }
+  }
+  const signIn = (username, password, ip) => request(app).post("/api/login").set("X-Forwarded-For", ip).send({ username, password });
+  before(async () => {
+    wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    await seedUser({ username: "codeguess", password: "CodeGuessPass123!", role: "member", extra: { twoFactorEnabled: true } });
+    await seedUser({ username: "wmtravel", password: "WmTravelPass123!", role: "webmaster" });
+    await seedUser({ username: "bulkfan", password: "BulkFanPass123!", role: "member" });
+  });
+
+  test("wrong two-factor codes after the right password are logged, and emailed from the third", async () => {
+    const ip = "198.51.100.21";
+    const { result: res } = await capturing(() => signIn("codeguess", "CodeGuessPass123!", ip));
+    assert.equal(res.body.twoFactorRequired, true);
+    const tries = [];
+    for (let i = 0; i < 3; i++) {
+      tries.push(await capturing(() => request(app).post("/api/verify-2fa").set("X-Forwarded-For", ip).send({ twoFactorToken: res.body.twoFactorToken, code: "000000" })));
+    }
+    tries.forEach((t) => assert.equal(t.result.status, 401));
+    const emailed = (t) => t.lines.some((l) => /Security alert: Wrong two-factor code/.test(l));
+    assert.ok(!emailed(tries[0]) && !emailed(tries[1]), "one or two typos aren't emailed");
+    assert.ok(emailed(tries[2]), "the third wrong code is");
+    const g = await groupFor(ip);
+    assert.equal(g.categories.twofactor, 3);
+    assert.equal(g.severity, "high");
+    assert.match(g.events[0].samples[0].sample, /"codeguess"/);
+  });
+
+  test("a webmaster signing in from a new network is logged and emailed; the same network isn't", async () => {
+    const first = await signIn("wmtravel", "WmTravelPass123!", "198.51.100.30");
+    assert.equal(first.status, 200);
+    assert.ok(!(await groupFor("198.51.100.30")), "a first sign-in has nothing to compare with");
+    await signIn("wmtravel", "WmTravelPass123!", "198.51.7.31");
+    assert.ok(!(await groupFor("198.51.7.31")), "a new address on the same network isn't flagged");
+    const { lines } = await capturing(() => signIn("wmtravel", "WmTravelPass123!", "192.0.2.40"));
+    const g = await groupFor("192.0.2.40");
+    assert.ok(g && g.categories.newplace, "a new network is");
+    assert.equal(g.severity, "medium");
+    assert.ok(lines.some((l) => /Security alert: Staff sign-in from a new place/.test(l)), "and a webmaster's is emailed");
+    await signIn("wmtravel", "wrong-password-here", "192.0.2.77");
+    const wrong = await groupFor("192.0.2.77");
+    assert.ok(!wrong || !wrong.categories.newplace, "only a sign-in with the right password counts");
+  });
+
+  test("many cave data exports in an hour are logged once at 5, without restricting the account", async () => {
+    const h = { Authorization: `Bearer ${await login("bulkfan", "BulkFanPass123!")}`, "X-Forwarded-For": "198.51.100.50" };
+    await request(app).post("/api/exports").set(h).send({ kind: "profile", caves: 1, caveId: "FAL0001" });
+    for (let i = 0; i < 4; i++) assert.equal((await request(app).post("/api/exports").set(h).send({ kind: "csv", caves: 100 })).status, 200);
+    assert.ok(!(await groupFor("198.51.100.50")), "four exports (and a single cave's profile) are fine");
+    await request(app).post("/api/exports").set(h).send({ kind: "gpx", caves: 100 });
+    await request(app).post("/api/exports").set(h).send({ kind: "excel", caves: 100 });
+    const g = await groupFor("198.51.100.50");
+    assert.equal(g.categories.bulkdownload, 1);
+    assert.match(g.events[0].samples[0].sample, /"bulkfan".*5 times/);
+    assert.equal((await request(app).get("/api/cave-database").set(h)).status, 200, "the account isn't restricted for it");
+  });
+});
+
 describe("attack detection and Security Alerts", () => {
   let wm;
   const alerts = async () => (await request(app).get("/api/security-alerts").set(wm)).body;

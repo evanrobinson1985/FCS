@@ -954,7 +954,7 @@ function loadSecurityEvents() {
   try {
     if (fs.existsSync(SECURITY_EVENTS_FILE)) {
       const data = JSON.parse(fs.readFileSync(SECURITY_EVENTS_FILE, "utf8"));
-      if (data && Array.isArray(data.events)) return { events: data.events, reviewedAt: data.reviewedAt || null };
+      if (data && Array.isArray(data.events)) return { events: data.events, reviewedAt: data.reviewedAt || null, virusFindsSeenUntil: Number(data.virusFindsSeenUntil) || 0 };
     }
   } catch (err) {
     console.error("Error loading security events:", err);
@@ -1018,7 +1018,11 @@ const eventsPerIp = new Map(); // ip -> { hour, count, dropped }
 const lastSecurityEmail = new Map(); // ip -> time
 let securityEmailWindow = { hour: 0, count: 0 };
 
-function recordSecurityEvent(req, findings, extraDetail) {
+// opts.urgent: true - always worth an email (still at most one per address
+// every 6 hours); false - never emailed; left out - decided by who sent it
+// and how serious it is (securityEventIsUrgent). opts.noSuspicion: don't count it towards restricting the account
+// (for events about an account rather than attacks sent from it)
+function recordSecurityEvent(req, findings, extraDetail, opts = {}) {
   if (!findings.length) return;
   const hour = Math.floor(Date.now() / 3600000);
   const ip = req.ip || "unknown";
@@ -1046,13 +1050,14 @@ function recordSecurityEvent(req, findings, extraDetail) {
     attribution: attributeRequest(req),
   };
   if (extraDetail) event.detail = String(extraDetail).slice(0, 200);
+  if (typeof opts.urgent === "boolean") event.urgent = opts.urgent;
   securityLog.events.push(event);
   if (securityLog.events.length > MAX_SECURITY_EVENTS) securityLog.events.splice(0, securityLog.events.length - MAX_SECURITY_EVENTS);
   saveSecurityLogSoon();
   console.warn(`Security event from ${ip} (${event.attribution.type}${event.attribution.username ? " " + event.attribution.username : ""}): ${categories.join(", ")} - ${event.method} ${event.url}`);
 
   // A member's own login sending attacks counts towards restricting it
-  if (event.attribution.type === "member" && event.severity !== "low") noteSuspicious(req, 5, "input");
+  if (event.attribution.type === "member" && event.severity !== "low" && !opts.noSuspicion) noteSuspicious(req, 5, "input");
   maybeEmailSecurityEvent(event, r.count);
 }
 
@@ -1073,6 +1078,7 @@ function describeAttribution(a) {
 // sustained attack.
 const SUSTAINED_ATTACK_PER_HOUR = 10;
 function securityEventIsUrgent(event, eventsFromIpThisHour) {
+  if (typeof event.urgent === "boolean") return event.urgent;           // see recordSecurityEvent's opts.urgent
   const who = event.attribution.type;
   if (who === "forged") return true;                                    // someone holds a tampered login token
   if (who === "member") return event.severity !== "low";                // attacks from a member's own login
@@ -1094,7 +1100,7 @@ function maybeEmailSecurityEvent(event, eventsFromIpThisHour) {
 
   const labels = event.categories.map((c) => attackDetect.CATEGORY_LABELS[c] || c).join(", ");
   const text =
-    `The website detected a possible attack.\n\n` +
+    `The website detected ${event.urgent ? "something that needs a look" : "a possible attack"}.\n\n` +
     `What: ${labels} (severity: ${event.severity})\n` +
     `Who: ${untrusted(describeAttribution(event.attribution), 400)}\n` +
     `IP address: ${untrusted(event.ip, 60)}\n` +
@@ -1104,7 +1110,7 @@ function maybeEmailSecurityEvent(event, eventsFromIpThisHour) {
     (event.samples.length ? `Matched: ${event.samples.map((s) => untrusted(`${s.field ? s.field + ": " : ""}${s.sample}`, 160)).join(" | ")}\n` : "") +
     (event.detail ? `Detail: ${untrusted(event.detail, 300)}\n` : "") +
     `Browser/tool: ${untrusted(event.userAgent || "(none given)", 200)}\n\n` +
-    `You're only emailed about serious attacks: forged logins, attacks from a member's login or address, and sustained attacks (${SUSTAINED_ATTACK_PER_HOUR}+ an hour from one address). Everything else is listed in Website Management > Security Alerts. You'll get at most one email per address every 6 hours.`;
+    `You're only emailed about serious events: forged logins, repeated wrong two-factor codes, viruses in uploads, webmaster sign-ins from a new place, attacks from a member's login or address, and sustained attacks (${SUSTAINED_ATTACK_PER_HOUR}+ an hour from one address). Everything else is listed in Website Management > Security Alerts. You'll get at most one email per address every 6 hours.`;
   sendAdminNotification(getNotificationRecipients(["webmaster"]), `Florida Cave and Karst Survey - Security alert: ${labels}`, text)
     .catch((err) => console.error("Failed to send security alert:", err));
 }
@@ -3446,6 +3452,29 @@ function endActiveSession(username, reason = "logged out") {
 // webmaster/admin/Treasurer "so-and-so just logged in" rather than just a
 // raw count. user is the full user record, so the event can carry a
 // display name.
+// A staff account (webmaster or admin) signing in with the right password
+// from a network it has never signed in from: how a stolen password usually
+// shows up. Addresses are compared by network (the first two parts of an
+// IPv4 address, the first three groups of an IPv6 one), so a home or phone
+// connection getting a new address from the same provider isn't flagged.
+// Webmaster ones are emailed.
+function addressNetwork(ip) {
+  const a = String(ip || "").replace(/^::ffff:/, "");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) return a.split(".").slice(0, 2).join(".");
+  if (a.includes(":")) return a.toLowerCase().split(":").slice(0, 3).join(":");
+  return a;
+}
+function noteStaffSignInPlace(req, user, ip) {
+  if (user.role !== "webmaster" && user.role !== "admin") return;
+  const known = Array.isArray(user.loginIPs) ? user.loginIPs : [];
+  if (!known.length || !ip || ip === "unknown") return; // first sign-in: nothing to compare with
+  const net = addressNetwork(ip);
+  if (known.some((k) => addressNetwork(k) === net)) return;
+  recordSecurityEvent(req, [{ category: "newplace", field: "account", sample: `"${user.username}" (${user.role}) signed in from a network it hasn't used before` }],
+    "If this wasn't them, change the password and sign out all sessions",
+    { urgent: user.role === "webmaster", noSuspicion: true });
+}
+
 function recordLogin(user) {
   ipOwners.at = 0; // a new login address: refresh who has used which address (Security Alerts)
   closeSession(user.username, "logged in again");
@@ -3808,6 +3837,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
 
     // Track login IP
     const clientIP = req.ip || req.connection.remoteAddress || "unknown";
+    noteStaffSignInPlace(req, user, clientIP);
     // Kept in order of most recent use (this login's address moves to the
     // end), and capped so it can't grow forever - phones on mobile data get
     // a new IPv6 address often.
@@ -3929,6 +3959,11 @@ app.post("/api/verify-2fa", authLimiter, express.json(), async (req, res) => {
       noteTwoFactorFailure(user);
       user.twoFactorAttempts = (user.twoFactorAttempts || 0) + 1;
       saveUsers(users, { backup: false });
+      // Whoever this is got the password right. One typo is normal; three
+      // wrong codes in a row looks like someone guessing, so that's emailed.
+      recordSecurityEvent(req, [{ category: "twofactor", field: "account", sample: `"${user.username}" (${user.role}), wrong code ${user.twoFactorAttempts} of ${MAX_2FA_ATTEMPTS}` }],
+        user.twoFactorAttempts >= 3 ? "Repeated wrong codes: this member's password may be known to someone else; they should change it" : undefined,
+        { urgent: user.twoFactorAttempts >= 3, noSuspicion: true });
       return res.status(401).json({ error: "Incorrect verification code." });
     }
 
@@ -4654,6 +4689,22 @@ function trimDownloadLog() {
     return true;
   });
 }
+// One account taking copies of the cave data (exports and backups) many
+// times within an hour. (The cave database the map loads on every visit
+// isn't counted: that's every page load.)
+const BULK_DOWNLOADS_PER_HOUR = 5;
+function isCaveDataDownload(r) {
+  return r.kind === "backup" || (/^export-/.test(String(r.kind || "")) && !r.caveId); // (one cave's profile isn't counted)
+}
+function noteBulkDownloads(req, record) {
+  if (!record.username || !isCaveDataDownload(record)) return;
+  const since = Date.now() - 3600 * 1000;
+  const n = downloadLog.filter((r) => r.username === record.username && isCaveDataDownload(r) && Date.parse(r.at) >= since).length;
+  if (n !== BULK_DOWNLOADS_PER_HOUR && n !== BULK_DOWNLOADS_PER_HOUR * 3) return; // once at 5, again at 15
+  recordSecurityEvent(req, [{ category: "bulkdownload", field: "account", sample: `"${record.username}" (${record.role}) downloaded cave data ${n} times in the last hour` }],
+    "See Download Log for what was taken", { urgent: false, noSuspicion: true });
+}
+
 function logDownload(req, entry) {
   const record = {
     at: new Date().toISOString(),
@@ -4665,6 +4716,7 @@ function logDownload(req, entry) {
   };
   downloadLog.push(record);
   trimDownloadLog();
+  noteBulkDownloads(req, record);
   try { writeFileAtomicSync(DOWNLOAD_LOG_FILE, JSON.stringify(downloadLog)); } catch (err) { console.error("Could not save the download log:", err.message); }
   return record;
 }
@@ -6325,6 +6377,30 @@ try {
   console.error(`FATAL: ${err.message}`);
   process.exit(1);
 }
+// Viruses the file server found in members' uploads go into Security
+// Alerts too. It's asked every few minutes; what has been seen is remembered
+// in the security log, so nothing is recorded twice after a restart.
+async function checkFileServerVirusFinds() {
+  if (!fileStore.remote) return 0;
+  let finds;
+  try { finds = await fileStore.virusFinds(securityLog.virusFindsSeenUntil || 0); } catch { return 0; }
+  let n = 0;
+  for (const f of finds) {
+    if (!f || typeof f.at !== "number") continue;
+    securityLog.virusFindsSeenUntil = Math.max(securityLog.virusFindsSeenUntil || 0, f.at);
+    const u = f.userId ? loadUsers().find((x) => x.id === f.userId) : null;
+    const who = u ? `"${u.username}"` : "an unknown account";
+    const fakeReq = { ip: String(f.ip || "unknown"), method: "PUT", originalUrl: "/up (data server)", headers: {}, user: u ? { username: u.username, role: u.role } : null };
+    recordSecurityEvent(fakeReq, [{ category: "virus", field: "file", sample: `${String(f.virus).slice(0, 120)} in ${String(f.file).slice(0, 80)} from ${who}` }],
+      "The data server deleted the file", { urgent: true, noSuspicion: true });
+    n++;
+  }
+  if (n) saveSecurityLogSoon();
+  return n;
+}
+app.locals.checkFileServerVirusFinds = checkFileServerVirusFinds; // for the test suite
+if (fileStore.remote && process.env.NODE_ENV !== "test") setInterval(() => { checkFileServerVirusFinds().catch(() => {}); }, 3 * 60 * 1000).unref();
+
 if (fileStore.remote) {
   console.log(`✅ Photos and map files are on the file server at ${FILE_SERVER_URL}`);
 } else {
@@ -7974,7 +8050,10 @@ app.post("/upload-narrative-image", authenticateToken, requireNotReadOnly, requi
       const result = await localScanner.scan(tmp);
       fs.rmSync(tmp, { force: true });
       if (!result.clean) {
-        if (result.virus) console.warn(`VIRUS FOUND in a photo from ${req.user.username}: ${result.virus}`);
+        if (result.virus) {
+          console.warn(`VIRUS FOUND in a photo from ${req.user.username}: ${result.virus}`);
+          recordSecurityEvent(req, [{ category: "virus", field: "file", sample: `${result.virus} in a photo from "${req.user.username}"` }], "The file was deleted, not stored", { urgent: true, noSuspicion: true });
+        }
         return res.status(result.virus ? 422 : 503).json({ error: result.virus ? `The virus scanner found ${result.virus} in this file, so it wasn't stored.` : result.error });
       }
     }
@@ -9658,7 +9737,7 @@ app.post("/api/security-alerts/reviewed", authenticateToken, requireRole("webmas
 
 app.delete("/api/security-alerts", authenticateToken, requireRole("webmaster"), (req, res) => {
   const removed = securityLog.events.length;
-  securityLog = { events: [], reviewedAt: new Date().toISOString() };
+  securityLog = { events: [], reviewedAt: new Date().toISOString(), virusFindsSeenUntil: securityLog.virusFindsSeenUntil || 0 };
   saveSecurityLogSoon();
   console.log(`Security alerts cleared by ${req.user.username} (${removed} events)`);
   res.json({ success: true, removed });
