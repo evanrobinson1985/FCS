@@ -285,6 +285,18 @@
     </div>
 
     <div class="control-section">
+      <h4>Add Missing Caves</h4>
+      <p style="margin-bottom: 10px;">Adds caves from an older survey index (prepared as a cave file, .json) that aren't in the database yet. A cave whose number is already in the database is skipped and left exactly as it is, and a cave without coordinates is never added. "Check File" shows what would be added before anything is saved; a backup is made before adding.</p>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <input type="file" id="cave-import-file" accept=".json,application/json">
+        <input type="text" id="cave-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" placeholder="Where these caves came from (noted on each)">
+        <button type="button" class="btn-success" onclick="previewCaveImport()">Check File</button>
+        <button type="button" class="btn-primary" id="cave-import-go" onclick="runCaveImport()" hidden>Add</button>
+      </div>
+      <div id="cave-import-result" style="margin-top: 8px;"></div>
+    </div>
+
+    <div class="control-section">
       <h4>Import Narratives</h4>
       <p style="margin-bottom: 10px;">Adds narratives from an older file (such as the survey's Word "Narrative File") to each cave's Narratives section. Save the file as plain text first (in Word: File &gt; Save As &gt; "Plain Text (*.txt)"). Each cave's entry must start with its number, like <code>FJK 224 - ...</code>; lines that don't continue the entry above. "Check File" shows which caves each entry matches before anything is saved, and importing the same file again won't add anything twice.</p>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">

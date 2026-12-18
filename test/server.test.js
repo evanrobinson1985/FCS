@@ -4930,6 +4930,59 @@ describe("moving a cave that has already been moved", () => {
   });
 });
 
+describe("adding missing caves from an old index", () => {
+  const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
+  test("adds only caves the database lacks, never changes existing ones, and refuses caves without coordinates", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const before = fs.readFileSync(caveFile(), "utf8");
+    try {
+      const existing = JSON.parse(before).find((c) => /^F[A-Z]{2}\d+$/.test(c.id));
+      const m = /^F([A-Z]{2})0*(\d+)$/.exec(existing.id);
+      const caves = [
+        { county: m[1], number: Number(m[2]), name: "Different Name Same Number", latitude: 29.5, longitude: -82.5 },
+        { county: "CI", number: 98765, name: "Brand New Index Cave", latitude: 28.75, longitude: -82.45, elevation: "60", length: "120", equipment: "NK", reporter: "41539", date: "0409",
+          entrances: [{ name: "Back Door", latitude: 28.7502, longitude: -82.4501 }] },
+        { county: "CI", number: 98766, name: "No Coordinates Cave" },
+        { county: "CI", number: 98767, name: "Not In Florida", latitude: 40.1, longitude: -82.4 },
+        { county: "ZZ", number: 5, name: "Bad County", latitude: 29.1, longitude: -82.1 },
+      ];
+      const source = "Test Index 2004";
+      const preview = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source, preview: true });
+      assert.equal(preview.status, 200);
+      assert.deepEqual(preview.body.added.map((a) => a.id), ["FCI98765"]);
+      assert.equal(preview.body.existing[0].id, existing.id);
+      assert.equal(preview.body.invalid.length, 3);
+      assert.equal(fs.readFileSync(caveFile(), "utf8"), before, "a preview saves nothing");
+
+      const run = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source });
+      assert.equal(run.status, 200);
+      const after = JSON.parse(fs.readFileSync(caveFile(), "utf8"));
+      assert.deepEqual(after.find((c) => c.id === existing.id), existing, "the existing cave is left exactly as it was");
+      const added = after.find((c) => c.id === "FCI98765");
+      assert.equal(added.name, "Brand New Index Cave");
+      assert.equal(added.lat, 28.75);
+      assert.deepEqual(added.equipment, ["N", "K"]);
+      assert.equal(added.caveLength, "120");
+      assert.equal(added.reporterNSS, "41539");
+      assert.equal(added.entrances[0].name, "Back Door");
+      assert.match(added.notes, /Added from Test Index 2004/);
+      assert.ok(!after.some((c) => c.id === "FCI98766" || c.id === "FCI98767"), "no cave without Florida coordinates is added");
+      assert.equal(after.length, JSON.parse(before).length + 1);
+
+      const again = await request(app).post("/api/caves/import-missing").set(wm).send({ caves, source });
+      assert.equal(again.body.added.length, 0, "running it again adds nothing");
+    } finally {
+      fs.writeFileSync(caveFile(), before);
+    }
+  });
+
+  test("only a webmaster can add caves this way", async () => {
+    const res = await request(app).post("/api/caves/import-missing").set({ Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` })
+      .send({ caves: [{ county: "CI", number: 98768, name: "x", latitude: 28.7, longitude: -82.4 }], source: "s" });
+    assert.equal(res.status, 403);
+  });
+});
+
 describe("choosing a new cave's ID", () => {
   const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
   const newCave = (extra) => ({ name: "Chosen ID Cave", state: "FL", county: "CI", latitude: 28.9, longitude: -82.4, ...extra });

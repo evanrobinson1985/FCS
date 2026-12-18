@@ -4905,11 +4905,12 @@ try {
 
 // Middleware
 // JSON bodies: 100 KB everywhere, which is plenty for every form on the site.
-// The two routes that genuinely send more (saving the whole cave database;
-// a narrative with pasted pictures) parse their own, larger bodies - and only
-// after the login and role checks, so nobody can make the server read and
-// parse megabytes of JSON without being signed in.
-const LARGE_JSON_PATHS = new Set(["/api/save-cave-database", "/save-narrative"]);
+// The routes that genuinely send more (saving the whole cave database; a
+// narrative with pasted pictures; a webmaster importing an old narrative file
+// or cave index) parse their own, larger bodies - and only after the login and
+// role checks, so nobody can make the server read and parse megabytes of JSON
+// without being signed in.
+const LARGE_JSON_PATHS = new Set(["/api/save-cave-database", "/save-narrative", "/api/narratives/import", "/api/caves/import-missing"]);
 const smallJson = express.json({ limit: "100kb" });
 const largeJson = express.json({ limit: "10mb" });
 app.use((req, res, next) => (LARGE_JSON_PATHS.has(req.path) ? next() : smallJson(req, res, next)));
@@ -7163,6 +7164,131 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
     console.log(`Narrative import by ${req.user.username}: ${result.matched.length} added, ${result.already.length} already in, ${result.unmatched.length} unmatched`);
   }
   res.json({ preview: !!preview, source, ...result });
+});
+
+// ---- Adding caves from an old index ----------------------------------------
+// A webmaster can add caves listed in an older survey index (e.g. the 2004
+// Florida Cave Survey Index, read from its scanned pages into a JSON file)
+// that the database doesn't have yet. Only missing caves are added: a cave
+// whose number is already in the database - however it is padded or
+// lettered (FJK41 = FJK0041 = FJK0041a) - is skipped and left exactly as it
+// is. Every cave must have coordinates in Florida; one without is refused.
+// With preview set, nothing is saved: the reply lists what would be added
+// and what is skipped, for the webmaster to check first.
+const IMPORT_TEXT_LIMITS = {
+  name: 200, notes: 10000, township: 6, range: 6, section: 3, sectionPart: 2, subPart: 2,
+  usgsQuad: 12, topoSymbol: 2, ownership: 4, entryStatus: 4, entranceType: 2, fieldIndication: 2,
+  locationInfo: 2, mapType: 2, mapStatus: 2, topoProvince: 2, locationAccuracy: 4, reporter: 10, date: 6,
+};
+const IMPORT_MEASURES = [["elevation"], ["length", "caveLength"], ["vertical", "verticalExtent"], ["waterDepth", "water", "maxWaterDepth"], ["pitch", "deepestPitch"]];
+function importText(v, max) {
+  if (typeof v !== "string" && typeof v !== "number") return undefined;
+  const t = String(v).replace(/[\u0000-\u001f<>]/g, (c) => (c === "\n" ? "\n" : "")).trim().slice(0, max);
+  return t || undefined;
+}
+function importCoord(v, lo, hi) {
+  const n = typeof v === "number" ? v : Number.NaN;
+  return Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n * 1e6) / 1e6 : undefined;
+}
+function importLetters(v) {
+  const t = typeof v === "string" ? v.toUpperCase().replace(/[^A-Z]/g, "") : Array.isArray(v) ? v.join("").toUpperCase().replace(/[^A-Z]/g, "") : "";
+  return t ? [...new Set(t.slice(0, 10))] : undefined;
+}
+function importedCave(src, id, county, source, username) {
+  const lat = importCoord(src.latitude, 24.3, 31.1);
+  const lng = importCoord(src.longitude, -87.7, -79.8);
+  if (lat === undefined || lng === undefined) return null;
+  const cave = { id, state: "FL", county, latitude: lat, longitude: lng, lat, lng };
+  for (const [k, max] of Object.entries(IMPORT_TEXT_LIMITS)) {
+    const v = importText(src[k], max);
+    if (v !== undefined) cave[k] = v;
+  }
+  if (!cave.name) return null;
+  if (cave.reporter) cave.reporterNSS = cave.reporter;
+  if (cave.date) cave.dateYYMM = cave.date;
+  for (const group of IMPORT_MEASURES) {
+    const v = importText(src[group[0]], 12);
+    if (v !== undefined && /^\d{1,6}$/.test(v)) for (const k of group) cave[k] = v;
+  }
+  const equipment = importLetters(src.equipment);
+  if (equipment) cave.equipment = equipment;
+  const exploration = importLetters(src.exploration);
+  if (exploration) cave.exploration = exploration;
+  cave.entrances = (Array.isArray(src.entrances) ? src.entrances.slice(0, 60) : [])
+    .filter(isPlainObject)
+    .map((e) => {
+      const out = { name: importText(e.name, 200) || cave.name };
+      for (const k of ["entranceType", "fieldIndication", "entryStatus", "locationAccuracy"]) {
+        const v = importText(e[k], 4);
+        if (v !== undefined) out[k] = v;
+      }
+      const el = importText(e.elevation, 12);
+      if (el && /^\d{1,6}$/.test(el)) out.elevation = el;
+      out.latitude = importCoord(e.latitude, 24.3, 31.1) ?? null;
+      out.longitude = importCoord(e.longitude, -87.7, -79.8) ?? null;
+      return out;
+    });
+  const note = `Added from ${source}.`;
+  cave.notes = cave.notes ? `${cave.notes}\n${note}` : note;
+  const now = new Date().toISOString();
+  Object.assign(cave, { createdDate: now, createdBy: username, lastUpdated: now, updatedBy: username });
+  return cave;
+}
+
+app.post("/api/caves/import-missing", authenticateToken, requireRole("webmaster"), requireNotReadOnly, largeJson, (req, res) => {
+  const { caves: incoming, preview } = req.body || {};
+  const source = typeof req.body.source === "string" ? req.body.source.trim().slice(0, 200) : "";
+  if (!Array.isArray(incoming) || !incoming.length || incoming.length > 10000) {
+    return res.status(400).json({ error: "No caves to add." });
+  }
+  if (!source) return res.status(400).json({ error: "Say where these caves came from." });
+  const florida = statesConfig.find((st) => st.code === "FL");
+  const countyCodes = new Set(florida ? florida.counties.map((c) => c.code) : []);
+  const prefix = getCaveIdPrefix("FL");
+
+  const caves = loadCaveDatabaseFromDisk();
+  const existing = new Map();
+  for (const c of caves) {
+    if (c && c.id) existing.set(caveIdNumberKey(caveBaseId(String(c.id))), c);
+  }
+
+  const result = { added: [], existing: [], invalid: [] };
+  const toAdd = [];
+  for (const src of incoming) {
+    if (!isPlainObject(src)) continue;
+    const county = typeof src.county === "string" ? src.county.trim().toUpperCase() : "";
+    const number = Number(src.number);
+    const ref = `${prefix}${county} ${Number.isInteger(number) ? number : "?"}`;
+    const name = importText(src.name, 200) || "";
+    if (!countyCodes.has(county) || !Number.isInteger(number) || number < 1 || number > 999999) {
+      result.invalid.push({ ref, name, reason: "not a valid county and cave number" });
+      continue;
+    }
+    const id = `${prefix}${county}${String(number).padStart(4, "0")}`;
+    const have = existing.get(caveIdNumberKey(id));
+    if (have) {
+      result.existing.push({ ref, name, id: have.id, existingName: have.name || "" });
+      continue;
+    }
+    const cave = importedCave(src, id, county, source, req.user.username);
+    if (!cave) {
+      result.invalid.push({ ref, name, reason: "no name or no coordinates in Florida" });
+      continue;
+    }
+    existing.set(caveIdNumberKey(id), cave); // a number listed twice is added once
+    toAdd.push(cave);
+    result.added.push({ ref, id, name: cave.name, entrances: cave.entrances.length });
+  }
+
+  if (preview || !toAdd.length) return res.json({ preview: !!preview, source, ...result });
+  try {
+    makeSnapshot("before-cave-import", req.user.username);
+  } catch (err) {
+    console.error("Backup before importing caves failed:", err);
+    return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was added." });
+  }
+  console.log(`Cave import by ${req.user.username}: ${toAdd.length} added, ${result.existing.length} already in the database, ${result.invalid.length} refused`);
+  writeCaveDatabase(caves.concat(toAdd), res, { preview: false, source, ...result });
 });
 
 // Delete a specific narrative
