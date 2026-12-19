@@ -4995,6 +4995,44 @@ describe("moving a cave that has already been moved", () => {
   });
 });
 
+describe("home file server setup command", () => {
+  test("a webmaster's short code downloads the setup script with the key and the file server's code filled in", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const tunnel = "eyJhIjoiMTIzNDU2Nzg5MGFiY2RlZiIsInQiOiJhYmMifQ==";
+    const made = await request(app).post("/api/home-server/setup-code").set(wm).send({ tunnelToken: `sudo cloudflared service install ${tunnel}` });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    assert.match(made.body.code, /^[A-HJKMNP-Z2-9]{6}$/);
+    assert.match(made.body.command, new RegExp(`^curl -sL \\S+/hs/${made.body.code} \\| sudo bash$`));
+    const secret = made.body.newSecret || process.env.FILE_SERVER_SECRET;
+    assert.match(secret, /^[0-9a-f]{64}$/);
+
+    const got = await request(app).get(`/hs/${made.body.code.toLowerCase()}`).set("User-Agent", "curl/8.5.0");
+    assert.equal(got.status, 200, "curl is let through, and the code isn't case-sensitive");
+    const script = got.text;
+    assert.ok(script.includes(`SHARED_SECRET='${secret}'`));
+    assert.ok(script.includes(`TUNNEL_TOKEN='${tunnel}'`), "the command around the token is dropped");
+    assert.ok(!/@@(SITE_ORIGIN|SECRET|TUNNEL_TOKEN|TAILSCALE_KEY|FILES)@@/.test(script), "every placeholder is filled in");
+    const serverJs = fs.readFileSync(path.join(__dirname, "..", "file-server", "server.js"));
+    const block = /write_file server\.js <<'B64'\n([\s\S]*?)B64/.exec(script);
+    assert.ok(block && Buffer.from(block[1].replace(/\s+/g, ""), "base64").equals(serverJs), "the file server's code is inside, unchanged");
+    const tmp = path.join(os.tmpdir(), `hs-${Date.now()}.sh`);
+    fs.writeFileSync(tmp, script);
+    try { require("child_process").execFileSync("bash", ["-n", tmp]); } finally { fs.rmSync(tmp, { force: true }); }
+
+    await request(app).get(`/hs/${made.body.code}`).set("User-Agent", "curl/8.5.0");
+    await request(app).get(`/hs/${made.body.code}`).set("User-Agent", "curl/8.5.0");
+    assert.equal((await request(app).get(`/hs/${made.body.code}`).set("User-Agent", "curl/8.5.0")).status, 404, "3 downloads per code");
+    assert.equal((await request(app).get("/hs/ZZZZZZ").set("User-Agent", "curl/8.5.0")).status, 404);
+  });
+  test("only a webmaster can make a code, and tokens are checked", async () => {
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    assert.equal((await request(app).post("/api/home-server/setup-code").set(member).send({})).status, 403);
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    assert.equal((await request(app).post("/api/home-server/setup-code").set(wm).send({ tunnelToken: "abc'; rm -rf /" })).status, 400);
+    assert.equal((await request(app).post("/api/home-server/setup-code").set(wm).send({ tailscaleKey: "not-a-key" })).status, 400);
+  });
+});
+
 describe("cave database history and undo", () => {
   const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
   beforeEach(() => {

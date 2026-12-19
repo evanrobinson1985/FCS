@@ -284,6 +284,22 @@
       <div id="usage-snapshot-detail" hidden></div>
     </div>
 
+    <div class="control-section" id="home-server-setup-section">
+      <h4>Home File Server Setup</h4>
+      <p style="margin-bottom: 8px;">Sets up the home Ubuntu machine that stores the photos and maps, with one short command typed on it. Everything long (the shared key, the Cloudflare tunnel token) goes in here, from this computer, and is built into the setup. Running a new code again later updates the file server and keeps its files and settings.</p>
+      <ol style="margin: 0 0 10px 20px; font-size: 0.95em;">
+        <li>In Cloudflare: <strong>Zero Trust &rarr; Networks &rarr; Tunnels &rarr; Create a tunnel</strong> (Cloudflared), named <code>fcs-files</code>. On the install page, copy the command that ends in a long code (<code>cloudflared service install eyJ&hellip;</code>) and paste it below.</li>
+        <li>Optional, for managing the machine from anywhere: a Tailscale auth key (Tailscale admin &rarr; Settings &rarr; Keys &rarr; Generate auth key). Leave it empty to sign in on the machine instead.</li>
+        <li>Press <strong>Make Setup Code</strong> and type the command it shows on the home server.</li>
+      </ol>
+      <div style="display: grid; gap: 6px; max-width: 640px;">
+        <input type="password" id="hs-tunnel-token" autocomplete="off" placeholder="Cloudflare tunnel token, or the whole 'cloudflared service install ...' command" style="padding: 7px;">
+        <input type="password" id="hs-tailscale-key" autocomplete="off" placeholder="Tailscale auth key (optional, starts with tskey-)" style="padding: 7px;">
+        <div><button type="button" class="btn-primary" onclick="makeHomeServerSetupCode()">Make Setup Code</button></div>
+      </div>
+      <div id="hs-result" style="margin-top: 10px;"></div>
+    </div>
+
     <div class="control-section" id="cave-history-section">
       <h4>Cave Database History (Undo)</h4>
       <p style="margin-bottom: 10px;">Every change to the cave database is saved with the version before it. If something goes wrong, press <strong>Undo</strong> on that change to put the cave database back exactly as it was just before it (this also undoes any changes made after it). Only the cave database is put back: accounts, narratives and settings are left alone, and nobody is signed out. You'll be asked for your password. An undo is listed here too, so it can be undone.</p>

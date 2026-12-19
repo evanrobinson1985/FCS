@@ -1,0 +1,72 @@
+// Website Management > Home File Server Setup: makes the short code the
+// home server's one-line setup command uses (see /api/home-server/setup-code
+// and file-server/install-home-server.sh), and shows what's left to do.
+(function () {
+  function el(tag, text, style) {
+    const e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (style) e.style.cssText = style;
+    return e;
+  }
+  function copyButton(text) {
+    const b = el('button', 'Copy'); b.type = 'button'; b.style.marginLeft = '8px';
+    b.onclick = async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Select it and copy'; } };
+    return b;
+  }
+  window.makeHomeServerSetupCode = async function () {
+    const out = document.getElementById('hs-result');
+    out.textContent = 'Making a code…';
+    let data;
+    try {
+      const res = await fetch('/api/home-server/setup-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tunnelToken: document.getElementById('hs-tunnel-token').value,
+          tailscaleKey: document.getElementById('hs-tailscale-key').value,
+        }),
+      });
+      data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `The server said ${res.status}.`);
+    } catch (e) { out.textContent = e.message; return; }
+    out.textContent = '';
+    const until = new Date(data.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    out.appendChild(el('p', `On the home server, log in and type this one line exactly, then press Enter (works until ${until}, up to ${data.downloads} times):`, 'margin:4px 0;'));
+    const cmd = el('div', data.command, 'font-family:monospace;font-size:1.5em;letter-spacing:0.04em;padding:12px 14px;background:#10202f;color:#e8f4ff;border-radius:6px;display:inline-block;user-select:all;');
+    out.appendChild(cmd);
+    out.appendChild(el('p', `The code is ${data.code.split('').join(' ')} (capital letters and digits; there's no letter O or I, and no 0 or 1). It asks for your Ubuntu password, then a few yes/no questions and which drive to store the files on.`, 'font-size:0.92em;color:#555;margin:6px 0 10px;'));
+
+    const steps = el('ol', null, 'margin:0 0 0 20px;');
+    if (data.newSecret) {
+      const li = el('li');
+      li.appendChild(el('strong', 'The website has no shared key yet. '));
+      li.appendChild(document.createTextNode('This one is built into the setup. Add this line to the website\'s .env file in Plesk (the same file that has JWT_SECRET in it):'));
+      const line = `FILE_SERVER_SECRET=${data.newSecret}`;
+      const box = el('div', null, 'margin:6px 0;');
+      box.appendChild(el('code', line, 'user-select:all;word-break:break-all;background:#f4f6f8;padding:4px 6px;border-radius:4px;'));
+      box.appendChild(copyButton(line));
+      li.appendChild(box);
+      li.appendChild(el('span', 'It\'s only shown now. If you lose it, just make a new code before restarting the app.', 'font-size:0.9em;color:#7a4a00;'));
+      steps.appendChild(li);
+    }
+    const urlLine = `FILE_SERVER_URL=${data.fileServerUrl}`;
+    const li2 = el('li');
+    li2.appendChild(document.createTextNode('In Cloudflare, on the tunnel: add a public hostname, subdomain files, service HTTP, URL localhost:8787.'));
+    steps.appendChild(li2);
+    if (!data.websiteReady) {
+      const li3 = el('li');
+      li3.appendChild(document.createTextNode('In the website\'s .env, add (or check) this line, then Restart App in Plesk\'s Node.js page:'));
+      const box = el('div', null, 'margin:6px 0;');
+      box.appendChild(el('code', urlLine, 'user-select:all;background:#f4f6f8;padding:4px 6px;border-radius:4px;'));
+      box.appendChild(copyButton(urlLine));
+      li3.appendChild(box);
+      steps.appendChild(li3);
+    }
+    steps.appendChild(el('li', 'Check it: Storage Path Diagnostics → Check Storage Paths shows mode remote and reachable true.'));
+    steps.appendChild(el('li', 'On the home machine\'s BIOS: set After Power Loss to Power On.'));
+    out.appendChild(el('strong', 'Then:'));
+    out.appendChild(steps);
+    document.getElementById('hs-tunnel-token').value = '';
+    document.getElementById('hs-tailscale-key').value = '';
+  };
+})();

@@ -31,6 +31,31 @@ How it fits together:
 
 No extra libraries: plain Node.js 20 or newer.
 
+## Quick setup (recommended)
+
+Everything below, sections 1 to 6, is done by `install-home-server.sh`,
+with almost nothing to type on the machine itself:
+
+1. In Cloudflare, create the tunnel (section 6, step 1) and copy its
+   install command.
+2. On the website, as webmaster: **Website Management → Home File Server
+   Setup**. Paste the tunnel command (and, optionally, a Tailscale auth key),
+   then press **Make Setup Code**.
+3. On the Ubuntu machine, log in and type the one line it shows, e.g.
+   `curl -sL www.floridacaveandkarst.org/hs/K7QP2M | sudo bash`.
+   The code works for 30 minutes, 3 times.
+
+The script asks only yes/no questions and which drive to keep the files on
+(an empty drive is formatted only if you type FORMAT). It installs the
+updates, firewall, Node.js, ClamAV, the file server with the website's
+shared key, the Cloudflare tunnel, and optionally Tailscale and the Cockpit
+dashboard. Running a new code again later updates the file server and keeps
+its files and settings. Left to do by hand: the BIOS power setting, the
+tunnel's public hostname in Cloudflare, and the website's `.env` lines the
+setup page shows.
+
+The sections below say what it does, step by step, for doing it by hand.
+
 ## 1. Prepare the machine
 
 Ubuntu Server 22.04 or 24.04. Turn on full-disk encryption when installing

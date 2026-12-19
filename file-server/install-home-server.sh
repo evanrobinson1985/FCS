@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+# Sets up the survey's home file server on a fresh Ubuntu Server (22.04,
+# 24.04 or newer): everything in file-server/README.md, in one go.
+#
+# Normally run with the one-line command from the website
+# (Website Management -> Home File Server Setup):
+#     curl -sL <website>/hs/<CODE> | sudo bash
+# The website fills in the shared key, its own address, the Cloudflare
+# tunnel token and the file server's code before sending this script.
+#
+# It can also be run from a copy of the repository's file-server folder:
+#     sudo bash install-home-server.sh
+# (then it asks for nothing it can't work out, and the tunnel is left to do
+# by hand).
+#
+# Safe to run again: it updates the file server's code, keeps its settings
+# and files, and skips what's already done. Nothing is ever deleted, and a
+# drive is only formatted if you type FORMAT for it.
+
+set -uo pipefail
+
+SITE_ORIGIN='@@SITE_ORIGIN@@'
+SHARED_SECRET='@@SECRET@@'
+TUNNEL_TOKEN='@@TUNNEL_TOKEN@@'
+TAILSCALE_KEY='@@TAILSCALE_KEY@@'
+
+APP_DIR=/opt/fcs-file-server
+DATA_DIR=/srv/fcs-files
+ENV_FILE=/etc/fcs-files.env
+SERVICE_USER=fcsfiles
+
+# ---- helpers ----------------------------------------------------------------
+bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+ok() { printf '  \033[32mOK\033[0m  %s\n' "$*"; }
+warn() { printf '  \033[33m!!\033[0m  %s\n' "$*"; }
+fail() { printf '\n\033[31mStopped: %s\033[0m\n' "$*"; exit 1; }
+# Questions are read from the keyboard even though the script itself comes
+# through a pipe
+ask() { local reply; printf '%s ' "$1" > /dev/tty; read -r reply < /dev/tty || reply=""; printf '%s' "$reply"; }
+yes_no() { # yes_no "Question?" default(y/n)
+  local d="$2" r
+  r=$(ask "$1 $([ "$d" = y ] && echo '[Y/n]' || echo '[y/N]')")
+  r=${r:-$d}
+  [[ "$r" =~ ^[Yy] ]]
+}
+placeholder() { [[ "$1" == @@*@@ ]] || [ -z "$1" ]; }
+export DEBIAN_FRONTEND=noninteractive
+
+[ "$(id -u)" -eq 0 ] || fail "run it with sudo (curl ... | sudo bash)."
+grep -qi ubuntu /etc/os-release 2>/dev/null || warn "This doesn't look like Ubuntu; carrying on anyway."
+if [ ! -r /dev/tty ]; then fail "it needs a keyboard to answer a few questions (run it on the server's own screen or over SSH)."; fi
+
+bold "Florida Cave and Karst Survey - home file server setup"
+echo "This takes about 10-20 minutes, mostly downloading updates."
+echo "You'll be asked a few yes/no questions. Nothing needs to be typed in or pasted."
+
+# ---- 1. Updates, automatic security updates, firewall ----------------------
+bold "1. Updates and firewall"
+apt-get update -q || fail "couldn't download the list of updates. Is the network cable in? (check: ip a)"
+apt-get -y -q -o Dpkg::Options::=--force-confold full-upgrade || warn "some updates failed; carrying on"
+apt-get install -y -q unattended-upgrades ufw curl ca-certificates gnupg >/dev/null || fail "couldn't install the basic tools"
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+ok "automatic security updates are on"
+ufw default deny incoming >/dev/null
+ufw default allow outgoing >/dev/null
+ufw allow OpenSSH >/dev/null
+ufw --force enable >/dev/null
+ok "firewall is on (only SSH comes in; the website reaches this machine through Cloudflare)"
+
+timedatectl set-ntp true 2>/dev/null || true
+for _ in 1 2 3 4 5 6; do
+  timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -q yes && break
+  sleep 5
+done
+if timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -q yes; then ok "the clock is synchronised"
+else warn "the clock isn't synchronised yet. It usually is within a few minutes; the website refuses requests if the clocks differ by over 5 minutes."; fi
+
+# ---- 2. Node.js -------------------------------------------------------------
+bold "2. Node.js"
+node_major() { node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/'; }
+if [ "$(node_major || echo 0)" -ge 20 ] 2>/dev/null; then
+  ok "Node.js $(node -v) is already installed"
+else
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null || fail "couldn't add the Node.js download source"
+  apt-get install -y -q nodejs >/dev/null || fail "couldn't install Node.js"
+  ok "installed Node.js $(node -v)"
+fi
+
+# ---- 3. ClamAV virus scanner -------------------------------------------------
+bold "3. Virus scanner (ClamAV)"
+apt-get install -y -q clamav clamav-daemon >/dev/null || fail "couldn't install ClamAV"
+systemctl stop clamav-freshclam 2>/dev/null || true
+echo "  Downloading the virus list (a few minutes the first time)..."
+freshclam --quiet || warn "the virus list didn't download now; it retries by itself every hour"
+CLAMD_CONF=/etc/clamav/clamd.conf
+for setting in "MaxFileSize 4000M" "MaxScanSize 4000M" "MaxScanTime 1800000"; do
+  key=${setting%% *}
+  if grep -qE "^${key}\b" "$CLAMD_CONF" 2>/dev/null; then sed -i -E "s/^${key}\b.*/${setting}/" "$CLAMD_CONF"
+  else echo "$setting" >> "$CLAMD_CONF"; fi
+done
+systemctl enable --now clamav-freshclam >/dev/null 2>&1
+systemctl enable clamav-daemon >/dev/null 2>&1
+systemctl restart clamav-daemon
+ok "ClamAV is installed, scans files up to 4 GB, and updates itself"
+
+# ---- 4. Where the files are stored -------------------------------------------
+bold "4. Storage for the photos and maps"
+mkdir -p "$DATA_DIR"
+if findmnt -rn "$DATA_DIR" >/dev/null 2>&1; then
+  ok "$DATA_DIR is already on its own storage: $(df -h --output=size "$DATA_DIR" | tail -1 | tr -d ' ') ($(findmnt -rn -o SOURCE "$DATA_DIR"))"
+else
+  echo "  Drives and partitions on this machine:"
+  lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS 2>/dev/null | sed 's/^/    /' || lsblk | sed 's/^/    /'
+  ROOT_SRC=$(findmnt -rn -o SOURCE /)
+  ROOT_DISK=$(lsblk -no PKNAME "$ROOT_SRC" 2>/dev/null | head -1)
+  choices=() labels=()
+  # (a) a big filesystem that's already mounted somewhere other than the system's own folders
+  while read -r target size source; do
+    case "$target" in /|/boot|/boot/*|/snap/*|/run/*|/proc*|/sys*|/dev*|"$DATA_DIR") continue ;; esac
+    [ "${source%%\[*}" = "${ROOT_SRC%%\[*}" ] && continue # part of the system partition itself
+    [ "${size:-0}" -ge $((50 * 1024 * 1024 * 1024)) ] || continue
+    choices+=("mounted:$target"); labels+=("Use $target ($(df -h --output=size "$target" | tail -1 | tr -d ' '), already set up)")
+  done < <(findmnt -rn -b -o TARGET,SIZE,SOURCE -t ext4,xfs,btrfs 2>/dev/null)
+  # (b) a partition or a whole drive with nothing on it (no filesystem, not in use)
+  while read -r name size type fstype; do
+    [ -n "$fstype" ] && continue
+    [ "$type" = part ] || [ "$type" = disk ] || continue
+    [ "/dev/$name" = "$ROOT_SRC" ] && continue                                   # the system itself
+    [ -n "$(lsblk -rno MOUNTPOINT "/dev/$name" 2>/dev/null | tr -d '[:space:]')" ] && continue # in use
+    [ "${size:-0}" -ge $((50 * 1024 * 1024 * 1024)) ] || continue
+    if [ "$type" = disk ]; then
+      [ "$name" = "$ROOT_DISK" ] && continue
+      [ "$(lsblk -rno NAME "/dev/$name" | wc -l)" -eq 1 ] || continue # it has partitions
+    fi
+    choices+=("blank:$name:$type"); labels+=("Format /dev/$name ($(lsblk -dno SIZE "/dev/$name" | tr -d ' '), empty) and use it")
+  done < <(lsblk -rnb -o NAME,SIZE,TYPE,FSTYPE 2>/dev/null)
+  choices+=("system"); labels+=("Keep them on the system partition ($(df -h --output=avail / | tail -1 | tr -d ' ') free) - not recommended")
+
+  echo
+  for i in "${!labels[@]}"; do echo "    $((i + 1))) ${labels[$i]}"; done
+  pick=${FCS_STORAGE_PICK:-} # (only for testing this script)
+  while ! [[ "$pick" =~ ^[0-9]+$ ]] || [ "$pick" -lt 1 ] || [ "$pick" -gt "${#choices[@]}" ]; do
+    pick=$(ask "  Which one? Type its number and press Enter:")
+  done
+  choice=${choices[$((pick - 1))]}
+  STORAGE_MOUNT=""
+  case "$choice" in
+    mounted:*) STORAGE_MOUNT=${choice#mounted:} ;;
+    blank:*)
+      IFS=: read -r _ name type <<< "$choice"
+      echo
+      warn "This erases /dev/$name. Anything on it is lost (lsblk shows nothing on it now)."
+      confirm=$(ask "  Type FORMAT (capital letters) to format /dev/$name, or press Enter to skip:")
+      [ "$confirm" = FORMAT ] || fail "nothing was formatted. Run the command again to choose."
+      dev=/dev/$name
+      if [ "$type" = disk ]; then
+        apt-get install -y -q parted >/dev/null
+        parted -s "$dev" mklabel gpt mkpart fcs-storage ext4 0% 100% || fail "couldn't partition $dev"
+        partprobe "$dev" 2>/dev/null; udevadm settle; sleep 2
+        dev=/dev/$(lsblk -rno NAME,TYPE "$dev" | awk '$2=="part"{print $1; exit}')
+      fi
+      mkfs.ext4 -F -L fcs-storage "$dev" >/dev/null || fail "couldn't format $dev"
+      STORAGE_MOUNT=/mnt/fcs-storage
+      mkdir -p "$STORAGE_MOUNT"
+      uuid=$(blkid -s UUID -o value "$dev")
+      grep -q "$uuid" /etc/fstab || echo "UUID=$uuid $STORAGE_MOUNT ext4 defaults,nofail 0 2" >> /etc/fstab
+      systemctl daemon-reload
+      mount "$STORAGE_MOUNT" || fail "couldn't mount $dev"
+      ok "formatted $dev and mounted it at $STORAGE_MOUNT (it mounts by itself at every start)"
+      ;;
+    system) warn "the files go on the system partition" ;;
+  esac
+  if [ -n "$STORAGE_MOUNT" ]; then
+    # The file server always uses /srv/fcs-files; that folder is linked to the storage
+    mkdir -p "$STORAGE_MOUNT/fcs-files"
+    if [ -n "$(ls -A "$DATA_DIR" 2>/dev/null)" ]; then
+      echo "  Moving what's already in $DATA_DIR onto the storage..."
+      cp -a "$DATA_DIR/." "$STORAGE_MOUNT/fcs-files/" || fail "couldn't copy $DATA_DIR"
+      mv "$DATA_DIR" "$DATA_DIR.before-storage-$(date +%Y%m%d%H%M%S)" && mkdir -p "$DATA_DIR"
+    fi
+    line="$STORAGE_MOUNT/fcs-files $DATA_DIR none bind,nofail,x-systemd.requires-mounts-for=$STORAGE_MOUNT 0 0"
+    grep -qF "$STORAGE_MOUNT/fcs-files $DATA_DIR " /etc/fstab || echo "$line" >> /etc/fstab
+    systemctl daemon-reload
+    mount "$DATA_DIR" 2>/dev/null || mount --bind "$STORAGE_MOUNT/fcs-files" "$DATA_DIR" || fail "couldn't link $DATA_DIR to the storage"
+    ok "photos and maps are stored on $STORAGE_MOUNT ($(df -h --output=avail "$DATA_DIR" | tail -1 | tr -d ' ') free)"
+  fi
+fi
+
+# ---- 5. The file server --------------------------------------------------------
+bold "5. The file server"
+id "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --home /nonexistent --shell /usr/sbin/nologin "$SERVICE_USER"
+mkdir -p "$APP_DIR" "$DATA_DIR/cave-pictures" "$DATA_DIR/cave-maps/geotiff" "$DATA_DIR/cave-maps/shapefiles" "$DATA_DIR/cave-maps/cavemaps"
+
+write_file() { base64 -d > "$APP_DIR/$1" || fail "couldn't write $1"; }
+FILES_FROM_WEBSITE=0
+#@@FILES@@
+if [ "$FILES_FROM_WEBSITE" != 1 ]; then
+  HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)
+  [ -f "$HERE/server.js" ] && [ -f "$HERE/signing.js" ] || fail "the file server's code isn't here. Use the command from the website, or run this from the file-server folder."
+  for f in server.js signing.js virus-scan.js package.json fcs-files.service fcs-files.env.example README.md; do
+    [ -f "$HERE/$f" ] && cp "$HERE/$f" "$APP_DIR/$f"
+  done
+fi
+chown -R root:root "$APP_DIR"
+chmod 755 "$APP_DIR"; chmod 644 "$APP_DIR"/*
+chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"
+chmod 750 "$DATA_DIR"
+ok "the file server's code is in $APP_DIR"
+
+# Settings: kept if they're already there, so running this again never
+# changes the shared key
+env_get() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-; }
+env_set() {
+  if grep -qE "^$1=" "$ENV_FILE"; then sed -i -E "s|^$1=.*|$1=$2|" "$ENV_FILE"; else echo "$1=$2" >> "$ENV_FILE"; fi
+}
+[ -f "$ENV_FILE" ] || cp "$APP_DIR/fcs-files.env.example" "$ENV_FILE"
+chmod 600 "$ENV_FILE"; chown root:root "$ENV_FILE"
+current_secret=$(env_get FILE_SERVER_SECRET)
+if ! placeholder "$SHARED_SECRET"; then
+  if [ -n "$current_secret" ] && [ "$current_secret" != "$SHARED_SECRET" ]; then
+    warn "this server already had a different shared key; it now uses the website's"
+  fi
+  env_set FILE_SERVER_SECRET "$SHARED_SECRET"
+elif [ -z "$current_secret" ]; then
+  env_set FILE_SERVER_SECRET "$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+  warn "made a new shared key. The website's .env needs the same one: sudo grep SECRET $ENV_FILE"
+fi
+if ! placeholder "$SITE_ORIGIN"; then env_set SITE_ORIGIN "$SITE_ORIGIN"
+elif [ "$(env_get SITE_ORIGIN)" = "https://YOURDOMAIN.org" ] || [ -z "$(env_get SITE_ORIGIN)" ]; then
+  env_set SITE_ORIGIN "https://www.floridacaveandkarst.org"
+fi
+ok "settings are in $ENV_FILE (readable only by root)"
+
+cp "$APP_DIR/fcs-files.service" /etc/systemd/system/fcs-files.service
+systemctl daemon-reload
+systemctl enable fcs-files >/dev/null 2>&1
+systemctl restart fcs-files
+healthy=0
+for _ in $(seq 1 15); do
+  if [ "$(curl -s --max-time 3 http://127.0.0.1:8787/healthz)" = ok ]; then healthy=1; break; fi
+  sleep 2
+done
+[ "$healthy" = 1 ] && ok "the file server is running, and starts by itself at every boot" \
+  || warn "the file server didn't answer. See what it says: journalctl -u fcs-files -n 30"
+
+# Check the virus scan really works (EICAR is a harmless test that every scanner reports)
+eicar=$(mktemp)
+printf '%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$eicar"
+clamd_ready=0
+for _ in $(seq 1 30); do [ -S /run/clamav/clamd.ctl ] && { clamd_ready=1; break; }; sleep 4; done
+if [ "$clamd_ready" = 1 ] && clamdscan --fdpass --no-summary "$eicar" 2>/dev/null | grep -q FOUND; then ok "the virus scan works"
+else warn "the virus scanner isn't ready yet (it loads its list for a minute or two after starting). Uploads are refused until it is - nothing is stored unscanned."; fi
+rm -f "$eicar"
+
+# ---- 6. Cloudflare Tunnel ----------------------------------------------------------
+bold "6. Cloudflare Tunnel (how the website and members reach this machine)"
+if ! command -v cloudflared >/dev/null 2>&1; then
+  install -d -m 0755 /usr/share/keyrings
+  curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" > /etc/apt/sources.list.d/cloudflared.list \
+    && apt-get update -q >/dev/null && apt-get install -y -q cloudflared >/dev/null \
+    && ok "installed cloudflared" || warn "couldn't install cloudflared"
+fi
+if systemctl is-active --quiet cloudflared 2>/dev/null; then
+  ok "the tunnel is already connected"
+elif ! placeholder "$TUNNEL_TOKEN" && command -v cloudflared >/dev/null 2>&1; then
+  cloudflared service install "$TUNNEL_TOKEN" >/dev/null 2>&1 && ok "the tunnel is connected and starts by itself at every boot" \
+    || warn "the tunnel didn't connect. Check the token in Cloudflare (Zero Trust -> Networks -> Tunnels) and make a new setup code."
+else
+  warn "no tunnel token yet. Make the tunnel in Cloudflare, put its token in the website's setup form, and run the new command."
+fi
+
+# ---- 7. Remote dashboard (optional) ---------------------------------------------------
+bold "7. Remote control from your PC (optional)"
+if ! placeholder "$TAILSCALE_KEY" || yes_no "  Set up Tailscale and the Cockpit dashboard so you can manage this machine from anywhere?" y; then
+  if ! command -v tailscale >/dev/null 2>&1; then
+    curl -fsSL https://tailscale.com/install.sh | sh >/dev/null 2>&1 && ok "installed Tailscale" || warn "couldn't install Tailscale"
+  fi
+  if command -v tailscale >/dev/null 2>&1; then
+    if tailscale status >/dev/null 2>&1; then ok "Tailscale is already signed in"
+    elif ! placeholder "$TAILSCALE_KEY"; then
+      tailscale up --authkey="$TAILSCALE_KEY" --hostname=fcks-files >/dev/null 2>&1 && ok "Tailscale is signed in as fcks-files" || warn "the Tailscale key didn't work"
+    else
+      echo "  Sign in to Tailscale: open the address below on your phone or PC."
+      tailscale up --hostname=fcks-files --timeout=10m || warn "Tailscale isn't signed in; run: sudo tailscale up"
+    fi
+    ufw allow in on tailscale0 >/dev/null 2>&1 && ok "this machine can be reached over Tailscale"
+  fi
+  apt-get install -y -q --no-install-recommends cockpit >/dev/null 2>&1 && systemctl enable --now cockpit.socket >/dev/null 2>&1 \
+    && ok "Cockpit is on: from a device on your Tailscale, open https://fcks-files:9090 and log in with this machine's username and password" \
+    || warn "couldn't install Cockpit"
+fi
+
+# ---- Done -----------------------------------------------------------------------------
+bold "Finished"
+echo "  File server:   $( [ "$healthy" = 1 ] && echo running || echo 'NOT running - journalctl -u fcs-files -n 30')"
+echo "  Storage:       $(df -h --output=avail "$DATA_DIR" | tail -1 | tr -d ' ') free for photos and maps"
+echo "  Tunnel:        $(systemctl is-active --quiet cloudflared 2>/dev/null && echo connected || echo 'not connected yet')"
+echo
+echo "  Still to do by hand:"
+echo "   - In this machine's BIOS: set 'After Power Loss' to 'Power On'."
+echo "   - In Cloudflare: give the tunnel the public hostname 'files', HTTP, localhost:8787."
+echo "   - Then follow the last steps shown on the website's Home File Server Setup page."
+echo

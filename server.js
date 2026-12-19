@@ -6401,6 +6401,96 @@ async function checkFileServerVirusFinds() {
 app.locals.checkFileServerVirusFinds = checkFileServerVirusFinds; // for the test suite
 if (fileStore.remote && process.env.NODE_ENV !== "test") setInterval(() => { checkFileServerVirusFinds().catch(() => {}); }, 3 * 60 * 1000).unref();
 
+// ---- Home file server setup -----------------------------------------------
+// Website Management -> Home File Server Setup makes a short code (valid 30
+// minutes, 3 downloads); on the home server the webmaster then types just
+//     curl -sL <site>/hs/<CODE> | sudo bash
+// and gets file-server/install-home-server.sh with the shared key, the
+// website's address, the Cloudflare tunnel token (and a Tailscale key) and
+// the file server's code filled in - nothing long has to be typed there.
+// The script carries the shared key, so the code is webmaster-only, needs a
+// recently confirmed password, is short-lived and is logged.
+const HOME_SETUP_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
+const HOME_SETUP_MS = 30 * 60 * 1000;
+const HOME_SETUP_DOWNLOADS = 3;
+const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
+let homeSetupMisses = 0;
+let homeSetupNewSecret = null; // made here when the website has no key yet
+const HOME_SETUP_FILES = ["server.js", "signing.js", "virus-scan.js", "package.json", "fcs-files.service", "fcs-files.env.example", "README.md"];
+const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
+
+function homeSetupSecret() {
+  const own = process.env.FILE_SERVER_SECRET;
+  if (own && fileSigning.checkSecret(own)) return { secret: own, generated: false };
+  if (!homeSetupNewSecret) homeSetupNewSecret = crypto.randomBytes(32).toString("hex");
+  return { secret: homeSetupNewSecret, generated: true };
+}
+function buildHomeSetupScript(entry) {
+  const dir = path.join(__dirname, "file-server");
+  let script = fs.readFileSync(path.join(dir, "install-home-server.sh"), "utf8");
+  // every value is checked to be plain characters, so none can end the quotes
+  const quoted = (v) => { if (/['\\\n]/.test(v)) throw new Error("bad value"); return v; };
+  script = script
+    .replace("'@@SITE_ORIGIN@@'", `'${quoted(defaultSiteUrl())}'`)
+    .replace("'@@SECRET@@'", `'${quoted(entry.secret)}'`)
+    .replace("'@@TUNNEL_TOKEN@@'", `'${quoted(entry.tunnel || "")}'`)
+    .replace("'@@TAILSCALE_KEY@@'", `'${quoted(entry.tailscale || "")}'`);
+  const files = HOME_SETUP_FILES.map((f) => {
+    const b64 = fs.readFileSync(path.join(dir, f)).toString("base64").replace(/.{1,76}/g, "$&\n");
+    return `write_file ${f} <<'B64'\n${b64}B64`;
+  }).join("\n") + "\nFILES_FROM_WEBSITE=1";
+  return script.replace("#@@FILES@@", () => files);
+}
+
+app.post("/api/home-server/setup-code", authenticateToken, requireRole("webmaster"), requireNotReadOnly, requireRecentAuth, express.json(), (req, res) => {
+  const body = req.body || {};
+  const tunnel = typeof body.tunnelToken === "string" ? body.tunnelToken.trim().replace(/^.*service install\s+/, "") : "";
+  const tailscale = typeof body.tailscaleKey === "string" ? body.tailscaleKey.trim() : "";
+  if (tunnel && !SETUP_TOKEN_RE.test(tunnel)) return res.status(400).json({ error: "That doesn't look like a Cloudflare tunnel token. Copy the long code after 'cloudflared service install' (or the whole command)." });
+  if (tailscale && !/^tskey-[A-Za-z0-9_-]{10,200}$/.test(tailscale)) return res.status(400).json({ error: "A Tailscale auth key starts with tskey-." });
+  const now = Date.now();
+  for (const [c, e] of homeSetupCodes) if (e.expires < now) homeSetupCodes.delete(c);
+  let code;
+  do { code = Array.from(crypto.randomBytes(6), (b) => HOME_SETUP_ALPHABET[b % HOME_SETUP_ALPHABET.length]).join(""); } while (homeSetupCodes.has(code));
+  const { secret, generated } = homeSetupSecret();
+  homeSetupCodes.set(code, { by: req.user.username, expires: now + HOME_SETUP_MS, uses: 0, secret, tunnel, tailscale });
+  homeSetupMisses = 0;
+  const site = defaultSiteUrl().replace(/^https?:\/\//, "");
+  console.log(`Home file server setup code made by ${req.user.username} (tunnel token: ${tunnel ? "yes" : "no"}, Tailscale key: ${tailscale ? "yes" : "no"}, new shared key: ${generated ? "yes" : "no"})`);
+  res.set("Cache-Control", "no-store");
+  res.json({
+    code,
+    command: `curl -sL ${site}/hs/${code} | sudo bash`,
+    expiresAt: new Date(now + HOME_SETUP_MS).toISOString(),
+    downloads: HOME_SETUP_DOWNLOADS,
+    // Only when the website has no key yet: it goes in the website's .env
+    newSecret: generated ? secret : null,
+    fileServerUrl: process.env.FILE_SERVER_URL || `https://files.${defaultSiteUrl().replace(/^https?:\/\/(www\.)?/, "")}`,
+    websiteReady: !generated && !!process.env.FILE_SERVER_URL,
+  });
+});
+
+app.get("/hs/:code", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.type("text/plain");
+  const code = String(req.params.code || "").toUpperCase();
+  const entry = homeSetupCodes.get(code);
+  if (!entry || entry.expires < Date.now() || entry.uses >= HOME_SETUP_DOWNLOADS) {
+    // A few wrong guesses use up every code there is
+    if (++homeSetupMisses >= 20) { homeSetupCodes.clear(); homeSetupMisses = 0; }
+    recordSecurityEvent(req, [{ category: "probe", field: "address", sample: "/hs/ (home server setup) with a wrong or used-up code" }], undefined, { noSuspicion: true });
+    return res.status(404).send("echo 'That setup code is wrong, used up or more than 30 minutes old. Make a new one in Website Management -> Home File Server Setup.'\n");
+  }
+  entry.uses++;
+  let script;
+  try { script = buildHomeSetupScript(entry); } catch (err) {
+    console.error("Couldn't build the home server setup script:", err);
+    return res.status(500).send("echo 'The website could not build the setup script. Tell the webmaster.'\n");
+  }
+  console.log(`Home file server setup script downloaded from ${req.ip} with ${entry.by}'s code (${entry.uses} of ${HOME_SETUP_DOWNLOADS})`);
+  res.send(script);
+});
+
 if (fileStore.remote) {
   console.log(`✅ Photos and map files are on the file server at ${FILE_SERVER_URL}`);
 } else {
