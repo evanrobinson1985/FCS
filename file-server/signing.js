@@ -72,6 +72,13 @@ function verifyLink(secret, area, rel, expires, download, signature, now = Date.
   return safeEqual(signature || "", linkSignature(secret, area, rel, e, download));
 }
 
+// True if the link was made with the secret, even if it has expired (an
+// expired link is normal; a wrong signature means someone made it up)
+function linkWasSigned(secret, area, rel, expires, download, signature) {
+  const e = Number(expires);
+  return Number.isInteger(e) && safeEqual(signature || "", linkSignature(secret, area, rel, e, download));
+}
+
 // ---- requests from the website ----
 function apiSignature(secret, method, pathAndQuery, time, nonce, bodyHash) {
   return hmac(secret, `api\n${method.toUpperCase()}\n${pathAndQuery}\n${time}\n${nonce}\n${bodyHash}`);
@@ -106,6 +113,13 @@ function makeUploadTicket(secret, fields, now = Date.now(), sameUploadAs = null)
   return { id, ticket: `${token}.${hmac(secret, `upload\n${token}`)}`, expires: body.e };
 }
 
+// True if the ticket was made with the secret, even if it has expired
+function uploadTicketWasSigned(secret, ticket) {
+  if (typeof ticket !== "string" || ticket.length > 4000) return false;
+  const dot = ticket.lastIndexOf(".");
+  return dot > 0 && safeEqual(ticket.slice(dot + 1), hmac(secret, `upload\n${ticket.slice(0, dot)}`));
+}
+
 // The ticket's fields if it's genuine, for a real file path and size, and
 // not expired (graceSeconds lets the website accept a "finished" note a
 // little after the upload's own deadline). Otherwise null.
@@ -126,7 +140,7 @@ function readUploadTicket(secret, ticket, { now = Date.now(), graceSeconds = 0 }
 
 module.exports = {
   UPLOAD_TICKET_MINUTES, makeUploadTicket, readUploadTicket,
-  AREAS, isArea, cleanPath, sha256, EMPTY_SHA256, safeEqual, checkSecret,
+  AREAS, isArea, cleanPath, sha256, EMPTY_SHA256, safeEqual, checkSecret, linkWasSigned, uploadTicketWasSigned,
   LINK_BUCKET_SECONDS, API_WINDOW_SECONDS,
   linkSignature, linkExpiry, linkPath, makeLink, verifyLink,
   apiSignature, apiHeaders,

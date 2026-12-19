@@ -429,6 +429,39 @@ describe("the website with its files on the file server", () => {
   });
 });
 
+describe("attacks on the file server show in the website's Security Alerts", () => {
+  test("forged requests, made-up links and attack patterns are logged there; an expired link isn't", async () => {
+    const get = (p, headers = {}) => fetch(base + p, { headers });
+    // someone trying the management part without the website's signature
+    assert.equal((await get("/api/list?area=maps", { "cf-connecting-ip": "203.0.113.150", "X-FCS-Signature": "bogus" })).status, 403);
+    // a download link with a made-up signature, and an expired but genuine one
+    assert.equal((await get("/f/maps/geotiff/x.tif?e=9999999999&s=made-up", { "cf-connecting-ip": "203.0.113.151" })).status, 403);
+    const expired = signing.makeLink(base, SECRET, "maps", "geotiff/x.tif", { now: Date.now() - 3600 * 1000 });
+    assert.equal((await fetch(expired, { headers: { "cf-connecting-ip": "203.0.113.152" } })).status, 403);
+    // script injection in the address is refused outright; a probe for .env is just logged
+    assert.equal((await get("/f/maps/%3Cscript%3Ealert(1)%3C/script%3E", { "cf-connecting-ip": "203.0.113.153" })).status, 403);
+    assert.equal((await get("/.env", { "cf-connecting-ip": "203.0.113.154", "user-agent": "sqlmap/1.7" })).status, 404);
+    // an upload with a made-up permission
+    assert.equal((await fetch(base + "/up?offset=0", { method: "PUT", headers: { "X-FCS-Upload": "abc.def", "cf-connecting-ip": "203.0.113.155" }, body: "x" })).status, 403);
+
+    await app.locals.checkFileServerVirusFinds();
+    const groups = (await request(app).get("/api/security-alerts").set(wm)).body.groups;
+    const g = (ip) => groups.find((x) => x.ip === ip);
+    assert.ok(g("203.0.113.150").categories.forged);
+    assert.equal(g("203.0.113.150").events[0].detail, "On the home file server (photos and maps)");
+    assert.match(g("203.0.113.150").events[0].url, /^files: \/api\/list/);
+    assert.equal(g("203.0.113.150").events[0].urgent, true, "a forged management request is emailed");
+    assert.ok(g("203.0.113.151").categories.forged);
+    assert.ok(!g("203.0.113.152"), "an expired link isn't an attack");
+    assert.ok(g("203.0.113.153").categories.xss);
+    assert.ok(g("203.0.113.154").categories.probe && g("203.0.113.154").categories.tool);
+    assert.ok(g("203.0.113.155").categories.forged);
+    await app.locals.checkFileServerVirusFinds();
+    const again = (await request(app).get("/api/security-alerts").set(wm)).body.groups.find((x) => x.ip === "203.0.113.150");
+    assert.equal(again.count, 1, "nothing is listed twice");
+  });
+});
+
 describe("the home server's health emails", () => {
   async function emailsDuring(action) {
     const originalLog = console.log;

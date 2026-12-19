@@ -954,7 +954,7 @@ function loadSecurityEvents() {
   try {
     if (fs.existsSync(SECURITY_EVENTS_FILE)) {
       const data = JSON.parse(fs.readFileSync(SECURITY_EVENTS_FILE, "utf8"));
-      if (data && Array.isArray(data.events)) return { events: data.events, reviewedAt: data.reviewedAt || null, virusFindsSeenUntil: Number(data.virusFindsSeenUntil) || 0 };
+      if (data && Array.isArray(data.events)) return { events: data.events, reviewedAt: data.reviewedAt || null, virusFindsSeenUntil: Number(data.virusFindsSeenUntil) || 0, fileServerFindsSeenUntil: Number(data.fileServerFindsSeenUntil) || 0 };
     }
   } catch (err) {
     console.error("Error loading security events:", err);
@@ -6395,6 +6395,24 @@ async function checkFileServerVirusFinds() {
       "The data server deleted the file", { urgent: true, noSuspicion: true });
     n++;
   }
+  // ...and attacks on the file server itself, under the attacker's address
+  let attacks = [];
+  try { attacks = await fileStore.securityFinds(securityLog.fileServerFindsSeenUntil || 0); } catch { attacks = []; }
+  for (const f of attacks) {
+    if (!f || typeof f.at !== "number" || typeof f.category !== "string") continue;
+    securityLog.fileServerFindsSeenUntil = Math.max(securityLog.fileServerFindsSeenUntil || 0, f.at);
+    if (!attackDetect.CATEGORY_LABELS[f.category]) continue;
+    const fakeReq = {
+      ip: String(f.ip || "unknown").slice(0, 60),
+      method: String(f.method || "GET").slice(0, 10),
+      originalUrl: `files: ${String(f.url || "").slice(0, 280)}`,
+      headers: { "user-agent": String(f.userAgent || "").slice(0, 200) },
+      user: null,
+    };
+    recordSecurityEvent(fakeReq, [{ category: f.category, field: "file server", sample: String(f.sample || "").slice(0, 200) }],
+      "On the home file server (photos and maps)", { noSuspicion: true, ...(f.urgent === true ? { urgent: true } : {}) });
+    n++;
+  }
   if (n) saveSecurityLogSoon();
   return n;
 }
@@ -6512,7 +6530,7 @@ const HOME_SETUP_DOWNLOADS = 3;
 const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
 let homeSetupMisses = 0;
 let homeSetupNewSecret = null; // made here when the website has no key yet
-const HOME_SETUP_FILES = ["server.js", "signing.js", "virus-scan.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md"];
+const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md"];
 const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
 
 function homeSetupSecret() {
@@ -6532,7 +6550,8 @@ function buildHomeSetupScript(entry) {
     .replace("'@@TUNNEL_TOKEN@@'", `'${quoted(entry.tunnel || "")}'`)
     .replace("'@@TAILSCALE_KEY@@'", `'${quoted(entry.tailscale || "")}'`);
   const files = HOME_SETUP_FILES.map((f) => {
-    const b64 = fs.readFileSync(path.join(dir, f)).toString("base64").replace(/.{1,76}/g, "$&\n");
+    // (attack-detect.js is shared with the website: lib/attack-detect.js)
+    const b64 = fs.readFileSync(f === "attack-detect.js" ? path.join(__dirname, "lib", f) : path.join(dir, f)).toString("base64").replace(/.{1,76}/g, "$&\n");
     return `write_file ${f} <<'B64'\n${b64}B64`;
   }).join("\n") + "\nFILES_FROM_WEBSITE=1";
   return script.replace("#@@FILES@@", () => files);
@@ -9923,7 +9942,7 @@ app.post("/api/security-alerts/reviewed", authenticateToken, requireRole("webmas
 
 app.delete("/api/security-alerts", authenticateToken, requireRole("webmaster"), (req, res) => {
   const removed = securityLog.events.length;
-  securityLog = { events: [], reviewedAt: new Date().toISOString(), virusFindsSeenUntil: securityLog.virusFindsSeenUntil || 0 };
+  securityLog = { events: [], reviewedAt: new Date().toISOString(), virusFindsSeenUntil: securityLog.virusFindsSeenUntil || 0, fileServerFindsSeenUntil: securityLog.fileServerFindsSeenUntil || 0 };
   saveSecurityLogSoon();
   console.log(`Security alerts cleared by ${req.user.username} (${removed} events)`);
   res.json({ success: true, removed });

@@ -223,6 +223,21 @@ it running through short outages.
 
 ## Updating
 
-Copy the new `server.js`, `signing.js` and `virus-scan.js` over the old ones, then
-`sudo systemctl restart fcs-files`. Update the website and this server
-together: they share the signing rules in `signing.js`.
+Easiest: make a new code in **Website Management → Home File Server Setup**
+and run its line on the server again. It updates the code and keeps the
+files and settings.
+
+By hand: copy the new `server.js`, `signing.js`, `virus-scan.js`,
+`health-check.js` and `../lib/attack-detect.js` (as `attack-detect.js`) over
+the old ones, then `sudo systemctl restart fcs-files`. Update the website
+and this server together: they share the signing rules in `signing.js`.
+
+## Security Alerts
+
+Attacks on this server show up in the website's **Security Alerts**,
+marked "On the home file server": requests to the management part that the
+website didn't sign (emailed), download links or upload permissions that
+were made up or altered (an expired one is normal and isn't counted),
+script/database/path-trick attacks in an address (refused), known attack
+tools, and probes for files like `/.env`. The website collects them every
+3 minutes.

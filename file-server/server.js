@@ -34,6 +34,12 @@ const path = require("path");
 const crypto = require("crypto");
 const signing = require("./signing");
 const { createScanner } = require("./virus-scan");
+// Recognises attacks in a request (shared with the website: installed here
+// as attack-detect.js; in the repository it's lib/attack-detect.js)
+let attackDetect = null;
+for (const where of ["./attack-detect", "../lib/attack-detect"]) {
+  try { attackDetect = require(where); break; } catch { /* try the next */ }
+}
 
 // What a file's first bytes must look like for its name, so a file can't
 // pass itself off as a photo or map it isn't
@@ -114,6 +120,30 @@ function createFileServer(options = {}) {
   // them with GET /api/virus-finds). Kept in memory: the website asks every
   // few minutes, and each find is in this server's log as well.
   const virusFinds = [];
+
+  // Attacks on this server, for the website's Security Alerts (it collects
+  // them with GET /api/security-finds, with the virus finds). At most 30 an
+  // hour from one address are kept, 500 in all.
+  const securityFinds = [];
+  const findsPerIp = new Map(); // ip -> { hour, count }
+  const clientIp = (req) => String(req.headers["cf-connecting-ip"] || req.socket.remoteAddress || "").replace(/^::ffff:/, "").slice(0, 60);
+  function noteAttack(req, url, category, sample, extra = {}) {
+    const ip = clientIp(req);
+    const hour = Math.floor(Date.now() / 3600000);
+    const r = findsPerIp.get(ip);
+    const rate = r && r.hour === hour ? r : { hour, count: 0 };
+    findsPerIp.set(ip, rate);
+    if (findsPerIp.size > 5000) findsPerIp.delete(findsPerIp.keys().next().value);
+    if (++rate.count > 30) return;
+    const address = (url.pathname + url.search).replace(/([?&])s=[^&]*/g, "$1s=[removed]").slice(0, 300);
+    securityFinds.push({
+      id: crypto.randomBytes(6).toString("hex"), at: Date.now(), ip, method: String(req.method).slice(0, 10), url: address,
+      category, sample: String(sample).slice(0, 200), userAgent: String(req.headers["user-agent"] || "").slice(0, 200), ...extra,
+    });
+    if (securityFinds.length > 500) securityFinds.splice(0, securityFinds.length - 500);
+    log(`security: ${category} from ${ip}: ${req.method} ${address}`);
+  }
+  const BLOCK = new Set(["sqli", "xss", "traversal", "command", "template", "nosql"]);
   async function vet(file, area, rel, check, who = {}) {
     let head;
     try { head = await readHead(file); } catch { head = Buffer.alloc(0); }
@@ -174,6 +204,10 @@ function createFileServer(options = {}) {
     const cors = corsHeaders(req);
     if (!signing.isArea(area) || !signing.cleanPath(rel) ||
         !signing.verifyLink(secret, area, rel, url.searchParams.get("e"), download, url.searchParams.get("s"))) {
+      // An expired link is normal; one that was never signed isn't
+      if (!(signing.isArea(area) && signing.cleanPath(rel) && signing.linkWasSigned(secret, area, rel, url.searchParams.get("e"), download, url.searchParams.get("s")))) {
+        noteAttack(req, url, "forged", url.searchParams.get("s") ? "a download link with a made-up or altered signature" : "a download link without a signature");
+      }
       return send(res, 403, "This link has expired or isn't valid. Open the file from the website again.", cors);
     }
     const full = resolve(area, rel);
@@ -337,6 +371,10 @@ function createFileServer(options = {}) {
     const t = signing.readUploadTicket(secret, String(req.headers["x-fcs-upload"] || ""));
     const full = t && resolve(t.area, t.rel);
     if (!t || !full) {
+      const given = String(req.headers["x-fcs-upload"] || "");
+      if (!signing.uploadTicketWasSigned(secret, given)) {
+        noteAttack(req, url, given ? "forged" : "probe", given ? "an upload with a made-up or altered permission" : "an upload without the website's permission");
+      }
       req.resume();
       return send(res, 403, { error: "This upload's permission has expired or isn't valid. Start the upload again from the website." }, cors);
     }
@@ -452,6 +490,15 @@ function createFileServer(options = {}) {
 
   async function handleApi(req, res, url) {
     if (!checkApiSignature(req, url)) {
+      // Only the website can sign these. (A right signature outside the
+      // time window is the clocks disagreeing, not an attack.)
+      const t = Number(req.headers["x-fcs-time"]);
+      const nonce = String(req.headers["x-fcs-nonce"] || "");
+      const rightSig = Number.isInteger(t) && signing.safeEqual(String(req.headers["x-fcs-signature"] || ""),
+        signing.apiSignature(secret, req.method, url.pathname + url.search, String(t), nonce, String(req.headers["x-fcs-body-sha256"] || "")));
+      if (!rightSig) noteAttack(req, url, "forged", "a request to the management part (upload/list/delete) not signed by the website", { urgent: true });
+      else if (seenNonces.has(nonce)) noteAttack(req, url, "forged", "a copy of an earlier request from the website, sent again", { urgent: true });
+      else log(`refused a website request: the clocks differ by ${Math.round(Date.now() / 1000 - t)} s`);
       req.resume();
       return send(res, 403, { error: "Not allowed." });
     }
@@ -469,6 +516,10 @@ function createFileServer(options = {}) {
     }
     if (op === "/api/usage" && req.method === "GET") {
       return send(res, 200, { pictures: await usage("pictures"), maps: await usage("maps") });
+    }
+    if (op === "/api/security-finds" && req.method === "GET") {
+      const since = Number(url.searchParams.get("since")) || 0;
+      return send(res, 200, securityFinds.filter((f) => f.at > since));
     }
     if (op === "/api/virus-finds" && req.method === "GET") {
       const since = Number(url.searchParams.get("since")) || 0;
@@ -512,6 +563,15 @@ function createFileServer(options = {}) {
     res.setHeader("Referrer-Policy", "no-referrer");
     let url;
     try { url = new URL(req.url, "http://files.local"); } catch { return send(res, 400, "Bad request"); }
+    // (requests to /api/ are checked by their signature instead: only the
+    // website can make them, and one it didn't sign is logged as forged)
+    if (attackDetect && !url.pathname.startsWith("/api/")) {
+      const found = attackDetect.scanRequestLine({ originalUrl: req.url, path: url.pathname, userAgent: req.headers["user-agent"] });
+      if (found.length) {
+        found.slice(0, 3).forEach((f) => noteAttack(req, url, f.category, `${f.field ? f.field + ": " : ""}${f.sample}`));
+        if (found.some((f) => BLOCK.has(f.category))) { req.resume(); return send(res, 403, "Not allowed"); }
+      }
+    }
     try {
       if (url.pathname === "/healthz") return send(res, 200, "ok");
       if (url.pathname.startsWith("/f/")) {

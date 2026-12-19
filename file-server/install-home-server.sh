@@ -203,6 +203,7 @@ if [ "$FILES_FROM_WEBSITE" != 1 ]; then
   for f in server.js signing.js virus-scan.js health-check.js package.json fcs-files.service fcs-health.service fcs-health.timer fcs-files.env.example README.md; do
     [ -f "$HERE/$f" ] && cp "$HERE/$f" "$APP_DIR/$f"
   done
+  [ -f "$HERE/../lib/attack-detect.js" ] && cp "$HERE/../lib/attack-detect.js" "$APP_DIR/attack-detect.js"
 fi
 chown -R root:root "$APP_DIR"
 chmod 755 "$APP_DIR"; chmod 644 "$APP_DIR"/*
@@ -281,26 +282,38 @@ if ! placeholder "$SITE_ORIGIN"; then
   else warn "couldn't look up $domain's nameservers"; fi
 fi
 
-# ---- 7. Remote dashboard (optional) ---------------------------------------------------
-bold "7. Remote control from your PC (optional)"
-if ! placeholder "$TAILSCALE_KEY" || yes_no "  Set up Tailscale and the Cockpit dashboard so you can manage this machine from anywhere?" y; then
-  if ! command -v tailscale >/dev/null 2>&1; then
-    curl -fsSL https://tailscale.com/install.sh | sh >/dev/null 2>&1 && ok "installed Tailscale" || warn "couldn't install Tailscale"
-  fi
-  if command -v tailscale >/dev/null 2>&1; then
-    if tailscale status >/dev/null 2>&1; then ok "Tailscale is already signed in"
-    elif ! placeholder "$TAILSCALE_KEY"; then
-      tailscale up --authkey="$TAILSCALE_KEY" --hostname=fcks-files >/dev/null 2>&1 && ok "Tailscale is signed in as fcks-files" || warn "the Tailscale key didn't work"
-    else
-      echo "  Sign in to Tailscale: open the address below on your phone or PC."
-      tailscale up --hostname=fcks-files --timeout=10m || warn "Tailscale isn't signed in; run: sudo tailscale up"
-    fi
-    ufw allow in on tailscale0 >/dev/null 2>&1 && ok "this machine can be reached over Tailscale"
-  fi
-  apt-get install -y -q --no-install-recommends cockpit >/dev/null 2>&1 && systemctl enable --now cockpit.socket >/dev/null 2>&1 \
-    && ok "Cockpit is on: from a device on your Tailscale, open https://fcks-files:9090 and log in with this machine's username and password" \
-    || warn "couldn't install Cockpit"
+# ---- 7. Remote access: SSH, Tailscale and the Cockpit dashboard -------------------------
+bold "7. Remote access (so it never needs a keyboard or screen again)"
+# SSH: a terminal (and file copying with WinSCP/SFTP) from another computer
+apt-get install -y -q openssh-server >/dev/null 2>&1
+systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now ssh.socket >/dev/null 2>&1
+ok "SSH is on"
+# Tailscale: a private network between this machine and your own devices, from anywhere
+if ! command -v tailscale >/dev/null 2>&1; then
+  curl -fsSL https://tailscale.com/install.sh | sh >/dev/null 2>&1 && ok "installed Tailscale" || warn "couldn't install Tailscale"
 fi
+if command -v tailscale >/dev/null 2>&1; then
+  systemctl enable --now tailscaled >/dev/null 2>&1
+  if tailscale status >/dev/null 2>&1; then ok "Tailscale is signed in"
+  elif ! placeholder "$TAILSCALE_KEY"; then
+    tailscale up --authkey="$TAILSCALE_KEY" --hostname=fcks-files >/dev/null 2>&1 && ok "Tailscale is signed in as fcks-files" || warn "the Tailscale key didn't work; run: sudo tailscale up"
+  else
+    echo "  Sign in to Tailscale: open the address it shows below on your phone or PC and log in"
+    echo "  (waits up to 10 minutes; you can also do it later with: sudo tailscale up)."
+    tailscale up --hostname=fcks-files --timeout=10m || warn "Tailscale isn't signed in yet; run later: sudo tailscale up"
+  fi
+  ufw allow in on tailscale0 >/dev/null 2>&1 && ok "your Tailscale devices can reach this machine (SSH and Cockpit)"
+fi
+# Cockpit: a web dashboard - terminal, logs, services, updates, storage, and files
+if apt-get install -y -q --no-install-recommends cockpit >/dev/null 2>&1; then
+  apt-get install -y -q cockpit-files >/dev/null 2>&1 && ok "Cockpit's file manager is installed (add or move files from the browser)"
+  systemctl enable --now cockpit.socket >/dev/null 2>&1
+  ok "Cockpit is on: from a device on your Tailscale, open https://fcks-files:9090 and log in with this machine's username and password"
+else
+  warn "couldn't install Cockpit"
+fi
+lan_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i=="src") print $(i+1)}')
+[ -n "$lan_ip" ] && echo "  At home you can also use this machine's local address: ssh $(logname 2>/dev/null || echo you)@$lan_ip"
 
 # ---- 8. Starting by itself after a power cut ------------------------------------------------
 bold "8. Starting by itself after a power cut (no keyboard or screen needed)"
