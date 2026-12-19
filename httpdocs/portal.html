@@ -1449,7 +1449,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=33"></script>
+<script src="js/tips.js?v=34"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
@@ -5426,10 +5426,26 @@ function loadFcsDatabaseTable() {
           <strong>&#129430; &ldquo;You didn&rsquo;t say the magic word&rdquo; screen shown</strong>
           <table style="border-collapse: collapse; margin-top: 6px; font-size: 14px;">
             <thead><tr><th></th><th style="padding: 4px 10px; text-align: right;">Today</th><th style="padding: 4px 10px; text-align: right;">Last 7 days</th><th style="padding: 4px 10px; text-align: right;">Last 30 days</th><th style="padding: 4px 10px; text-align: right;">All time</th></tr></thead>
-            <tbody>${row('Wrong passwords', 'password')}${row('Hacking attempts', 'attack')}</tbody>
+            <tbody>${row('Wrong passwords', 'password')}${row('Hacking attempts', 'attack')}${row('Opened directly', 'curious')}</tbody>
           </table>
-          <div style="color: #666; font-size: 12px; margin-top: 6px;">Counted since ${escapeStatsHtml(new Date(l.since).toLocaleDateString())}. Wrong passwords: 3 wrong in a row, a locked-out account, or a session ended for wrong passwords. Hacking attempts: blocked attacks, restricted accounts and programs caught by the trap link. Opening it from the Magic Word link isn&rsquo;t counted, and a reload within 2 minutes counts once.</div>
+          <div style="color: #666; font-size: 12px; margin-top: 6px;">Counted since ${escapeStatsHtml(new Date(l.since).toLocaleDateString())}. Wrong passwords: locked out after too many wrong passwords in a row, or a session ended for wrong passwords. Hacking attempts: blocked attacks, restricted accounts and programs caught by the trap link. Opened directly: someone curious or a bot opening the screen's address without being sent there (the Magic Word link on this site isn&rsquo;t counted). A reload within 2 minutes counts once.</div>
+          ${recentLockouts(l.recent)}
         </div>`;
+    }
+    function recentLockouts(recent) {
+      if (!Array.isArray(recent) || !recent.length) return '';
+      const kinds = { password: 'Wrong passwords', attack: 'Hacking attempt', curious: 'Opened directly' };
+      const rows = recent.map(r => `<tr>
+          <td style="padding: 3px 8px 3px 0; white-space: nowrap;">${escapeStatsHtml(new Date(r.at).toLocaleString())}</td>
+          <td style="padding: 3px 8px; font-family: monospace;">${escapeStatsHtml(r.ip)}</td>
+          <td style="padding: 3px 8px;">${escapeStatsHtml(kinds[r.mode] || r.mode)}</td>
+          <td style="padding: 3px 8px;">${r.who ? escapeStatsHtml(r.who) : '&mdash;'}</td>
+          <td style="padding: 3px 0 3px 8px; color: #666; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeStatsHtml(r.agent || '')}">${escapeStatsHtml(r.agent || '')}</td>
+        </tr>`).join('');
+      return `<details style="margin-top: 8px;"><summary style="cursor: pointer;">Recent (${recent.length}): who saw it, with IP addresses</summary>
+        <div style="overflow-x: auto;"><table style="border-collapse: collapse; margin-top: 6px; font-size: 13px;">
+          <thead><tr><th style="text-align: left; padding: 3px 8px 3px 0;">When</th><th style="text-align: left; padding: 3px 8px;">IP address</th><th style="text-align: left; padding: 3px 8px;">Why</th><th style="text-align: left; padding: 3px 8px;">Account tried</th><th style="text-align: left; padding: 3px 0 3px 8px;">Browser / tool</th></tr></thead>
+          <tbody>${rows}</tbody></table></div></details>`;
     }
 
     function renderSecurityAlerts(data) {

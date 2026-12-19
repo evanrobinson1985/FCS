@@ -4579,19 +4579,38 @@ describe("attack detection and Security Alerts", () => {
     assert.equal(urgent(ev("ip-match", "low"), 1), false);
   });
 
-  test("counts how often the magic-word screen is shown, by version (not the fun link, not reloads)", async () => {
+  test("counts the magic-word screen only when the site really sent someone there, and names the account", async () => {
     const before = (await alerts()).lockouts;
     assert.ok(before && before.today && before.total);
+    // just opening the address (a bot following the link, or someone curious) counts as "opened directly"
+    await request(app).get("/security-lockout").set("X-Forwarded-For", "203.0.113.84");
+    await request(app).get("/security-lockout?mode=password").set("X-Forwarded-For", "203.0.113.84");
+    await request(app).get("/security-lockout?mode=attack").set("X-Forwarded-For", "203.0.113.84");
+    await request(app).get("/security-lockout?play=1").set("X-Forwarded-For", "203.0.113.83"); // the site's own fun link
+    let after = (await alerts()).lockouts;
+    assert.equal(after.today.password - before.today.password, 0);
+    assert.equal(after.today.attack - before.today.attack, 0);
+    assert.equal(after.today.curious - before.today.curious, 1, "once per address (a reload counts once)");
+    assert.equal(after.recent[0].ip, "203.0.113.84");
+    assert.equal(after.recent[0].mode, "curious");
+    assert.ok(!after.recent.some((r) => r.ip === "203.0.113.83"), "the fun link isn't listed");
+    // a real lockout: wrong passwords until the site locks this address out
+    let res;
+    for (let i = 0; i < 20; i++) {
+      res = await request(app).post("/api/login").set("X-Forwarded-For", "203.0.113.81").send({ username: "lockme-test", password: "wrong-" + i });
+      if (res.status === 429) break;
+    }
+    assert.equal(res.status, 429);
+    assert.equal(res.body.lockout, "password");
     await request(app).get("/security-lockout?mode=password").set("X-Forwarded-For", "203.0.113.81");
     await request(app).get("/security-lockout?mode=password").set("X-Forwarded-For", "203.0.113.81"); // a reload
-    await request(app).get("/security-lockout?mode=attack").set("X-Forwarded-For", "203.0.113.81");
-    await request(app).get("/security-lockout?mode=attack").set("X-Forwarded-For", "203.0.113.82");
-    await request(app).get("/security-lockout?play=1").set("X-Forwarded-For", "203.0.113.83"); // just for fun
-    const after = (await alerts()).lockouts;
+    after = (await alerts()).lockouts;
     assert.equal(after.today.password - before.today.password, 1);
-    assert.equal(after.today.attack - before.today.attack, 2);
-    assert.equal(after.total.attack - before.total.attack, 2);
     assert.equal(after.month.password - before.month.password, 1);
+    assert.deepEqual([after.recent[0].ip, after.recent[0].mode, after.recent[0].who], ["203.0.113.81", "password", "lockme-test"]);
+    const g = await groupFor("203.0.113.81");
+    assert.ok(g && g.categories.bruteforce, "the lockout is in Security Alerts");
+    assert.match(JSON.stringify(g), /lockme-test\\?" locked out after \d+ wrong passwords in a row \(no such account\)/);
   });
 
   test("a reset email asked for someone's account is listed (where from), without emailing webmasters", async () => {

@@ -1141,10 +1141,13 @@ let lockoutStats = (() => {
   }
   return { since: new Date().toISOString(), total: { password: 0, attack: 0 }, days: {} };
 })();
+if (!Array.isArray(lockoutStats.recent)) lockoutStats.recent = [];
+const LOCKOUT_RECENT_MAX = 100;
 let lockoutStatsTimer = null;
 const lockoutSeen = new Map(); // "ip mode" -> time
 const floridaDay = (t = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(t);
-function countLockout(req, mode) {
+// mode: "password", "attack", or "curious" (the address opened by hand or by a bot)
+function countLockout(req, mode, who = "") {
   const key = `${req.ip} ${mode}`;
   const now = Date.now();
   if (now - (lockoutSeen.get(key) || 0) < 2 * 60 * 1000) return;
@@ -1152,7 +1155,10 @@ function countLockout(req, mode) {
   if (lockoutSeen.size > 5000) lockoutSeen.delete(lockoutSeen.keys().next().value);
   const day = floridaDay();
   const d = lockoutStats.days[day] || (lockoutStats.days[day] = { password: 0, attack: 0 });
-  d[mode]++;
+  d[mode] = (d[mode] || 0) + 1;
+  lockoutStats.recent.unshift({ at: new Date(now).toISOString(), ip: String(req.ip || "unknown").replace(/^::ffff:/, "").slice(0, 45), mode,
+    who: String(who || "").slice(0, 60), agent: String(req.headers["user-agent"] || "").slice(0, 160) });
+  lockoutStats.recent.length = Math.min(lockoutStats.recent.length, LOCKOUT_RECENT_MAX);
   lockoutStats.total[mode] = (lockoutStats.total[mode] || 0) + 1;
   const days = Object.keys(lockoutStats.days).sort();
   days.slice(0, Math.max(0, days.length - LOCKOUT_STATS_DAYS)).forEach((k) => delete lockoutStats.days[k]);
@@ -1171,23 +1177,42 @@ function countLockout(req, mode) {
 // Totals for today, the last 7 and 30 days, and since counting began
 function lockoutSummary() {
   const sum = (n) => {
-    const out = { password: 0, attack: 0 };
+    const out = { password: 0, attack: 0, curious: 0 };
     for (let i = 0; i < n; i++) {
       const d = lockoutStats.days[floridaDay(new Date(Date.now() - i * 86400000))];
-      if (d) { out.password += d.password || 0; out.attack += d.attack || 0; }
+      if (d) { out.password += d.password || 0; out.attack += d.attack || 0; out.curious += d.curious || 0; }
     }
     return out;
   };
-  return { since: lockoutStats.since, today: sum(1), week: sum(7), month: sum(30), total: { ...lockoutStats.total } };
+  return { since: lockoutStats.since, today: sum(1), week: sum(7), month: sum(30), total: { curious: 0, ...lockoutStats.total }, recent: lockoutStats.recent.slice(0, 50) };
 }
 
-function sendLockoutPage(req, res, mode, status = 200) {
-  if (req.query.play !== "1") countLockout(req, mode === "attack" ? "attack" : "password");
+// The page itself can be opened by anyone (a bot following the Magic Word
+// link, someone typing the address), so a visit to /security-lockout is only
+// counted when this site really just sent that address there: a lockout, a
+// session ended for wrong passwords, a restricted account or a blocked attack.
+const lockoutsIssued = new Map(); // "ip mode" -> time
+function noteLockoutIssued(req, mode, who = "") {
+  lockoutsIssued.set(`${req.ip} ${mode}`, { at: Date.now(), who });
+  if (lockoutsIssued.size > 5000) lockoutsIssued.delete(lockoutsIssued.keys().next().value);
+}
+function takeLockoutIssued(req, mode) {
+  const key = `${req.ip} ${mode}`;
+  const issued = lockoutsIssued.get(key); // kept, so a reload counts the same way (once, see countLockout)
+  return issued && Date.now() - issued.at < 10 * 60 * 1000 ? issued : null;
+}
+function sendLockoutPage(req, res, mode, status = 200, count = mode, who = "") {
+  if (count && req.query.play !== "1") countLockout(req, count, who);
   const ip = String(req.ip || "unknown").replace(/^::ffff:/, "").replace(/[^0-9A-Fa-f:.]/g, "").slice(0, 45) || "unknown";
   const html = LOCKOUT_TEMPLATE.replace("{{MODE}}", mode === "attack" ? "attack" : "password").replace("{{IP}}", ip);
   res.status(status).set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).send(html);
 }
-app.get("/security-lockout", (req, res) => sendLockoutPage(req, res, req.query.mode === "attack" ? "attack" : "password"));
+app.get("/security-lockout", (req, res) => {
+  const mode = req.query.mode === "attack" ? "attack" : "password";
+  const issued = takeLockoutIssued(req, mode);
+  // not sent here by the site: someone curious, or a bot following the link
+  sendLockoutPage(req, res, mode, 200, issued ? mode : "curious", issued ? issued.who : "");
+});
 
 // Injection-type findings that, in a page a browser opens without a real
 // login, mean an attack worth stopping (not just logging)
@@ -1216,6 +1241,7 @@ app.use((req, res, next) => {
   // An address that followed the trap link is refused for a while
   if (blockedAddresses.isBlocked(clientAddress(req))) {
     if (req.method === "GET" && /text\/html/.test(String(req.headers.accept || ""))) return sendLockoutPage(req, res, "attack", 403);
+    noteLockoutIssued(req, "attack");
     return res.status(403).json({ error: "Access denied.", lockout: "attack" });
   }
   next();
@@ -1285,7 +1311,7 @@ app.use((req, res, next) => {
       console.error("Attack check of a request failed:", err);
     }
   });
-  if (blocked && isApiCall) return res.status(403).json({ error: "Access denied.", lockout: "attack" });
+  if (blocked && isApiCall) { noteLockoutIssued(req, "attack"); return res.status(403).json({ error: "Access denied.", lockout: "attack" }); }
   if (blocked) return sendLockoutPage(req, res, "attack", 403);
   next();
 });
@@ -3301,6 +3327,11 @@ function passwordConfirmRefusal(req, res, message) {
   if (signedOut && req.user.role === "webmaster") {
     return res.status(401).json({ error: PASSWORD_CONFIRM_SIGNED_OUT, signedOut: true, quiet: true });
   }
+  if (signedOut) {
+    noteLockoutIssued(req, "password", req.user.username);
+    recordSecurityEvent(req, [{ category: "bruteforce", field: "password",
+      sample: `"${req.user.username}" signed out after ${PASSWORD_CONFIRM_MAX} wrong passwords in a row (confirming the password while logged in)` }], "Signed out", { urgent: false });
+  }
   return res.status(401).json(signedOut ? { error: PASSWORD_CONFIRM_SIGNED_OUT, signedOut: true } : { error: message });
 }
 // A password to check against a stored hash: text of a sensible length
@@ -3572,11 +3603,13 @@ function authenticateToken(req, res, next) {
     ) {
       // Restricting an account ends its sessions: say why
       if (isRestricted(liveUser) && (!decoded.id || decoded.id === liveUser.id)) {
+        noteLockoutIssued(req, "attack");
         return res.status(403).json({ error: restrictedMessage(liveUser), restricted: true });
       }
       return res.status(401).json({ error: "Your session has ended. Please log in again." });
     }
     if (isRestricted(liveUser)) {
+      noteLockoutIssued(req, "attack");
       return res.status(403).json({ error: restrictedMessage(liveUser), restricted: true });
     }
     // Logged out: the token (and its view-only partner) is dead from then on,
@@ -3673,6 +3706,10 @@ function wrongPasswordReply(req, res, username) {
   const left = siteConfig.loginLockoutThreshold - (f ? f.count : 0);
   const minutes = siteConfig.loginLockoutMinutes;
   if (left <= 0) {
+    // the try that reaches the limit: say in Security Alerts which account
+    noteLockoutIssued(req, "password", String(username).slice(0, 40));
+    recordSecurityEvent(req, [{ category: "bruteforce", field: "username",
+      sample: `"${String(username).slice(0, 40)}" locked out after ${siteConfig.loginLockoutThreshold} wrong passwords in a row${loadUsers().some((u) => u.username === username) ? "" : " (no such account)"}` }], "Locked out", { urgent: false });
     return res.status(429).json({
       error: `Too many failed login attempts. Please try again in ${minutes} minutes.`,
       lockout: "password",
@@ -3731,6 +3768,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       // "too many attempts" after a few tries would show the name exists.
       if (isAddressLockedOut(username, clientAddress(req)) || isUnknownLoginLockedOut(username)) {
         recordSecurityEvent(req, [{ category: "bruteforce", field: "username", sample: `"${username.slice(0, 40)}" (no such account)` }]);
+        noteLockoutIssued(req, "password", username.slice(0, 40));
         return res.status(429).json({
           error: `Too many failed login attempts. Please try again in ${siteConfig.loginLockoutMinutes} minutes.`,
           lockout: "password",
@@ -3774,6 +3812,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
       Date.now() - new Date(user.lastFailedLogin).getTime() < lockoutMs;
     if (accountLocked || (user.role !== "webmaster" && isAddressLockedOut(user.username, clientAddress(req)))) {
       recordSecurityEvent(req, [{ category: "bruteforce", field: "username", sample: `"${user.username}" (a real ${user.role} account)` }]);
+      noteLockoutIssued(req, "password", user.username);
       return res.status(429).json({
         error: `Too many failed login attempts. Please try again in ${siteConfig.loginLockoutMinutes} minutes.`,
         lockout: "password",
@@ -3827,6 +3866,7 @@ app.post("/api/login", authLimiter, express.json(), async (req, res) => {
     }
 
     if (isRestricted(user)) {
+      noteLockoutIssued(req, "attack");
       return res.status(403).json({ error: restrictedMessage(user), restricted: true });
     }
 

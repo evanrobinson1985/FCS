@@ -402,7 +402,7 @@
     { id: 'wm-alerts', tab: 'website-management', staff: true, target: '#security-alerts-section', title: 'Security Alerts',
       text: 'Attacks the site stopped, grouped by address, with whether a member account was involved. Most are bots and are just listed here; you\'re only emailed about serious ones (a forged login, a member\'s account or address, or a sustained attack). Password reset requests are listed here too, so you can see who asked for one. Export (CSV) saves every logged attack as a spreadsheet; Export (JSON) keeps every detail.' },
     { id: 'wm-lockouts', tab: 'website-management', staff: true, target: '#security-alerts-section', title: 'Magic word counts',
-      text: 'At the top of Security Alerts, counts show how often the "you didn\'t say the magic word" screen was shown today, this week and this month: for too many wrong passwords, and for hacking attempts.' },
+      text: 'At the top of Security Alerts, counts show how often the "you didn\'t say the magic word" screen was shown today, this week and this month: for too many wrong passwords, for hacking attempts, and when someone curious or a bot opens it directly. Open "Recent" under the counts to see each one\'s IP address and the account they tried.' },
     { id: 'wm-downloads', tab: 'website-management', staff: true, target: '#downloads-section', title: 'Tracing an export',
       text: 'If a cave list ever turns up where it shouldn\'t, put its Export ID in here to see who made it, when, and from where.' },
     { id: 'wm-staff', tab: 'website-management', staff: true, target: '#staff-activity-section', title: 'Staff Activity',
