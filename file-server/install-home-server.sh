@@ -272,6 +272,14 @@ elif ! placeholder "$TUNNEL_TOKEN" && command -v cloudflared >/dev/null 2>&1; th
 else
   warn "no tunnel token yet. Make the tunnel in Cloudflare, put its token in the website's setup form, and run the new command."
 fi
+# The tunnel's address (files.<domain>) needs the domain's DNS to be on Cloudflare
+if ! placeholder "$SITE_ORIGIN"; then
+  domain=$(printf '%s' "$SITE_ORIGIN" | sed -E 's#^https?://##; s#^www\.##; s#[:/].*$##')
+  ns=$(resolvectl query --type=NS "$domain" 2>/dev/null | grep -oiE '[a-z0-9.-]+\.(com|net|org|io)\b' | grep -vi "^$domain$" | sort -u | tr '\n' ' ')
+  if printf '%s' "$ns" | grep -qi 'ns\.cloudflare\.com'; then ok "$domain's DNS is on Cloudflare ($ns)"
+  elif [ -n "$ns" ]; then warn "$domain's DNS is NOT on Cloudflare yet (its nameservers: $ns). The tunnel's files.$domain address needs it - see the website's setup page."
+  else warn "couldn't look up $domain's nameservers"; fi
+fi
 
 # ---- 7. Remote dashboard (optional) ---------------------------------------------------
 bold "7. Remote control from your PC (optional)"
@@ -294,6 +302,94 @@ if ! placeholder "$TAILSCALE_KEY" || yes_no "  Set up Tailscale and the Cockpit 
     || warn "couldn't install Cockpit"
 fi
 
+# ---- 8. Starting by itself after a power cut ------------------------------------------------
+bold "8. Starting by itself after a power cut (no keyboard or screen needed)"
+# Ubuntu's boot menu waits forever after an unclean shutdown (a power cut),
+# and a disk check that finds a problem can stop and ask; neither may wait
+# for a keyboard here.
+grub_changed=0
+if [ -f /etc/default/grub ]; then
+  if grep -qE '^GRUB_RECORDFAIL_TIMEOUT=' /etc/default/grub; then
+    grep -qE '^GRUB_RECORDFAIL_TIMEOUT=5$' /etc/default/grub || { sed -i -E 's/^GRUB_RECORDFAIL_TIMEOUT=.*/GRUB_RECORDFAIL_TIMEOUT=5/' /etc/default/grub; grub_changed=1; }
+  else echo 'GRUB_RECORDFAIL_TIMEOUT=5' >> /etc/default/grub; grub_changed=1; fi
+  if ! grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=.*fsck\.repair=yes' /etc/default/grub; then
+    if grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
+      sed -i -E 's/^GRUB_CMDLINE_LINUX_DEFAULT="([^"]*)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 fsck.repair=yes"/' /etc/default/grub
+    else echo 'GRUB_CMDLINE_LINUX_DEFAULT="fsck.repair=yes"' >> /etc/default/grub; fi
+    grub_changed=1
+  fi
+  if [ "$grub_changed" = 1 ]; then
+    update-grub >/dev/null 2>&1 && ok "after a power cut it boots straight on (no waiting at the boot menu) and repairs its disks by itself" \
+      || warn "couldn't update the boot menu settings (update-grub)"
+  else ok "it boots straight on after a power cut and repairs its disks by itself"; fi
+fi
+
+# The encryption password: with full-disk encryption Ubuntu asks for it on
+# the screen before anything starts, so after a power cut the machine would
+# sit there until someone types it. It can unlock by itself instead.
+CRYPT_NAME="" CRYPT_DEV=""
+while read -r name type; do
+  [ "$type" = crypt ] || continue
+  dev=$(cryptsetup status "$name" 2>/dev/null | awk '$1 == "device:" {print $2}')
+  if [ -n "$dev" ] && grep -qE "^${name}[[:space:]]" /etc/crypttab 2>/dev/null; then CRYPT_NAME=$name; CRYPT_DEV=$dev; break; fi
+done < <(lsblk -rno NAME,TYPE 2>/dev/null)
+if [ -z "$CRYPT_NAME" ]; then
+  ok "the system disk isn't encrypted, so nothing is asked for at power-on"
+else
+  current_key=$(awk -v n="$CRYPT_NAME" '$1 == n {print $3}' /etc/crypttab)
+  if [ -n "$current_key" ] && [ "$current_key" != none ] && [ -f "$current_key" ]; then
+    ok "the encrypted disk already unlocks by itself at power-on"
+  elif command -v clevis >/dev/null 2>&1 && clevis luks list -d "$CRYPT_DEV" 2>/dev/null | grep -q tpm2; then
+    ok "the encrypted disk already unlocks by itself at power-on (with this machine's security chip)"
+  else
+    echo "  The system disk is encrypted, so at every power-on Ubuntu waits for its password"
+    echo "  on the screen. With no keyboard or screen, it would never start after a power cut."
+    tpm2=0
+    [ "$(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null)" = 2 ] && tpm2=1
+    if [ "$tpm2" = 1 ]; then
+      echo "  This machine has a TPM 2 security chip: the disk can unlock only inside this machine,"
+      echo "  so the drive on its own is still useless to a thief."
+    else
+      echo "  This machine has no TPM 2 security chip, so the unlocking key is kept inside the machine:"
+      echo "  after this, the encryption no longer protects the files if the whole machine is stolen."
+    fi
+    if yes_no "  Make it unlock by itself at power-on?" y; then
+      echo "  Type the disk's current encryption password when asked (the one you type at power-on)."
+      if [ "$tpm2" = 1 ]; then
+        apt-get install -y -q clevis clevis-tpm2 clevis-luks clevis-initramfs >/dev/null 2>&1
+        if clevis luks bind -d "$CRYPT_DEV" tpm2 '{"pcr_ids":"7"}' < /dev/tty && update-initramfs -u -k all >/dev/null 2>&1; then
+          ok "the disk now unlocks with the security chip (the password still works too)"
+        else warn "it didn't work; the disk still asks for its password at power-on"; fi
+      else
+        KEY=/etc/luks/fcks-boot.key
+        install -d -m 0700 /etc/luks
+        [ -f "$KEY" ] || { dd if=/dev/urandom of="$KEY" bs=512 count=8 status=none; chmod 0400 "$KEY"; }
+        if cryptsetup luksAddKey "$CRYPT_DEV" "$KEY" < /dev/tty; then
+          cp /etc/crypttab /etc/crypttab.before-auto-unlock
+          awk -v n="$CRYPT_NAME" -v k="$KEY" 'BEGIN{OFS=" "} $1 == n {$3 = k} {print}' /etc/crypttab.before-auto-unlock > /etc/crypttab
+          install -d /etc/cryptsetup-initramfs
+          grep -qs '^KEYFILE_PATTERN=' /etc/cryptsetup-initramfs/conf-hook && sed -i -E 's#^KEYFILE_PATTERN=.*#KEYFILE_PATTERN="/etc/luks/*.key"#' /etc/cryptsetup-initramfs/conf-hook \
+            || echo 'KEYFILE_PATTERN="/etc/luks/*.key"' >> /etc/cryptsetup-initramfs/conf-hook
+          grep -qs '^UMASK=0077' /etc/initramfs-tools/initramfs.conf || echo 'UMASK=0077' >> /etc/initramfs-tools/initramfs.conf
+          update-initramfs -u -k all >/dev/null 2>&1
+          # Only keep it if the key really is in the start-up image; otherwise put everything back
+          if lsinitramfs "/boot/initrd.img-$(uname -r)" 2>/dev/null | grep -q 'cryptroot/keyfiles/'; then
+            ok "the disk now unlocks by itself at power-on (the password still works too)"
+          else
+            cp /etc/crypttab.before-auto-unlock /etc/crypttab
+            update-initramfs -u -k all >/dev/null 2>&1
+            warn "it couldn't be set up safely, so nothing was changed: the disk still asks for its password"
+          fi
+        else warn "that password wasn't accepted; nothing was changed"; fi
+      fi
+    else
+      warn "left as it is: after a power cut someone has to type the disk password on a keyboard"
+    fi
+  fi
+fi
+echo "  (The 'login:' prompt on the screen after it starts is normal: the file server and the"
+echo "   tunnel are already running behind it, and nobody needs to log in.)"
+
 # ---- Done -----------------------------------------------------------------------------
 bold "Finished"
 echo "  File server:   $( [ "$healthy" = 1 ] && echo running || echo 'NOT running - journalctl -u fcs-files -n 30')"
@@ -301,7 +397,7 @@ echo "  Storage:       $(df -h --output=avail "$DATA_DIR" | tail -1 | tr -d ' ')
 echo "  Tunnel:        $(systemctl is-active --quiet cloudflared 2>/dev/null && echo connected || echo 'not connected yet')"
 echo
 echo "  Still to do by hand:"
-echo "   - In this machine's BIOS: set 'After Power Loss' to 'Power On'."
+echo "   - In this machine's BIOS: set 'After Power Loss' to 'Power On' (and no power-on password)."
 echo "   - In Cloudflare: give the tunnel the public hostname 'files', HTTP, localhost:8787."
 echo "   - Then follow the last steps shown on the website's Home File Server Setup page."
 echo
