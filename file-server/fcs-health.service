@@ -1,0 +1,11 @@
+# Checks the home server's health (disks, storage, space, failed services,
+# power cuts) and writes the result for the website, which emails the
+# webmaster about problems. Started by fcs-health.timer.
+[Unit]
+Description=FCS home server health check
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /opt/fcs-file-server/health-check.js
+Nice=10

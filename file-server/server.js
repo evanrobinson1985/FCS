@@ -79,6 +79,7 @@ function createFileServer(options = {}) {
   const maxUpload = (options.maxUploadMb || 250) * 1024 * 1024;
   const log = options.log || ((...a) => console.log(new Date().toISOString(), ...a));
   const scanner = options.scanner || createScanner({ command: options.virusScan });
+  const healthFile = options.healthFile === undefined ? "/var/lib/fcs-health/status.json" : options.healthFile;
   if (!signing.checkSecret(secret)) throw new Error("FILE_SERVER_SECRET must be at least 32 characters.");
   if (!/^https?:\/\/[^/]+$/.test(siteOrigin)) throw new Error("SITE_ORIGIN must be the website's address, like https://example.org");
   for (const dir of Object.values(roots)) fs.mkdirSync(dir, { recursive: true });
@@ -459,7 +460,12 @@ function createFileServer(options = {}) {
     if (op === "/api/health" && req.method === "GET") {
       let free = null;
       try { const s = await fsp.statfs(roots.maps); free = s.bavail * s.bsize; } catch { /* older Node */ }
-      return send(res, 200, { ok: true, freeBytes: free, virusScan: scanner.name });
+      // What health-check.js (run by fcs-health.timer) last found, if anything
+      let checks = null;
+      if (healthFile) {
+        try { checks = JSON.parse(await fsp.readFile(healthFile, "utf8")); } catch { checks = null; }
+      }
+      return send(res, 200, { ok: true, freeBytes: free, virusScan: scanner.name, checks });
     }
     if (op === "/api/usage" && req.method === "GET") {
       return send(res, 200, { pictures: await usage("pictures"), maps: await usage("maps") });
@@ -545,6 +551,7 @@ if (require.main === module) {
       mapsDir: env.MAPS_DIR || path.join(__dirname, "storage", "cave-maps"),
       maxUploadMb: parseInt(env.MAX_UPLOAD_MB || "250", 10),
       virusScan: env.VIRUS_SCAN || "clamdscan",
+      healthFile: env.HEALTH_FILE || "/var/lib/fcs-health/status.json",
     });
   } catch (err) {
     console.error("FATAL:", err.message);

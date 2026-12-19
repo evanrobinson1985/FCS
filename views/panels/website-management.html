@@ -298,6 +298,11 @@
         <div><button type="button" class="btn-primary" onclick="makeHomeServerSetupCode()">Make Setup Code</button></div>
       </div>
       <div id="hs-result" style="margin-top: 10px;"></div>
+      <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #e5e5e5;">
+        <strong>Is it healthy?</strong> The website asks the home server every 10 minutes and emails webmasters about disk errors, a failing drive, a missing storage drive, low space, failed services, power cuts, and when it stops answering for 30 minutes (and when it's back).
+        <div style="margin-top: 6px;"><button type="button" class="btn-success" onclick="checkHomeServer()">Check Home Server</button></div>
+        <div id="hs-health" style="margin-top: 6px;"></div>
+      </div>
     </div>
 
     <div class="control-section" id="cave-history-section">

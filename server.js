@@ -6401,6 +6401,102 @@ async function checkFileServerVirusFinds() {
 app.locals.checkFileServerVirusFinds = checkFileServerVirusFinds; // for the test suite
 if (fileStore.remote && process.env.NODE_ENV !== "test") setInterval(() => { checkFileServerVirusFinds().catch(() => {}); }, 3 * 60 * 1000).unref();
 
+// ---- Home file server health -------------------------------------------------
+// The home server checks itself (file-server/health-check.js: disk errors,
+// failing drives, a missing storage drive, low space, failed services,
+// power cuts) and passes the result on in GET /api/health. Asked every 10
+// minutes; webmasters are emailed about each new problem once, when the
+// home server hasn't answered for 30 minutes, and when it's back.
+const HOME_HEALTH_FILE = path.join(DATA_DIR, "home-server-health.json");
+const HOME_OFFLINE_EMAIL_MS = 30 * 60 * 1000;
+const HOME_CHECKS_STALE_MS = 2 * 60 * 60 * 1000;
+function loadHomeHealth() {
+  try { const s = JSON.parse(fs.readFileSync(HOME_HEALTH_FILE, "utf8")); if (s && typeof s === "object") return { emailed: {}, ...s }; } catch { /* first time */ }
+  return { emailed: {}, offlineSince: null, offlineEmailed: false, lastReachableAt: null, lastCheckAt: null, health: null };
+}
+function saveHomeHealth(state) {
+  try { writeFileAtomicSync(HOME_HEALTH_FILE, JSON.stringify(state, null, 2)); } catch (err) { console.error("Couldn't save the home server's health:", err.message); }
+}
+const HOME_SEVERITY_WORD = { critical: "SERIOUS", warning: "Warning", info: "Note" };
+function describeHomeProblems(list) {
+  return list.map((p) => `- ${HOME_SEVERITY_WORD[p.severity] || "Note"}: ${String(p.text || "").slice(0, 600)}`).join("\n");
+}
+function emailHomeServer(subject, text) {
+  return sendAdminNotification(getNotificationRecipients(["webmaster"]), `Florida Cave and Karst Survey - Home file server: ${subject}`,
+    text + "\n\nThe home file server holds the cave photos and map files. Details: Website Management -> Home File Server Setup -> Check Home Server.")
+    .catch((err) => console.error("Couldn't email about the home server:", err));
+}
+async function checkHomeServerHealth(now = Date.now()) {
+  if (!fileStore.remote) return null;
+  const state = loadHomeHealth();
+  state.lastCheckAt = new Date(now).toISOString();
+  let health;
+  try {
+    health = await fileStore.health();
+  } catch (err) {
+    if (!state.offlineSince) state.offlineSince = new Date(now).toISOString();
+    state.lastError = String(err.message || err).slice(0, 300);
+    if (!state.offlineEmailed && now - Date.parse(state.offlineSince) >= HOME_OFFLINE_EMAIL_MS) {
+      state.offlineEmailed = true;
+      console.warn(`Home file server not answering since ${state.offlineSince}`);
+      await emailHomeServer("not answering",
+        `The home file server hasn't answered the website since ${state.offlineSince} (${state.lastError}).\n\n` +
+        "Members can't see or upload photos and maps until it's back. Likely causes: the power or internet is off at the house, " +
+        "the machine didn't start again after a power cut, or the Cloudflare tunnel is down. You'll get another email when it answers again.");
+    }
+    saveHomeHealth(state);
+    return state;
+  }
+  const checks = health && health.checks && typeof health.checks === "object" ? health.checks : null;
+  const problems = (checks && Array.isArray(checks.problems) ? checks.problems : [])
+    .filter((p) => p && typeof p.id === "string")
+    .slice(0, 50)
+    .map((p) => ({ id: p.id.slice(0, 160), severity: ["critical", "warning", "info"].includes(p.severity) ? p.severity : "info", text: String(p.text || "").slice(0, 600) }));
+  if (checks && checks.checkedAt && now - Date.parse(checks.checkedAt) > HOME_CHECKS_STALE_MS) {
+    problems.push({ id: `stale:${String(checks.checkedAt).slice(0, 40)}`, severity: "warning", text: `The home server's health check last ran at ${String(checks.checkedAt).slice(0, 40)}, so its disks aren't being watched. On the server: systemctl status fcs-health.timer` });
+  }
+  const wasOffline = state.offlineEmailed;
+  const since = state.offlineSince;
+  state.offlineSince = null;
+  state.offlineEmailed = false;
+  state.lastError = null;
+  state.lastReachableAt = new Date(now).toISOString();
+  state.health = { freeBytes: health.freeBytes ?? null, checkedAt: checks ? checks.checkedAt || null : null, bootedAt: checks ? checks.bootedAt || null : null, problems };
+
+  const fresh = problems.filter((p) => !state.emailed[p.id]);
+  // forget problems that have gone, so they're emailed again if they come back
+  const open = new Set(problems.map((p) => p.id));
+  for (const id of Object.keys(state.emailed)) if (!open.has(id)) delete state.emailed[id];
+  fresh.forEach((p) => { state.emailed[p.id] = new Date(now).toISOString(); });
+
+  if (wasOffline) {
+    console.log("Home file server answering again");
+    await emailHomeServer("back online",
+      `The home file server is answering again (it stopped at ${since}).` +
+      (problems.length ? `\n\nIt reports:\n${describeHomeProblems(problems)}` : "\n\nIt reports no problems."));
+  } else if (fresh.length) {
+    const worst = fresh.some((p) => p.severity === "critical") ? "SERIOUS problem" : fresh.some((p) => p.severity === "warning") ? "problem found" : "restarted";
+    console.warn(`Home file server: ${fresh.map((p) => p.id).join(", ")}`);
+    await emailHomeServer(worst,
+      `The home file server found ${fresh.length === 1 ? "this" : "these"}:\n${describeHomeProblems(fresh)}` +
+      (problems.length > fresh.length ? `\n\nStill open from before:\n${describeHomeProblems(problems.filter((p) => !fresh.includes(p)))}` : ""));
+  }
+  saveHomeHealth(state);
+  return state;
+}
+app.locals.checkHomeServerHealth = checkHomeServerHealth; // for the test suite
+if (fileStore.remote && process.env.NODE_ENV !== "test") {
+  setTimeout(() => { checkHomeServerHealth().catch(() => {}); }, 60 * 1000).unref();
+  setInterval(() => { checkHomeServerHealth().catch(() => {}); }, 10 * 60 * 1000).unref();
+}
+
+app.post("/api/home-server/check", authenticateToken, requireRole("webmaster"), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!fileStore.remote) return res.json({ configured: false });
+  const state = await checkHomeServerHealth();
+  res.json({ configured: true, reachable: !state.offlineSince, offlineSince: state.offlineSince, lastError: state.lastError || null, health: state.health, lastReachableAt: state.lastReachableAt });
+});
+
 // ---- Home file server setup -----------------------------------------------
 // Website Management -> Home File Server Setup makes a short code (valid 30
 // minutes, 3 downloads); on the home server the webmaster then types just
@@ -6416,7 +6512,7 @@ const HOME_SETUP_DOWNLOADS = 3;
 const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
 let homeSetupMisses = 0;
 let homeSetupNewSecret = null; // made here when the website has no key yet
-const HOME_SETUP_FILES = ["server.js", "signing.js", "virus-scan.js", "package.json", "fcs-files.service", "fcs-files.env.example", "README.md"];
+const HOME_SETUP_FILES = ["server.js", "signing.js", "virus-scan.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md"];
 const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
 
 function homeSetupSecret() {

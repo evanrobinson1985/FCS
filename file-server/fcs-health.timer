@@ -1,0 +1,10 @@
+# 3 minutes after every start, then every 30 minutes
+[Unit]
+Description=FCS home server health check, every 30 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target

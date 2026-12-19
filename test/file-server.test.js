@@ -29,7 +29,8 @@ const fakeScanner = {
   name: "fake",
   scan: async (file) => (fs.readFileSync(file).includes("EICAR-TEST-MARKER") ? { clean: false, virus: "Eicar-Test-Signature" } : { clean: true }),
 };
-const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner });
+const HEALTH_FILE = path.join(ROOT, "home", "health", "status.json");
+const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner, healthFile: HEALTH_FILE });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TIFF = Buffer.concat([Buffer.from("49492a00", "hex"), Buffer.from("TIFFDATA")]);
 
@@ -425,6 +426,67 @@ describe("the website with its files on the file server", () => {
       fileServer = startFileServer();
       await new Promise((r) => fileServer.listen(Number(base.split(":").pop()), "127.0.0.1", r));
     }
+  });
+});
+
+describe("the home server's health emails", () => {
+  async function emailsDuring(action) {
+    const originalLog = console.log;
+    const lines = [];
+    console.log = (...args) => { lines.push(args.join(" ")); originalLog(...args); };
+    try { await action(); } finally { console.log = originalLog; }
+    return lines.filter((l) => /Home file server: /.test(l));
+  }
+  const writeHealth = (problems) => {
+    fs.mkdirSync(path.dirname(HEALTH_FILE), { recursive: true });
+    fs.writeFileSync(HEALTH_FILE, JSON.stringify({ checkedAt: new Date().toISOString(), bootId: "b1", bootedAt: new Date().toISOString(), problems }));
+  };
+  const check = (now) => app.locals.checkHomeServerHealth(now);
+
+  test("a new problem is emailed once; one that goes and comes back is emailed again", async () => {
+    writeHealth([]);
+    assert.deepEqual(await emailsDuring(() => check()), [], "nothing to say");
+    writeHealth([{ id: "smart-failed:/dev/sda", severity: "critical", text: "The drive /dev/sda says it is failing." }]);
+    let mails = await emailsDuring(() => check());
+    assert.equal(mails.length, 1);
+    assert.match(mails[0], /Home file server: SERIOUS problem/);
+    assert.match(mails[0], /SERIOUS: The drive \/dev\/sda says it is failing/);
+    assert.deepEqual(await emailsDuring(() => check()), [], "not again every 10 minutes");
+    writeHealth([
+      { id: "smart-failed:/dev/sda", severity: "critical", text: "The drive /dev/sda says it is failing." },
+      { id: "power-cut:b1", severity: "info", text: "The server started again after a power cut." },
+    ]);
+    mails = await emailsDuring(() => check());
+    assert.equal(mails.length, 1);
+    assert.match(mails[0], /Home file server: restarted/);
+    assert.match(mails[0], /Still open from before/);
+    writeHealth([]);
+    await emailsDuring(() => check());
+    writeHealth([{ id: "smart-failed:/dev/sda", severity: "critical", text: "The drive /dev/sda says it is failing." }]);
+    assert.equal((await emailsDuring(() => check())).length, 1, "it came back");
+    const status = await request(app).post("/api/home-server/check").set(wm);
+    assert.equal(status.body.reachable, true);
+    assert.equal(status.body.health.problems[0].severity, "critical");
+    assert.equal((await request(app).post("/api/home-server/check").set(member)).status, 403);
+  });
+
+  test("not answering for 30 minutes is emailed once, and so is coming back", async () => {
+    writeHealth([]);
+    await new Promise((r) => fileServer.close(r));
+    const t0 = Date.now();
+    try {
+      assert.deepEqual(await emailsDuring(() => check(t0)), [], "a short blip isn't emailed");
+      const mails = await emailsDuring(() => check(t0 + 31 * 60 * 1000));
+      assert.equal(mails.length, 1);
+      assert.match(mails[0], /Home file server: not answering/);
+      assert.deepEqual(await emailsDuring(() => check(t0 + 41 * 60 * 1000)), [], "once");
+    } finally {
+      fileServer = startFileServer();
+      await new Promise((r) => fileServer.listen(Number(base.split(":").pop()), "127.0.0.1", r));
+    }
+    const back = await emailsDuring(() => check(t0 + 51 * 60 * 1000));
+    assert.equal(back.length, 1);
+    assert.match(back[0], /Home file server: back online/);
   });
 });
 

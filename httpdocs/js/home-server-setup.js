@@ -13,6 +13,38 @@
     b.onclick = async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Select it and copy'; } };
     return b;
   }
+  // "Check Home Server": asks it now (the website also does every 10 minutes)
+  window.checkHomeServer = async function () {
+    const out = document.getElementById('hs-health');
+    out.textContent = 'Asking the home server…';
+    let d;
+    try {
+      const res = await fetch('/api/home-server/check', { method: 'POST' });
+      d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `The server said ${res.status}.`);
+    } catch (e) { out.textContent = e.message; return; }
+    out.textContent = '';
+    if (!d.configured) { out.textContent = 'The website isn\'t using a home file server yet (FILE_SERVER_URL isn\'t set).'; return; }
+    if (!d.reachable) {
+      out.appendChild(el('p', `Not answering since ${new Date(d.offlineSince).toLocaleString()}: ${d.lastError || ''}`, 'color:#b3261e;font-weight:600;margin:4px 0;'));
+      return;
+    }
+    const h = d.health || {};
+    const facts = [
+      'Answering',
+      h.freeBytes != null ? `${(h.freeBytes / 1e12).toFixed(2)} TB free` : null,
+      h.bootedAt ? `running since ${new Date(h.bootedAt).toLocaleString()}` : null,
+      h.checkedAt ? `last self-check ${new Date(h.checkedAt).toLocaleString()}` : 'no self-check yet (run the setup again to add it)',
+    ].filter(Boolean).join(' · ');
+    out.appendChild(el('p', facts, 'color:#1f5d27;font-weight:600;margin:4px 0;'));
+    const probs = h.problems || [];
+    if (!probs.length) { out.appendChild(el('p', 'No problems found.', 'margin:2px 0;')); return; }
+    const ul = el('ul', null, 'margin:4px 0 0 18px;');
+    const color = { critical: '#b3261e', warning: '#7a4a00', info: '#555' };
+    probs.forEach((p) => ul.appendChild(el('li', p.text, `color:${color[p.severity] || '#555'};`)));
+    out.appendChild(ul);
+  };
+
   window.makeHomeServerSetupCode = async function () {
     const out = document.getElementById('hs-result');
     out.textContent = 'Making a code…';

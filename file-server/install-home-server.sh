@@ -200,7 +200,7 @@ FILES_FROM_WEBSITE=0
 if [ "$FILES_FROM_WEBSITE" != 1 ]; then
   HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)
   [ -f "$HERE/server.js" ] && [ -f "$HERE/signing.js" ] || fail "the file server's code isn't here. Use the command from the website, or run this from the file-server folder."
-  for f in server.js signing.js virus-scan.js package.json fcs-files.service fcs-files.env.example README.md; do
+  for f in server.js signing.js virus-scan.js health-check.js package.json fcs-files.service fcs-health.service fcs-health.timer fcs-files.env.example README.md; do
     [ -f "$HERE/$f" ] && cp "$HERE/$f" "$APP_DIR/$f"
   done
 fi
@@ -389,6 +389,23 @@ else
 fi
 echo "  (The 'login:' prompt on the screen after it starts is normal: the file server and the"
 echo "   tunnel are already running behind it, and nobody needs to log in.)"
+
+# ---- 9. Health check and emails -------------------------------------------------------------
+bold "9. Health check (the website emails you about problems)"
+apt-get install -y -q smartmontools >/dev/null 2>&1 || warn "couldn't install smartmontools (drive self-checks)"
+if [ -f "$APP_DIR/health-check.js" ]; then
+  cp "$APP_DIR/fcs-health.service" "$APP_DIR/fcs-health.timer" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now fcs-health.timer >/dev/null 2>&1
+  if node "$APP_DIR/health-check.js" >/tmp/fcs-health-first.txt 2>&1; then
+    ok "health check: $(cat /tmp/fcs-health-first.txt)"
+  else warn "the health check didn't run: $(tail -1 /tmp/fcs-health-first.txt)"; fi
+  rm -f /tmp/fcs-health-first.txt
+  echo "  It runs 3 minutes after every start and every 30 minutes: disk errors, failing drives,"
+  echo "  the storage drive missing, low space, failed services and power cuts. The website asks"
+  echo "  for the result every 10 minutes and emails the webmaster about anything new - and if"
+  echo "  this machine stops answering for 30 minutes."
+fi
 
 # ---- Done -----------------------------------------------------------------------------
 bold "Finished"
