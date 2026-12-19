@@ -87,10 +87,14 @@ for (const dir of [...new Set([DATA_DIR, "/"])]) {
     const total = s.blocks * s.bsize;
     const free = s.bavail * s.bsize;
     if (!total) continue;
-    const pct = (free / total) * 100;
-    if (pct < 10) {
-      const level = pct < 3 ? "critical" : "warning";
-      problem(`space:${dir}:${level}`, level, `${dir === "/" ? "The system disk" : "The storage for photos and maps"} is ${Math.round(100 - pct)}% full (${(free / 1e9).toFixed(1)} GB free).`);
+    const used = 100 - (free / total) * 100;
+    // 80%, 90% and 97% full: each step is emailed once (the id names the step, not the exact %)
+    const step = used >= 97 ? 97 : used >= 90 ? 90 : used >= 80 ? 80 : 0;
+    if (step) {
+      const what = dir === "/" ? "The system disk" : "The storage for photos and maps";
+      problem(`space:${dir}:${step}`, step === 97 ? "critical" : "warning",
+        `${what} is ${Math.floor(used)}% full (${(free / 1e9).toFixed(1)} GB free of ${(total / 1e9).toFixed(0)} GB).` +
+        (step === 80 ? " It's past 80%: time to plan more space." : ""));
     }
   } catch { /* not there */ }
 }

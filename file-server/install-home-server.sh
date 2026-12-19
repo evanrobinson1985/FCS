@@ -415,7 +415,7 @@ if [ -f "$APP_DIR/health-check.js" ]; then
   else warn "the health check didn't run: $(tail -1 /tmp/fcs-health-first.txt)"; fi
   rm -f /tmp/fcs-health-first.txt
   echo "  It runs 3 minutes after every start and every 30 minutes: disk errors, failing drives,"
-  echo "  the storage drive missing, low space, failed services and power cuts. The website asks"
+  echo "  the storage drive missing, storage 80%/90%/97% full, failed services and power cuts. The website asks"
   echo "  for the result every 10 minutes and emails the webmaster about anything new - and if"
   echo "  this machine stops answering for 30 minutes."
 fi

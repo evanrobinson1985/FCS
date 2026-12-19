@@ -6493,7 +6493,9 @@ async function checkHomeServerHealth(now = Date.now()) {
       `The home file server is answering again (it stopped at ${since}).` +
       (problems.length ? `\n\nIt reports:\n${describeHomeProblems(problems)}` : "\n\nIt reports no problems."));
   } else if (fresh.length) {
-    const worst = fresh.some((p) => p.severity === "critical") ? "SERIOUS problem" : fresh.some((p) => p.severity === "warning") ? "problem found" : "restarted";
+    const worst = fresh.some((p) => p.severity === "critical") ? "SERIOUS problem"
+      : fresh.every((p) => String(p.id).startsWith("space:")) ? "storage filling up"
+      : fresh.some((p) => p.severity === "warning") ? "problem found" : "restarted";
     console.warn(`Home file server: ${fresh.map((p) => p.id).join(", ")}`);
     await emailHomeServer(worst,
       `The home file server found ${fresh.length === 1 ? "this" : "these"}:\n${describeHomeProblems(fresh)}` +

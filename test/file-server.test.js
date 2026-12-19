@@ -503,6 +503,24 @@ describe("the home server's health emails", () => {
     assert.equal((await request(app).post("/api/home-server/check").set(member)).status, 403);
   });
 
+  test("storage passing 80% full is emailed once, and again at 90%", async () => {
+    writeHealth([]);
+    await emailsDuring(() => check());
+    const at = (step, sev) => ({ id: `space:/srv/fcs-files:${step}`, severity: sev, text: `The storage for photos and maps is ${step}% full.` });
+    writeHealth([at(80, "warning")]);
+    let mails = await emailsDuring(() => check());
+    assert.equal(mails.length, 1);
+    assert.match(mails[0], /Home file server: storage filling up/);
+    assert.match(mails[0], /80% full/);
+    assert.deepEqual(await emailsDuring(() => check()), [], "not again while it stays past 80%");
+    writeHealth([at(90, "warning")]);
+    mails = await emailsDuring(() => check());
+    assert.equal(mails.length, 1);
+    assert.match(mails[0], /90% full/);
+    writeHealth([]);
+    await emailsDuring(() => check());
+  });
+
   test("not answering for 30 minutes is emailed once, and so is coming back", async () => {
     writeHealth([]);
     await new Promise((r) => fileServer.close(r));
