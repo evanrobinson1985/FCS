@@ -54,6 +54,42 @@ bold "Florida Cave and Karst Survey - home file server setup"
 echo "This takes about 10-20 minutes, mostly downloading updates."
 echo "You'll be asked a few yes/no questions. Nothing needs to be typed in or pasted."
 
+# ---- 0. The clock -----------------------------------------------------------
+# A new machine's clock can be months out (a flat BIOS battery). Signed requests
+# between the website and this machine are refused if the clocks differ by more
+# than 5 minutes, and updates can fail, so it's set first: from the internet
+# time servers if they answer, otherwise from the time the website reports.
+bold "0. The clock"
+timedatectl set-ntp true 2>/dev/null || true
+clock_from_web() {
+  local url d
+  for url in "${SITE_ORIGIN:-}" https://www.google.com https://cloudflare.com; do
+    placeholder "$url" && continue
+    d=$(curl -sI -m 15 "$url" 2>/dev/null | tr -d '\r' | awk -F': ' 'tolower($1)=="date"{print $2; exit}')
+    [ -n "$d" ] && date -d "$d" +%s >/dev/null 2>&1 && { echo "$d"; return 0; }
+  done
+  return 1
+}
+if web_date=$(clock_from_web); then
+  diff=$(( $(date -d "$web_date" +%s) - $(date +%s) )); diff=${diff#-}
+  if [ "$diff" -gt 120 ]; then
+    date -s "$web_date" >/dev/null && hwclock --systohc 2>/dev/null
+    ok "the clock was off by $((diff / 86400)) days $(((diff % 86400) / 60)) minutes; set to $(date '+%b %d %Y %H:%M %Z')"
+  else ok "the clock is right: $(date '+%b %d %Y %H:%M %Z')"; fi
+else warn "couldn't check the clock (no answer from the internet)"; fi
+
+# Ubuntu's own automatic updates often run on a new machine's first minutes
+# online and hold the package system: wait for them instead of stopping.
+apt-get() { command apt-get -o DPkg::Lock::Timeout=1800 "$@"; }
+if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1 || pgrep -f unattended-upgr >/dev/null 2>&1; then
+  echo "  Ubuntu is installing its own updates right now. Waiting for it to finish"
+  echo "  (this can take 10-20 minutes on a new machine; leave it running)..."
+  for _ in $(seq 1 180); do
+    fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1 || break
+    sleep 10
+  done
+fi
+
 # ---- 1. Updates, automatic security updates, firewall ----------------------
 bold "1. Updates and firewall"
 apt-get update -q || fail "couldn't download the list of updates. Is the network cable in? (check: ip a)"
@@ -76,7 +112,7 @@ for _ in 1 2 3 4 5 6; do
   sleep 5
 done
 if timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -q yes; then ok "the clock is synchronised"
-else warn "the clock isn't synchronised yet. It usually is within a few minutes; the website refuses requests if the clocks differ by over 5 minutes."; fi
+else warn "the internet time servers haven't answered yet; the clock was set from the website above, and the timer keeps trying."; fi
 
 # ---- 2. Node.js -------------------------------------------------------------
 bold "2. Node.js"
