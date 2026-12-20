@@ -39,8 +39,13 @@ warn() { printf '  \033[33m!!\033[0m  %s\n' "$*"; }
 fail() { printf '\n\033[31mStopped: %s\033[0m\n' "$*"; exit 1; }
 # Questions are read from the keyboard even though the script itself comes
 # through a pipe
-ask() { local reply; printf '%s ' "$1" > /dev/tty; read -r reply < /dev/tty || reply=""; printf '%s' "$reply"; }
-yes_no() { # yes_no "Question?" default(y/n)
+# FCS_UNATTENDED=1: run by the updater (fcs-update.sh, the website's Update
+# button) - no keyboard, so no questions: anything that would need an answer
+# is left as it is.
+UNATTENDED=${FCS_UNATTENDED:-0}
+ask() { local reply; [ "$UNATTENDED" = 1 ] && return 0; printf '%s ' "$1" > /dev/tty; read -r reply < /dev/tty || reply=""; printf '%s' "$reply"; }
+yes_no() { # yes_no "Question?" default(y/n); unattended: always no (change nothing)
+  [ "$UNATTENDED" = 1 ] && return 1
   local d="$2" r
   r=$(ask "$1 $([ "$d" = y ] && echo '[Y/n]' || echo '[y/N]')")
   r=${r:-$d}
@@ -57,11 +62,11 @@ if [ -f "$0" ] && [ "${0##*/}" = setup.sh ] && grep -q "^SHARED_SECRET='[0-9a-f]
 fi
 # Through a pipe (curl ... | sudo bash), sudo on newer Ubuntu doesn't pass
 # the keyboard on, so the questions below could never be answered.
-if [ ! -t 0 ]; then
+if [ "$UNATTENDED" != 1 ] && [ ! -t 0 ]; then
   fail "the setup can't read the keyboard when it comes through a pipe ( | sudo bash ). Make a new code on the website and type the command it shows (curl -sLo setup.sh ... && sudo bash setup.sh)."
 fi
 grep -qi ubuntu /etc/os-release 2>/dev/null || warn "This doesn't look like Ubuntu; carrying on anyway."
-if [ ! -r /dev/tty ]; then fail "it needs a keyboard to answer a few questions (run it on the server's own screen or over SSH)."; fi
+if [ "$UNATTENDED" != 1 ] && [ ! -r /dev/tty ]; then fail "it needs a keyboard to answer a few questions (run it on the server's own screen or over SSH)."; fi
 
 bold "Florida Cave and Karst Survey - home file server setup"
 echo "This takes about 10-20 minutes, mostly downloading updates."
@@ -204,6 +209,7 @@ else
   echo
   for i in "${!labels[@]}"; do echo "    $((i + 1))) ${labels[$i]}"; done
   pick=${FCS_STORAGE_PICK:-} # (only for testing this script)
+  [ "$UNATTENDED" = 1 ] && [ -z "$pick" ] && fail "the storage for the photos and maps isn't chosen yet. Run the setup on the server's own screen (a new code from the website) to choose it."
   while ! [[ "$pick" =~ ^[0-9]+$ ]] || [ "$pick" -lt 1 ] || [ "$pick" -gt "${#choices[@]}" ]; do
     pick=$(ask "  Which one? Type its number and press Enter:")
   done
@@ -262,7 +268,7 @@ FILES_FROM_WEBSITE=0
 if [ "$FILES_FROM_WEBSITE" != 1 ]; then
   HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)
   [ -f "$HERE/server.js" ] && [ -f "$HERE/signing.js" ] || fail "the file server's code isn't here. Use the command from the website, or run this from the file-server folder."
-  for f in server.js signing.js virus-scan.js health-check.js package.json fcs-files.service fcs-health.service fcs-health.timer fcs-files.env.example README.md; do
+  for f in server.js signing.js virus-scan.js health-check.js fcs-update.sh package.json fcs-files.service fcs-health.service fcs-health.timer fcs-update.service fcs-update.path fcs-files.env.example README.md; do
     [ -f "$HERE/$f" ] && cp "$HERE/$f" "$APP_DIR/$f"
   done
   [ -f "$HERE/../lib/attack-detect.js" ] && cp "$HERE/../lib/attack-detect.js" "$APP_DIR/attack-detect.js"
@@ -297,6 +303,8 @@ elif [ "$(env_get SITE_ORIGIN)" = "https://YOURDOMAIN.org" ] || [ -z "$(env_get 
 fi
 ok "settings are in $ENV_FILE (readable only by root)"
 
+# The updater's folder: the file server may only write "requested" there
+install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/fcs-files-update
 cp "$APP_DIR/fcs-files.service" /etc/systemd/system/fcs-files.service
 systemctl daemon-reload
 systemctl enable fcs-files >/dev/null 2>&1
@@ -370,6 +378,8 @@ if command -v tailscale >/dev/null 2>&1; then
   if tailscale status >/dev/null 2>&1; then ok "Tailscale is signed in"
   elif ! placeholder "$TAILSCALE_KEY"; then
     tailscale up --authkey="$TAILSCALE_KEY" --hostname=fcks-files >/dev/null 2>&1 && ok "Tailscale is signed in as fcks-files" || warn "the Tailscale key didn't work; run: sudo tailscale up"
+  elif [ "$UNATTENDED" = 1 ]; then
+    warn "Tailscale isn't signed in (sign in on the server: sudo tailscale up)"
   else
     echo "  Sign in to Tailscale: open the address it shows below on your phone or PC and log in"
     echo "  (waits up to 10 minutes; you can also do it later with: sudo tailscale up)."
@@ -491,6 +501,17 @@ if [ -f "$APP_DIR/health-check.js" ]; then
   echo "  the storage drive missing, storage 80%/90%/97% full, failed services and power cuts. The website asks"
   echo "  for the result every 10 minutes and emails the webmaster about anything new - and if"
   echo "  this machine stops answering for 30 minutes."
+fi
+
+# The Update button on the website: the file server writes "requested", and
+# this (as root) fetches the latest setup from the website and runs it
+if [ -f "$APP_DIR/fcs-update.sh" ]; then
+  chmod 755 "$APP_DIR/fcs-update.sh"
+  cp "$APP_DIR/fcs-update.service" "$APP_DIR/fcs-update.path" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now fcs-update.path >/dev/null 2>&1 \
+    && ok "the website's Update Home Server button can update this machine from now on" \
+    || warn "couldn't turn on updating from the website"
 fi
 
 # ---- Done -----------------------------------------------------------------------------

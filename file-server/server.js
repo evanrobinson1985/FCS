@@ -86,6 +86,12 @@ function createFileServer(options = {}) {
   const log = options.log || ((...a) => console.log(new Date().toISOString(), ...a));
   const scanner = options.scanner || createScanner({ command: options.virusScan, stream: options.virusScanStream !== false });
   const healthFile = options.healthFile === undefined ? "/var/lib/fcs-health/status.json" : options.healthFile;
+  // The updater (fcs-update.path / fcs-update.sh, run as root) watches this
+  // folder: the website asks for an update by having this server write
+  // "requested" there, and the updater writes how it went to status.json.
+  // This server can only ask; the updater fetches the update from the
+  // website itself, so nothing this server says is ever run.
+  const updateDir = options.updateDir === undefined ? "/var/lib/fcs-files-update" : options.updateDir;
   if (!signing.checkSecret(secret)) throw new Error("FILE_SERVER_SECRET must be at least 32 characters.");
   if (!/^https?:\/\/[^/]+$/.test(siteOrigin)) throw new Error("SITE_ORIGIN must be the website's address, like https://example.org");
   for (const dir of Object.values(roots)) fs.mkdirSync(dir, { recursive: true });
@@ -512,7 +518,29 @@ function createFileServer(options = {}) {
       if (healthFile) {
         try { checks = JSON.parse(await fsp.readFile(healthFile, "utf8")); } catch { checks = null; }
       }
-      return send(res, 200, { ok: true, freeBytes: free, virusScan: scanner.name, checks });
+      let update = null;
+      if (updateDir) {
+        try { update = JSON.parse(await fsp.readFile(path.join(updateDir, "status.json"), "utf8")); } catch { update = null; }
+        if (!update) {
+          try { await fsp.access(path.join(updateDir, "requested")); update = { state: "requested" }; } catch { /* none */ }
+        }
+      }
+      let updater = false;
+      if (updateDir) { try { await fsp.access(updateDir, fs.constants.W_OK); updater = true; } catch { updater = false; } }
+      return send(res, 200, { ok: true, freeBytes: free, virusScan: scanner.name, checks, update, updater });
+    }
+    if (op === "/api/request-update" && req.method === "POST") {
+      req.resume();
+      if (!updateDir) return send(res, 501, { error: "Updating from the website isn't set up on this server." });
+      try {
+        await fsp.writeFile(path.join(updateDir, "requested"), new Date().toISOString() + "\n");
+        // the old result goes, so the website shows this update's
+        await fsp.rm(path.join(updateDir, "status.json"), { force: true }).catch(() => {});
+      } catch {
+        return send(res, 501, { error: "This server's updater isn't installed yet. Run the setup by hand once more (a new code from the website); after that the Update button works." });
+      }
+      log("the website asked for an update");
+      return send(res, 202, { requested: true });
     }
     if (op === "/api/usage" && req.method === "GET") {
       return send(res, 200, { pictures: await usage("pictures"), maps: await usage("maps") });
@@ -613,6 +641,7 @@ if (require.main === module) {
       virusScan: env.VIRUS_SCAN || "clamdscan",
       virusScanStream: env.VIRUS_SCAN_FDPASS !== "1", // VIRUS_SCAN_FDPASS=1: hand the open file over instead
       healthFile: env.HEALTH_FILE || "/var/lib/fcs-health/status.json",
+      updateDir: env.UPDATE_DIR || "/var/lib/fcs-files-update",
     });
   } catch (err) {
     console.error("FATAL:", err.message);

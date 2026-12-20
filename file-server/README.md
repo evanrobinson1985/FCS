@@ -223,9 +223,19 @@ it running through short outages.
 
 ## Updating
 
-Easiest: make a new code in **Website Management → Home File Server Setup**
-and run its line on the server again. It updates the code and keeps the
-files and settings.
+Easiest: press **Update Home Server** in **Website Management → Home File
+Server Setup** (after updating the website). The file server leaves a note in
+`/var/lib/fcs-files-update`; `fcs-update.path` starts `fcs-update.service`
+(root), which runs `fcs-update.sh`: it downloads the latest setup from the
+website's `/api/home-server/update-script` (signed with the shared key, and
+only answered for 20 minutes after the button was pressed) and runs it with
+no questions (`FCS_UNATTENDED=1`). Progress and the log's last lines go to
+`status.json` there, which the website shows; a failure is emailed. Log:
+`/var/lib/fcs-files-update/last-update.log`.
+
+Or make a new code there and run its line on the server again (needed once
+to install the updater on a server set up before it existed). Either way it
+updates the code and keeps the files and settings.
 
 By hand: copy the new `server.js`, `signing.js`, `virus-scan.js`,
 `health-check.js` and `../lib/attack-detect.js` (as `attack-detect.js`) over

@@ -303,6 +303,11 @@
         <div style="margin-top: 6px;"><button type="button" class="btn-success" onclick="checkHomeServer()">Check Home Server</button></div>
         <div id="hs-health" style="margin-top: 6px;"></div>
       </div>
+      <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #e5e5e5;">
+        <strong>Update it.</strong> After the website gets an update in Plesk, press this so the home server gets the same version of its file server, plus Ubuntu's updates and fixes. It runs by itself on the home server (10&ndash;20 minutes, files stay available except for a few seconds at the end); you'll be asked for your password. This page shows how it's going, and you're emailed if it fails. The first time, the home server needs the setup run by hand once more (a new code above) to add the updater.
+        <div style="margin-top: 6px;"><button type="button" class="btn-primary" onclick="updateHomeServer()">Update Home Server</button></div>
+        <div id="hs-update" style="margin-top: 6px;"></div>
+      </div>
     </div>
 
     <div class="control-section" id="cave-history-section">

@@ -30,7 +30,9 @@ const fakeScanner = {
   scan: async (file) => (fs.readFileSync(file).includes("EICAR-TEST-MARKER") ? { clean: false, virus: "Eicar-Test-Signature" } : { clean: true }),
 };
 const HEALTH_FILE = path.join(ROOT, "home", "health", "status.json");
-const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner, healthFile: HEALTH_FILE });
+const UPDATE_DIR = path.join(ROOT, "home", "update");
+fs.mkdirSync(UPDATE_DIR, { recursive: true });
+const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner, healthFile: HEALTH_FILE, updateDir: UPDATE_DIR });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TIFF = Buffer.concat([Buffer.from("49492a00", "hex"), Buffer.from("TIFFDATA")]);
 
@@ -538,6 +540,59 @@ describe("the home server's health emails", () => {
     const back = await emailsDuring(() => check(t0 + 51 * 60 * 1000));
     assert.equal(back.length, 1);
     assert.match(back[0], /Home file server: back online/);
+  });
+});
+
+describe("Update Home Server", () => {
+  const SCRIPT = "/api/home-server/update-script";
+  const fetchScript = (secret = SECRET) => request(app).get(SCRIPT).set(signing.apiHeaders(secret, "GET", SCRIPT)).set("User-Agent", "node");
+
+  test("the script isn't given out before the button is pressed, or without the key", async () => {
+    assert.equal((await fetchScript()).status, 409, "no update asked for");
+    assert.equal((await request(app).get(SCRIPT).set("User-Agent", "node")).status, 404, "unsigned");
+    assert.equal((await fetchScript("ab".repeat(32))).status, 404, "wrong key");
+  });
+
+  test("only a webmaster can press it", async () => {
+    assert.equal((await request(app).post("/api/home-server/update").set(member)).status, 403);
+    assert.equal((await request(app).post("/api/home-server/update")).status, 401);
+  });
+
+  test("pressing it asks the file server, which leaves the nudge for its updater; then the signed script is served once per signature", async () => {
+    fs.writeFileSync(path.join(UPDATE_DIR, "status.json"), JSON.stringify({ state: "done", message: "Updated", at: "2026-01-01T00:00:00Z", log: "" }));
+    const r = await request(app).post("/api/home-server/update").set(wm);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(fs.existsSync(path.join(UPDATE_DIR, "requested")), "the updater's nudge is written");
+    assert.ok(!fs.existsSync(path.join(UPDATE_DIR, "status.json")), "the old result is cleared");
+
+    const check = await request(app).post("/api/home-server/check").set(wm);
+    assert.equal(check.body.health.updater, true);
+    assert.equal(check.body.health.update.state, "requested");
+
+    const headers = signing.apiHeaders(SECRET, "GET", SCRIPT);
+    const got = await request(app).get(SCRIPT).set(headers).set("User-Agent", "node");
+    assert.equal(got.status, 200);
+    assert.ok(got.text.startsWith("#!/usr/bin/env bash"));
+    assert.ok(got.text.includes(SECRET), "carries the shared key");
+    assert.ok(got.text.includes("write_file fcs-update.sh"), "and the updater itself");
+    assert.equal((await request(app).get(SCRIPT).set(headers).set("User-Agent", "node")).status, 404, "the same signed request can't be sent twice");
+
+    // the updater's result shows, and a failure is emailed once
+    fs.rmSync(path.join(UPDATE_DIR, "requested"), { force: true });
+    fs.writeFileSync(path.join(UPDATE_DIR, "status.json"), JSON.stringify({ state: "failed", message: "The update stopped: no internet", at: "2026-12-20T10:00:00Z", log: "line 1\nStopped: no internet" }));
+    const lines = [];
+    const originalLog = console.log;
+    console.log = (...a) => { lines.push(a.join(" ")); };
+    try {
+      await app.locals.checkHomeServerHealth();
+      await app.locals.checkHomeServerHealth();
+    } finally { console.log = originalLog; }
+    assert.equal(lines.filter((l) => /Home file server: update failed/.test(l)).length, 1, lines.join("\n"));
+    const after = await request(app).post("/api/home-server/check").set(wm);
+    assert.equal(after.body.health.update.state, "failed");
+    assert.match(after.body.health.update.log, /Stopped: no internet/);
+    assert.equal((await fetchScript()).status, 409, "a finished update closes the door");
+    fs.rmSync(path.join(UPDATE_DIR, "status.json"), { force: true });
   });
 });
 

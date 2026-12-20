@@ -6520,6 +6520,18 @@ async function checkHomeServerHealth(now = Date.now()) {
   state.lastError = null;
   state.lastReachableAt = new Date(now).toISOString();
   state.health = { freeBytes: health.freeBytes ?? null, checkedAt: checks ? checks.checkedAt || null : null, bootedAt: checks ? checks.bootedAt || null : null, problems };
+  state.health.updater = health.updater === true;
+  state.health.update = cleanHomeUpdate(health.update);
+  const upd = state.health.update;
+  if (upd && (upd.state === "done" || upd.state === "failed") && upd.at && state.updateEmailedAt !== upd.at) {
+    state.updateEmailedAt = upd.at;
+    homeUpdateRequest = null;
+    if (upd.state === "failed") {
+      await emailHomeServer("update failed",
+        `The home file server's update didn't finish (${upd.at}): ${upd.message || "no reason given"}.\n\n` +
+        "The file server keeps running the version it had. The last lines of its log:\n\n" + (upd.log || "(none)"));
+    }
+  }
 
   const fresh = problems.filter((p) => !state.emailed[p.id]);
   // forget problems that have gone, so they're emailed again if they come back
@@ -6550,6 +6562,63 @@ if (fileStore.remote && process.env.NODE_ENV !== "test") {
   setInterval(() => { checkHomeServerHealth().catch(() => {}); }, 10 * 60 * 1000).unref();
 }
 
+// The status the home server's updater reports (file-server/fcs-update.sh)
+function cleanHomeUpdate(u) {
+  if (!u || typeof u !== "object" || !["requested", "running", "done", "failed"].includes(u.state)) return null;
+  return {
+    state: u.state,
+    message: String(u.message || "").slice(0, 300),
+    at: u.at ? String(u.at).slice(0, 40) : null,
+    log: String(u.log || "").slice(-6000),
+  };
+}
+
+// ---- "Update Home Server" ---------------------------------------------------
+// The button asks the file server (signed) to update. Its updater then fetches
+// the latest setup from /api/home-server/update-script, signed with the shared
+// key, and runs it with no questions. That address only answers for 20 minutes
+// after the button is pressed, and only to a request signed with the key.
+let homeUpdateRequest = null; // { by, until }
+const HOME_UPDATE_MS = 20 * 60 * 1000;
+const homeUpdateNonces = new Map();
+
+app.post("/api/home-server/update", authenticateToken, requireRole("webmaster"), requireNotReadOnly, requireRecentAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!fileStore.remote) return res.status(400).json({ error: "The website isn't using a home file server (FILE_SERVER_URL isn't set)." });
+  homeUpdateRequest = { by: req.user.username, until: Date.now() + HOME_UPDATE_MS };
+  try {
+    await fileStore.requestUpdate();
+  } catch (e) {
+    homeUpdateRequest = null;
+    return res.status(502).json({ error: e.message || "The home server didn't take the request." });
+  }
+  console.log(`Home file server update requested by ${req.user.username}`);
+  res.json({ requested: true });
+});
+
+app.get("/api/home-server/update-script", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const secret = process.env.FILE_SERVER_SECRET;
+  const now = Date.now();
+  const time = Number(req.get("X-FCS-Time"));
+  const nonce = String(req.get("X-FCS-Nonce") || "");
+  const bodyHash = String(req.get("X-FCS-Body-SHA256") || "");
+  const sig = String(req.get("X-FCS-Signature") || "");
+  for (const [n, at] of homeUpdateNonces) if (now - at > 15 * 60 * 1000) homeUpdateNonces.delete(n);
+  const signed = !!secret && fileSigning.checkSecret(secret) && Number.isInteger(time) &&
+    Math.abs(now / 1000 - time) <= 300 && /^[a-f0-9]{32}$/.test(nonce) && !homeUpdateNonces.has(nonce) &&
+    /^[a-f0-9]{64}$/.test(bodyHash) &&
+    fileSigning.safeEqual(sig, fileSigning.apiSignature(secret, "GET", req.originalUrl, String(time), nonce, bodyHash));
+  if (!signed) {
+    if (sig) recordSecurityEvent(req, [{ category: "forged", field: "X-FCS-Signature", sample: "Asked for the home server's update without the shared key" }], "Refused");
+    return res.status(404).send("Not found\n");
+  }
+  homeUpdateNonces.set(nonce, now);
+  if (!homeUpdateRequest || homeUpdateRequest.until < now) return res.status(409).send("No update was asked for from Website Management.\n");
+  console.log(`Home file server fetched its update (asked for by ${homeUpdateRequest.by})`);
+  res.type("text/plain").send(buildHomeSetupScript({ secret, tunnel: "", tailscale: "" }));
+});
+
 app.post("/api/home-server/check", authenticateToken, requireRole("webmaster"), async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (!fileStore.remote) return res.json({ configured: false });
@@ -6574,7 +6643,7 @@ const HOME_SETUP_DOWNLOADS = 3;
 const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
 let homeSetupMisses = 0;
 let homeSetupNewSecret = null; // made here when the website has no key yet
-const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md"];
+const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
 const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
 
 function homeSetupSecret() {
