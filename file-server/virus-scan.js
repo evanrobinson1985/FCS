@@ -14,15 +14,20 @@
 const { execFile } = require("child_process");
 const path = require("path");
 
-function createScanner({ command = "clamdscan", timeoutMs = 30 * 60 * 1000 } = {}) {
+function createScanner({ command = "clamdscan", timeoutMs = 30 * 60 * 1000, stream = false } = {}) {
   const cmd = String(command || "clamdscan").trim();
   if (cmd === "off") {
     return { enabled: false, name: "off", scan: async () => ({ clean: true, skipped: true }) };
   }
   const name = path.basename(cmd);
   // --fdpass hands the open file to the daemon, so the daemon doesn't need
-  // permission to read the storage folder itself
-  const args = name.startsWith("clamdscan") ? ["--no-summary", "--stdout", "--fdpass"] : ["--no-summary", "--stdout"];
+  // permission to read the storage folder itself. --stream sends the file's
+  // contents over the daemon's socket instead: the home file server uses it,
+  // because Ubuntu's AppArmor rules for the daemon refuse a file handed over
+  // from /srv ("Not a regular file"). The daemon's StreamMaxLength must allow
+  // the largest upload (the setup sets 4000M).
+  const how = stream ? "--stream" : "--fdpass";
+  const args = name.startsWith("clamdscan") ? ["--no-summary", "--stdout", how] : ["--no-summary", "--stdout"];
   return {
     enabled: true,
     name,

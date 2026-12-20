@@ -155,7 +155,7 @@ scanner reports):
 
 ```bash
 echo 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/eicar.txt
-clamdscan --fdpass /tmp/eicar.txt; rm /tmp/eicar.txt
+clamdscan --stream /tmp/eicar.txt; rm /tmp/eicar.txt
 ```
 
 It should say `Eicar-Signature FOUND`. Infected uploads are logged as
@@ -171,7 +171,7 @@ It should say `Eicar-Signature FOUND`. Infected uploads are logged as
 After copying, run `sudo chown -R fcsfiles:fcsfiles /srv/fcs-files`. Files
 copied in by hand show up on the website within a minute; there's no import
 step. Files copied in by hand aren't virus-scanned automatically; to scan a
-folder: `clamdscan --fdpass -m /srv/fcs-files/cave-maps/`.
+folder: `clamdscan --stream -m /srv/fcs-files/cave-maps/`.
 
 ## 6. Cloudflare Tunnel
 

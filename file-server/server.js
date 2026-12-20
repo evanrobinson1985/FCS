@@ -84,7 +84,7 @@ function createFileServer(options = {}) {
   const roots = { pictures: path.resolve(options.picturesDir), maps: path.resolve(options.mapsDir) };
   const maxUpload = (options.maxUploadMb || 250) * 1024 * 1024;
   const log = options.log || ((...a) => console.log(new Date().toISOString(), ...a));
-  const scanner = options.scanner || createScanner({ command: options.virusScan });
+  const scanner = options.scanner || createScanner({ command: options.virusScan, stream: options.virusScanStream !== false });
   const healthFile = options.healthFile === undefined ? "/var/lib/fcs-health/status.json" : options.healthFile;
   if (!signing.checkSecret(secret)) throw new Error("FILE_SERVER_SECRET must be at least 32 characters.");
   if (!/^https?:\/\/[^/]+$/.test(siteOrigin)) throw new Error("SITE_ORIGIN must be the website's address, like https://example.org");
@@ -611,6 +611,7 @@ if (require.main === module) {
       mapsDir: env.MAPS_DIR || path.join(__dirname, "storage", "cave-maps"),
       maxUploadMb: parseInt(env.MAX_UPLOAD_MB || "250", 10),
       virusScan: env.VIRUS_SCAN || "clamdscan",
+      virusScanStream: env.VIRUS_SCAN_FDPASS !== "1", // VIRUS_SCAN_FDPASS=1: hand the open file over instead
       healthFile: env.HEALTH_FILE || "/var/lib/fcs-health/status.json",
     });
   } catch (err) {

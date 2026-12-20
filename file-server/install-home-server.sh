@@ -150,7 +150,7 @@ systemctl stop clamav-freshclam 2>/dev/null || true
 echo "  Downloading the virus list (a few minutes the first time)..."
 freshclam --quiet || warn "the virus list didn't download now; it retries by itself every hour"
 CLAMD_CONF=/etc/clamav/clamd.conf
-for setting in "MaxFileSize 4000M" "MaxScanSize 4000M" "MaxScanTime 1800000"; do
+for setting in "MaxFileSize 4000M" "MaxScanSize 4000M" "StreamMaxLength 4000M" "MaxScanTime 1800000"; do
   key=${setting%% *}
   if grep -qE "^${key}\b" "$CLAMD_CONF" 2>/dev/null; then sed -i -E "s/^${key}\b.*/${setting}/" "$CLAMD_CONF"
   else echo "$setting" >> "$CLAMD_CONF"; fi
@@ -309,14 +309,24 @@ done
 [ "$healthy" = 1 ] && ok "the file server is running, and starts by itself at every boot" \
   || warn "the file server didn't answer. See what it says: journalctl -u fcs-files -n 30"
 
-# Check the virus scan really works (EICAR is a harmless test that every scanner reports)
-eicar=$(mktemp)
+# Check the virus scan really works, the way the file server runs it: as its
+# own user, on a file in the storage (EICAR is a harmless test file that
+# every scanner reports)
+eicar=$(mktemp -p "$DATA_DIR" .setup-test.XXXXXX)
 printf '%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$eicar"
-echo "  Waiting for the virus scanner to load its list (up to 2 minutes)..."
-clamd_ready=0
-for _ in $(seq 1 30); do [ -S /run/clamav/clamd.ctl ] && { clamd_ready=1; break; }; sleep 4; done
-if [ "$clamd_ready" = 1 ] && clamdscan --fdpass --no-summary "$eicar" 2>/dev/null | grep -q FOUND; then ok "the virus scan works"
-else warn "the virus scanner isn't ready yet (it loads its list for a minute or two after starting). Uploads are refused until it is - nothing is stored unscanned."; fi
+chown "$SERVICE_USER:$SERVICE_USER" "$eicar"
+echo "  Waiting for the virus scanner to load its list (up to 5 minutes)..."
+scan_result=""
+for _ in $(seq 1 30); do
+  if [ -S /run/clamav/clamd.ctl ]; then
+    scan_result=$(runuser -u "$SERVICE_USER" -- clamdscan --stream --no-summary "$eicar" 2>&1)
+    echo "$scan_result" | grep -q FOUND && break
+  fi
+  sleep 10
+done
+if echo "$scan_result" | grep -q FOUND; then ok "the virus scan works (a test virus was caught)"
+elif [ -n "$scan_result" ]; then warn "the virus scan didn't work: $(echo "$scan_result" | head -1 | cut -c1-150). Uploads are refused until it does."
+else warn "the virus scanner isn't ready yet (it can take a few minutes after starting). Uploads are refused until it is - nothing is stored unscanned."; fi
 rm -f "$eicar"
 
 # ---- 6. Cloudflare Tunnel ----------------------------------------------------------
