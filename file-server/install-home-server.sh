@@ -87,8 +87,13 @@ apt-get() { command apt-get -o DPkg::Lock::Timeout=1800 "$@"; }
 if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1 || pgrep -f unattended-upgr >/dev/null 2>&1; then
   echo "  Ubuntu is installing its own updates right now. Waiting for it to finish"
   echo "  (this can take 10-20 minutes on a new machine; leave it running)..."
-  for _ in $(seq 1 180); do
+  for i in $(seq 1 180); do
     fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1 || break
+    # every 30 seconds, what Ubuntu is doing (its own log), so it doesn't look stuck
+    if [ $((i % 3)) -eq 1 ]; then
+      now=$(tail -n 1 /var/log/unattended-upgrades/unattended-upgrades-dpkg.log 2>/dev/null | tr -cd '[:print:]' | cut -c1-70)
+      echo "    $(date +%H:%M)  ${now:-still working...}"
+    fi
     sleep 10
   done
 fi
