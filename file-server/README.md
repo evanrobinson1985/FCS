@@ -42,7 +42,7 @@ with almost nothing to type on the machine itself:
    Setup**. Paste the tunnel command (and, optionally, a Tailscale auth key),
    then press **Make Setup Code**.
 3. On the Ubuntu machine, log in and type the one line it shows, e.g.
-   `curl -sL www.floridacaveandkarst.org/hs/K7QP2M | sudo bash`.
+   `curl -sLo setup.sh www.floridacaveandkarst.org/hs/K7QP2M && sudo bash setup.sh`.
    The code works for 30 minutes, 3 times.
 
 The script asks only yes/no questions and which drive to keep the files on

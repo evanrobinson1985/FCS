@@ -6560,7 +6560,9 @@ app.post("/api/home-server/check", authenticateToken, requireRole("webmaster"), 
 // ---- Home file server setup -----------------------------------------------
 // Website Management -> Home File Server Setup makes a short code (valid 30
 // minutes, 3 downloads); on the home server the webmaster then types just
-//     curl -sL <site>/hs/<CODE> | sudo bash
+//     curl -sLo setup.sh <site>/hs/<CODE> && sudo bash setup.sh
+// (downloaded first: on Ubuntu 26.04 sudo doesn't pass the keyboard to a
+// script that comes through a pipe, so its questions could never be answered)
 // and gets file-server/install-home-server.sh with the shared key, the
 // website's address, the Cloudflare tunnel token (and a Tailscale key) and
 // the file server's code filled in - nothing long has to be typed there.
@@ -6617,7 +6619,7 @@ app.post("/api/home-server/setup-code", authenticateToken, requireRole("webmaste
   res.set("Cache-Control", "no-store");
   res.json({
     code,
-    command: `curl -sL ${site}/hs/${code} | sudo bash`,
+    command: `curl -sLo setup.sh ${site}/hs/${code} && sudo bash setup.sh`,
     expiresAt: new Date(now + HOME_SETUP_MS).toISOString(),
     downloads: HOME_SETUP_DOWNLOADS,
     // Only when the website has no key yet: it goes in the website's .env

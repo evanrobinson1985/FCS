@@ -4,7 +4,7 @@
 #
 # Normally run with the one-line command from the website
 # (Website Management -> Home File Server Setup):
-#     curl -sL <website>/hs/<CODE> | sudo bash
+#     curl -sLo setup.sh <website>/hs/<CODE> && sudo bash setup.sh
 # The website fills in the shared key, its own address, the Cloudflare
 # tunnel token and the file server's code before sending this script.
 #
@@ -49,7 +49,17 @@ yes_no() { # yes_no "Question?" default(y/n)
 placeholder() { [[ "$1" == @@*@@ ]] || [ -z "$1" ]; }
 export DEBIAN_FRONTEND=noninteractive
 
-[ "$(id -u)" -eq 0 ] || fail "run it with sudo (curl ... | sudo bash)."
+[ "$(id -u)" -eq 0 ] || fail "run it with sudo (sudo bash setup.sh)."
+# A copy made by the website holds the shared key and the tunnel token: it
+# deletes itself now (bash has already read all of it - see the { above).
+if [ -f "$0" ] && [ "${0##*/}" = setup.sh ] && grep -q "^SHARED_SECRET='[0-9a-f]\{64\}'" "$0" 2>/dev/null; then
+  rm -f -- "$0"
+fi
+# Through a pipe (curl ... | sudo bash), sudo on newer Ubuntu doesn't pass
+# the keyboard on, so the questions below could never be answered.
+if [ ! -t 0 ]; then
+  fail "the setup can't read the keyboard when it comes through a pipe ( | sudo bash ). Make a new code on the website and type the command it shows (curl -sLo setup.sh ... && sudo bash setup.sh)."
+fi
 grep -qi ubuntu /etc/os-release 2>/dev/null || warn "This doesn't look like Ubuntu; carrying on anyway."
 if [ ! -r /dev/tty ]; then fail "it needs a keyboard to answer a few questions (run it on the server's own screen or over SSH)."; fi
 

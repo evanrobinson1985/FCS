@@ -5021,7 +5021,7 @@ describe("home file server setup command", () => {
     const made = await request(app).post("/api/home-server/setup-code").set(wm).send({ tunnelToken: `sudo cloudflared service install ${tunnel}` });
     assert.equal(made.status, 200, JSON.stringify(made.body));
     assert.match(made.body.code, /^[A-HJKMNP-Z2-9]{6}$/);
-    assert.match(made.body.command, new RegExp(`^curl -sL \\S+/hs/${made.body.code} \\| sudo bash$`));
+    assert.match(made.body.command, new RegExp(`^curl -sLo setup\\.sh \\S+/hs/${made.body.code} && sudo bash setup\\.sh$`));
     const secret = made.body.newSecret || process.env.FILE_SERVER_SECRET;
     assert.match(secret, /^[0-9a-f]{64}$/);
 
