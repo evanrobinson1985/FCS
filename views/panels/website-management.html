@@ -288,7 +288,7 @@
       <h4>Home File Server Setup</h4>
       <p style="margin-bottom: 8px;">Sets up the home Ubuntu machine that stores the photos and maps, with one short command typed on it. Everything long (the shared key, the Cloudflare tunnel token) goes in here, from this computer, and is built into the setup. Running a new code again later updates the file server and keeps its files and settings.</p>
       <ol style="margin: 0 0 10px 20px; font-size: 0.95em;">
-        <li>In Cloudflare: <strong>Zero Trust &rarr; Networks &rarr; Tunnels &rarr; Create a tunnel</strong> (Cloudflared), named <code>fcs-files</code>. On the install page, copy the command that ends in a long code (<code>cloudflared service install eyJ&hellip;</code>) and paste it below.</li>
+        <li>In Cloudflare: <strong>Networking &rarr; Tunnels &rarr; Create a tunnel</strong> (older menus: Zero Trust &rarr; Networks &rarr; Tunnels), choose Cloudflared, named <code>fcs-files</code>. On the install page, choose Debian and copy the <em>Install as service</em> command (<code>sudo cloudflared service install eyJ&hellip;</code>) and paste it below.</li>
         <li>Recommended: a Tailscale auth key, so the machine joins your Tailscale by itself (make a free account at tailscale.com, then Settings &rarr; Keys &rarr; Generate auth key). The setup always installs SSH, Tailscale and the Cockpit dashboard; without a key it shows a sign-in link on the server's screen to open on your phone instead.</li>
         <li>Press <strong>Make Setup Code</strong> and type the command it shows on the home server.</li>
       </ol>
