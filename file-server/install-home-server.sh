@@ -18,6 +18,9 @@
 # drive is only formatted if you type FORMAT for it.
 
 set -uo pipefail
+# The whole script is one block, so bash reads all of it before running any
+# of it: a download cut short (or a slow update step) can't run half a script.
+{
 
 SITE_ORIGIN='@@SITE_ORIGIN@@'
 SHARED_SECRET='@@SECRET@@'
@@ -467,3 +470,5 @@ echo "   - In this machine's BIOS: set 'After Power Loss' to 'Power On' (and no 
 echo "   - In Cloudflare: give the tunnel the public hostname 'files', HTTP, localhost:8787."
 echo "   - Then follow the last steps shown on the website's Home File Server Setup page."
 echo
+exit 0
+}
