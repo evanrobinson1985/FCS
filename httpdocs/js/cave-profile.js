@@ -251,6 +251,7 @@
   }
 
   function overviewHtml(cave, narratives, photoCount, linked, possible, hz) {
+    const overall = pick(cave, 'overallLength');
     const len = pick(cave, 'caveLength', 'length');
     const vert = pick(cave, 'verticalExtent', 'vertical');
     return `
@@ -258,6 +259,7 @@
         <h3>Overview <span class="sub">Everything the site holds for this cave</span></h3>
         <p class="cp-from">From the cave record, narratives, cave maps${current && current.submissions ? ' and submissions' : ''}.</p>
         <div class="cp-stats">
+          <div class="cp-stat"><div class="k">Overall length</div><div class="v">${overall !== '' ? `${esc(overall)} <small>ft</small>` : '<small>not recorded</small>'}</div></div>
           <div class="cp-stat"><div class="k">Horizontal length</div><div class="v">${len !== '' ? `${esc(len)} <small>ft</small>` : '<small>not recorded</small>'}</div></div>
           <div class="cp-stat"><div class="k">Vertical extent</div><div class="v">${vert !== '' ? `${esc(vert)} <small>ft</small>` : '<small>not recorded</small>'}</div></div>
           <div class="cp-stat"><div class="k">Narratives</div><div class="v">${narratives.length} <small>· ${photoCount} photo${photoCount === 1 ? '' : 's'}</small></div></div>
@@ -303,7 +305,7 @@
       ['Map status', label('edit-map-status', cave.mapStatus)],
     ].filter(([, v]) => v);
     const dims = [
-      ['Length', pick(cave, 'caveLength', 'length')], ['Vertical extent', pick(cave, 'verticalExtent', 'vertical')],
+      ['Overall length', pick(cave, 'overallLength')], ['Horizontal length', pick(cave, 'caveLength', 'length')], ['Vertical extent', pick(cave, 'verticalExtent', 'vertical')],
       ['Max water depth', pick(cave, 'maxWaterDepth', 'waterDepth', 'water')], ['Deepest pitch', pick(cave, 'deepestPitch', 'pitch')],
     ].filter(([, v]) => v !== '').map(([k, v]) => [k, `${v} ft`]);
     const reporter = [pick(cave, 'reporterName'), pick(cave, 'reporterNSS', 'reporter') && `NSS ${pick(cave, 'reporterNSS', 'reporter')}`].filter(Boolean).join(' · ');
@@ -464,7 +466,7 @@
     add('Entry status', label('edit-entry-status', c.entryStatus)); add('Owner', pick(c, 'ownerInfo', 'ownerEntityInfo'));
     add('Geology', label('edit-geology', pick(c, 'geology', 'geologicFormation'))); add('Topographic province', label('edit-topo-province', pick(c, 'topoProvince', 'topographicProvince')));
     add('Map type', label('edit-map-type', c.mapType)); add('Map status', label('edit-map-status', c.mapStatus));
-    add('Length (ft)', pick(c, 'caveLength', 'length')); add('Vertical extent (ft)', pick(c, 'verticalExtent', 'vertical'));
+    add('Overall length (ft)', pick(c, 'overallLength')); add('Horizontal length (ft)', pick(c, 'caveLength', 'length')); add('Vertical extent (ft)', pick(c, 'verticalExtent', 'vertical'));
     add('Max water depth (ft)', pick(c, 'maxWaterDepth', 'waterDepth', 'water')); add('Deepest pitch (ft)', pick(c, 'deepestPitch', 'pitch'));
     add('Equipment', codeList(c.equipment).map((x) => checkboxLabel('edit-equipment-', x)).join('; '));
     add('Exploration', codeList(c.exploration).map((x) => checkboxLabel('edit-exploration-', x)).join('; '));

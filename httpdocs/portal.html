@@ -1305,7 +1305,11 @@
 <div class="dimensions-selector bg-white rounded-lg shadow-md p-4">
 <div class="checkbox-group">
 <div class="checkbox-item">
-<label for="edit-length">Horizontal Length (ft):</label>
+<label for="edit-overall-length" title="Total length of all surveyed passage">Overall Length (ft):</label>
+<input id="edit-overall-length" max="1000000" min="0" style="width: 100px;" type="number"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-length" title="Straight-line distance between the cave's farthest points">Horizontal Length (ft):</label>
 <input id="edit-length" max="10000" min="0" style="width: 100px;" type="number"/>
 </div>
 <div class="checkbox-item">
@@ -1449,7 +1453,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=34"></script>
+<script src="js/tips.js?v=35"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
@@ -1457,7 +1461,7 @@
 <script src="js/photo-reviews.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
-<script src="js/cave-profile.js?v=7"></script>
+<script src="js/cave-profile.js?v=8"></script>
 <!-- "Who's online" notice for webmaster/admin/Treasurer -->
 <script src="js/active-sessions.js?v=2"></script>
 <script src="js/narrative-import.js?v=1"></script>
@@ -3062,7 +3066,8 @@
 
               <!-- Dimensions -->
               <div style="margin-bottom: 10px;">
-                <p><strong>Length:</strong> ${escapeStatsHtml(cave.length || 'Unknown')} ft</p>
+                ${cave.overallLength ? `<p><strong>Overall Length:</strong> ${escapeStatsHtml(cave.overallLength)} ft</p>` : ''}
+                <p><strong>Horizontal Length:</strong> ${escapeStatsHtml(cave.length || 'Unknown')} ft</p>
                 <p><strong>Vertical Extent:</strong> ${escapeStatsHtml(cave.vertical || 'Unknown')} ft</p>
                 <p><strong>Water Depth:</strong> ${escapeStatsHtml(cave.waterDepth || cave.water || 'Unknown')} ft</p>
                 <p><strong>Deepest Pitch:</strong> ${escapeStatsHtml(cave.pitch || 'Unknown')} ft</p>
@@ -6730,7 +6735,7 @@ function loadFcsDatabaseTable() {
       ['latitude', 'Latitude'], ['longitude', 'Longitude'], ['locationAccuracy', 'Location Accuracy'],
       ['elevation', 'Elevation'], ['entranceType', 'Entrance Type'], ['fieldIndication', 'Field Indication'],
       ['entryStatus', 'Entry Status'], ['ownerInfo', 'Owner/Entity'],
-      ['length', 'Cave Length'], ['vertical', 'Vertical Extent'], ['waterDepth', 'Water Depth'], ['pitch', 'Deepest Pitch'],
+      ['overallLength', 'Overall Length'], ['length', 'Horizontal Length'], ['vertical', 'Vertical Extent'], ['waterDepth', 'Water Depth'], ['pitch', 'Deepest Pitch'],
       ['geology', 'Geologic Formation'], ['topoProvince', 'Topographic Province'],
       ['mapType', 'Map Type'], ['mapStatus', 'Map Status'],
       ['equipment', 'Equipment'], ['exploration', 'Exploration'], ['hazards', 'Hazards'],
@@ -7179,6 +7184,7 @@ function loadFcsDatabaseTable() {
       }
   
       // Dimensions - standardized property loading with fallbacks
+      document.getElementById('edit-overall-length').value = cave.overallLength || '';
       document.getElementById('edit-length').value = 
         cave.caveLength || cave.length || '';
         
@@ -7601,7 +7607,7 @@ window.addEventListener('error', function(e) {
         'id', 'name', 'county', 'type', 'latitude', 'longitude',
         'elevation', 'locationAccuracy', 'entranceType', 'fieldIndication',
         'entryStatus', 'ownerInfo', 'mapType', 'mapStatus', 'geology',
-        'topoProvince', 'length', 'vertical', 'waterDepth', 'pitch',
+        'topoProvince', 'overallLength', 'length', 'vertical', 'waterDepth', 'pitch',
         'reporterName', 'reporterNSS', 'notes', 'equipment', 'exploration',
         'hazards', 'entrances', 'lastUpdated', 'updatedBy'
       ];
@@ -8317,7 +8323,8 @@ window.addEventListener('error', function(e) {
 
               <!-- Dimensions -->
               <div style="margin-bottom: 10px;">
-                <p><strong>Length:</strong> ${escapeStatsHtml(cave.length || 'Unknown')} ft</p>
+                ${cave.overallLength ? `<p><strong>Overall Length:</strong> ${escapeStatsHtml(cave.overallLength)} ft</p>` : ''}
+                <p><strong>Horizontal Length:</strong> ${escapeStatsHtml(cave.length || 'Unknown')} ft</p>
                 <p><strong>Vertical Extent:</strong> ${escapeStatsHtml(cave.vertical || 'Unknown')} ft</p>
                 <p><strong>Water Depth:</strong> ${escapeStatsHtml(cave.waterDepth || cave.water || 'Unknown')} ft</p>
                 <p><strong>Deepest Pitch:</strong> ${escapeStatsHtml(cave.pitch || 'Unknown')} ft</p>
@@ -8481,7 +8488,8 @@ window.addEventListener('error', function(e) {
     Map Status: ${cave.mapStatus || 'N/A'}
     Geologic Formation: ${cave.geology || 'N/A'}
     Topographic Province: ${cave.topoProvince || 'N/A'}
-    Cave Length: ${cave.length || 'N/A'}
+    Overall Length: ${cave.overallLength || 'N/A'}
+    Horizontal Length: ${cave.length || 'N/A'}
     Vertical Extent: ${cave.vertical || 'N/A'}
     Max Water Depth: ${cave.waterDepth || cave.water || 'N/A'}
     Deepest Pitch: ${cave.pitch || 'N/A'}
@@ -10457,6 +10465,7 @@ window.addEventListener('error', function(e) {
       topoProvince: document.getElementById('edit-topo-province').value,
 
       // Dimensions - save to multiple property formats for compatibility
+      overallLength: document.getElementById('edit-overall-length').value || '',
       length: document.getElementById('edit-length').value || '',
       caveLength: document.getElementById('edit-length').value || '',
 

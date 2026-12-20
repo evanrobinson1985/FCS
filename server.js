@@ -5245,6 +5245,7 @@ const PROPOSAL_CODE_FIELDS = [
 // saveEditedCave() in portal.html). All names in a group always get the
 // same value, so a proposal can't change one of them unseen.
 const PROPOSAL_MEASURE_GROUPS = [
+  ["overallLength"],
   ["length", "caveLength"],
   ["vertical", "verticalExtent"],
   ["waterDepth", "water", "maxWaterDepth"],
@@ -7609,7 +7610,7 @@ const IMPORT_TEXT_LIMITS = {
   usgsQuad: 12, topoSymbol: 2, ownership: 4, entryStatus: 4, entranceType: 2, fieldIndication: 2,
   locationInfo: 2, mapType: 2, mapStatus: 2, topoProvince: 2, locationAccuracy: 4, reporter: 10, date: 6,
 };
-const IMPORT_MEASURES = [["elevation"], ["length", "caveLength"], ["vertical", "verticalExtent"], ["waterDepth", "water", "maxWaterDepth"], ["pitch", "deepestPitch"]];
+const IMPORT_MEASURES = [["elevation"], ["overallLength"], ["length", "caveLength"], ["vertical", "verticalExtent"], ["waterDepth", "water", "maxWaterDepth"], ["pitch", "deepestPitch"]];
 function importText(v, max) {
   if (typeof v !== "string" && typeof v !== "number") return undefined;
   const t = String(v).replace(/[\u0000-\u001f<>]/g, (c) => (c === "\n" ? "\n" : "")).trim().slice(0, max);

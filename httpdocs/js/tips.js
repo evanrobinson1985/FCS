@@ -288,7 +288,7 @@
     { id: 'edit-mapping', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-map-status', title: 'Mapping and geology',
       text: 'Record how the cave was mapped and whether a map is in progress, plus its geological formation and topographic province if you know them.' },
     { id: 'edit-dimensions', tab: 'edit-cave-tab', requires: ['write'], target: '#edit-length', title: 'How big?',
-      text: 'Fill in the horizontal length, vertical extent, water depth and deepest pitch in feet, from a survey or your best estimate (say which in the notes).' },
+      text: 'Fill in the overall length (all surveyed passage), horizontal length (straight line, end to end), vertical extent, water depth and deepest pitch in feet, from a survey or your best estimate (say which in the notes).' },
     { id: 'edit-exploration', tab: 'edit-cave-tab', requires: ['write'], target: '.checkbox-group:has(#edit-exploration-B)', title: 'Room to explore?',
       text: 'Think it goes further? Tick the exploration possibilities: a possible dig, a climb, a pit, water too high... It helps others find projects.' },
     { id: 'edit-hazards', tab: 'edit-cave-tab', requires: ['write'], target: '.checkbox-group:has(#hazard-bad-air)', title: 'Hazards',
