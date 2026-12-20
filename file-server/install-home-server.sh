@@ -153,8 +153,15 @@ ok "ClamAV is installed, scans files up to 4 GB, and updates itself"
 # ---- 4. Where the files are stored -------------------------------------------
 bold "4. Storage for the photos and maps"
 mkdir -p "$DATA_DIR"
+DATA_SRC=$(findmnt -rn -T "$DATA_DIR" -o SOURCE 2>/dev/null)
 if findmnt -rn "$DATA_DIR" >/dev/null 2>&1; then
   ok "$DATA_DIR is already on its own storage: $(df -h --output=size "$DATA_DIR" | tail -1 | tr -d ' ') ($(findmnt -rn -o SOURCE "$DATA_DIR"))"
+elif [ -n "$DATA_SRC" ] && [ "${DATA_SRC%%\[*}" != "$(findmnt -rn -o SOURCE / | sed 's/\[.*//')" ]; then
+  # e.g. /srv is its own partition: /srv/fcs-files is already off the system partition
+  ok "$DATA_DIR is already on its own partition: $(findmnt -rn -T "$DATA_DIR" -o TARGET) ($DATA_SRC, $(df -h --output=avail "$DATA_DIR" | tail -1 | tr -d ' ') free)"
+  while read -r target source; do
+    ok "  and $target is on $source ($(df -h --output=avail "$target" | tail -1 | tr -d ' ') free)"
+  done < <(findmnt -rn -o TARGET,SOURCE | awk -v d="$DATA_DIR/" 'index($1, d) == 1')
 else
   echo "  Drives and partitions on this machine:"
   lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS 2>/dev/null | sed 's/^/    /' || lsblk | sed 's/^/    /'
@@ -163,7 +170,8 @@ else
   choices=() labels=()
   # (a) a big filesystem that's already mounted somewhere other than the system's own folders
   while read -r target size source; do
-    case "$target" in /|/boot|/boot/*|/snap/*|/run/*|/proc*|/sys*|/dev*|"$DATA_DIR") continue ;; esac
+    case "$target" in /|/boot|/boot/*|/snap/*|/run/*|/proc*|/sys*|/dev*|"$DATA_DIR"|"$DATA_DIR"/*) continue ;; esac
+    case "$DATA_DIR/" in "$target"/*) continue ;; esac # holds the folder itself
     [ "${source%%\[*}" = "${ROOT_SRC%%\[*}" ] && continue # part of the system partition itself
     [ "${size:-0}" -ge $((50 * 1024 * 1024 * 1024)) ] || continue
     choices+=("mounted:$target"); labels+=("Use $target ($(df -h --output=size "$target" | tail -1 | tr -d ' '), already set up)")
@@ -294,6 +302,7 @@ done
 # Check the virus scan really works (EICAR is a harmless test that every scanner reports)
 eicar=$(mktemp)
 printf '%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$eicar"
+echo "  Waiting for the virus scanner to load its list (up to 2 minutes)..."
 clamd_ready=0
 for _ in $(seq 1 30); do [ -S /run/clamav/clamd.ctl ] && { clamd_ready=1; break; }; sleep 4; done
 if [ "$clamd_ready" = 1 ] && clamdscan --fdpass --no-summary "$eicar" 2>/dev/null | grep -q FOUND; then ok "the virus scan works"

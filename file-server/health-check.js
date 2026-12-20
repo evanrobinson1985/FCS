@@ -81,7 +81,14 @@ if (storageLine && !run("findmnt", ["-rn", DATA_DIR]).trim()) {
 }
 
 // ---- free space ----
-for (const dir of [...new Set([DATA_DIR, "/"])]) {
+// the storage, any drive mounted inside it (e.g. a second drive for the maps) and the system disk
+const mountedInside = (() => {
+  try {
+    return fs.readFileSync("/proc/self/mounts", "utf8").split("\n").map((l) => l.split(" ")[1])
+      .filter((m) => m && m.startsWith(DATA_DIR + "/")).map((m) => m.replace(/\\040/g, " "));
+  } catch { return []; }
+})();
+for (const dir of [...new Set([DATA_DIR, ...mountedInside, "/"])]) {
   try {
     const s = fs.statfsSync(dir);
     const total = s.blocks * s.bsize;
@@ -91,7 +98,7 @@ for (const dir of [...new Set([DATA_DIR, "/"])]) {
     // 80%, 90% and 97% full: each step is emailed once (the id names the step, not the exact %)
     const step = used >= 97 ? 97 : used >= 90 ? 90 : used >= 80 ? 80 : 0;
     if (step) {
-      const what = dir === "/" ? "The system disk" : "The storage for photos and maps";
+      const what = dir === "/" ? "The system disk" : dir === DATA_DIR ? "The storage for photos and maps" : `The storage at ${dir}`;
       problem(`space:${dir}:${step}`, step === 97 ? "critical" : "warning",
         `${what} is ${Math.floor(used)}% full (${(free / 1e9).toFixed(1)} GB free of ${(total / 1e9).toFixed(0)} GB).` +
         (step === 80 ? " It's past 80%: time to plan more space." : ""));
