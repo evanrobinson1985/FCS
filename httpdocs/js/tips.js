@@ -207,8 +207,10 @@
       text: 'Not sure what a marker colour means? The legend under the map explains each one.' },
     { id: 'map-georef', tab: 'map-tab', requires: ['tool:georeferencer'], target: '[data-map-tool="georeferencer"]', title: 'Map Georeferencer',
       text: 'Have a scanned or PDF cave map? The Map Georeferencer lines it up with the real world, so it can be added as an overlay.' },
-    { id: 'map-upload', tab: 'map-tab', requires: ['tool:cave-map-upload', 'files'], target: '#cave-map-upload-panel', staff: true, title: 'Uploading cave maps',
-      text: 'Upload georeferenced cave maps here. Add the cave ID so the map is linked to its cave and shows on its profile. Files go straight to the survey\'s data server with a progress bar, however big they are, and each one is virus-scanned before it\'s stored.' },
+    { id: 'map-upload', tab: 'map-tab', requires: ['tool:cave-map-upload', 'files'], target: '#cave-map-upload-panel', title: 'Uploading cave maps',
+      text: 'Upload georeferenced cave maps here. Add the cave ID so the map is linked to its cave and shows on its profile. Files go straight to the survey\'s data server with a progress bar, however big they are, and each one is virus-scanned before it\'s stored. Maps from members show to other members once a webmaster or admin approves them.' },
+    { id: 'map-review', tab: 'pending-submissions', staff: true, needsTarget: true, target: '#map-reviews-heading', title: 'Cave maps to approve',
+      text: 'Cave maps members upload wait here. Download one to check it, then Approve (it\'s linked to the cave they named and everyone can see it) or Reject (its files are deleted).' },
 
     // ---- Cave Database ----
     { id: 'db-search', tab: 'cave-database', target: '#database-search',

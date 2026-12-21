@@ -2708,7 +2708,7 @@ app.get("/api/panels/:name", authenticateToken, (req, res) => {
   const isWebmaster = req.user.role === "webmaster";
   let out = null;
   if (isWebmaster) out = html;
-  else if (req.params.name === "cave-map-upload" && req.user.role === "admin") out = html;
+  else if (req.params.name === "cave-map-upload") out = html; // members' maps wait for review
   else if (req.params.name === "account-management") {
     const me = loadUsers().find((u) => u.username === req.user.username);
     if (me && me.status === "active" && isTreasurerAccount(me)) {
@@ -6794,8 +6794,12 @@ function groupShapefiles(files) {
 app.get("/api/cave-maps/list", authenticateToken, async (req, res) => {
   try {
     const maps = [];
+    const reviews = loadMapReviews();
+    const hidden = (key) => mapHiddenFrom(req.user, key, reviews);
     for (const f of (await fileStore.list("maps", "geotiff")).filter((x) => isGeotiffName(x.name))) {
+      if (hidden(`geotiff:${f.name}`)) continue;
       maps.push({
+        pendingReview: !!reviews[`geotiff:${f.name}`],
         id: `geotiff_${f.name}`,
         name: f.name.replace(/\.(tif|tiff)$/i, ""),
         type: "geotiff",
@@ -6805,7 +6809,9 @@ app.get("/api/cave-maps/list", authenticateToken, async (req, res) => {
       });
     }
     for (const [base, f] of groupShapefiles(await fileStore.list("maps", "shapefiles"))) {
+      if (hidden(`shapefile:${base}`)) continue;
       maps.push({
+        pendingReview: !!reviews[`shapefile:${base}`],
         id: `shapefile_${base}`,
         name: base,
         type: "shapefile",
@@ -6835,6 +6841,7 @@ app.get("/api/cave-maps/validate/:type/:filename", authenticateToken, async (req
 
   try {
     const baseName = filename.replace(/\.(shp|zip)$/i, "");
+    if (mapHiddenFrom(req.user, `shapefile:${baseName}`)) return res.status(404).json({ error: "Shapefile not found" });
     const files = new Map((await fileStore.list("maps", "shapefiles")).map((f) => [f.name, f]));
 
     const zip = files.get(`${baseName}.zip`);
@@ -6969,7 +6976,7 @@ const caveMapUpload = multer({
 app.post(
   "/api/cave-maps/upload",
   authenticateToken,
-  requireRole("admin", "webmaster"),
+  requireNotReadOnly,
   requireLargeFilesEnabled,
   (req, res, next) => {
     // Hiding "Upload Cave Maps" in Website Management is enforced here as
@@ -7022,10 +7029,19 @@ app.post(
           }
           stored.push(name);
         }
-        console.log(`Uploaded ${stored.length} cave map file(s)`);
+        console.log(`Uploaded ${stored.length} cave map file(s) by ${req.user.username}`);
         // Optional: the cave these files are for (shown on its Cave Profile)
         const linkTo = typeof req.body.caveId === "string" ? req.body.caveId.trim().toUpperCase() : "";
         let linked = null;
+        if (!isReviewer(req.user)) {
+          const caveId = linkTo && isSafeRecordId(linkTo) && caveDatabase.some((c) => c.id === linkTo) ? linkTo : "";
+          for (const { name, rel } of planned) recordUploadedMap(rel, name, req.user, caveId);
+          return res.json({
+            message: `Uploaded ${stored.length} file(s). A webmaster or admin will review ${stored.length === 1 ? "it" : "them"} before other members can see ${stored.length === 1 ? "it" : "them"}.`,
+            files: stored,
+            pendingReview: true,
+          });
+        }
         if (linkTo && isSafeRecordId(linkTo) && caveDatabase.some((c) => c.id === linkTo)) {
           const data = loadMapLinks();
           for (const name of stored) {
@@ -7063,6 +7079,7 @@ app.delete(
     }
 
     try {
+      forgetMapReview(type === "geotiff" ? `geotiff:${filename}` : `shapefile:${filename}`);
       if (type === "geotiff") {
         if (await fileStore.remove("maps", `geotiff/${filename}`)) {
           console.log(`Deleted GeoTIFF: ${filename}`);
@@ -7095,6 +7112,7 @@ app.use(
   authenticateToken,
   requireLargeFilesEnabled,
   bulkGuard("maps", (req) => req.path),
+  mapReviewGate,
   logFileDownloads("map file"),
   FILE_SERVER_URL ? sendToFileServer("maps") : express.static(caveMapsDir)
 );
@@ -7330,6 +7348,110 @@ app.post("/api/photo-reviews/:file", authenticateToken, requireRole("admin", "we
   delete rest[file];
   savePhotoReviews(rest);
   console.log(`Photo ${file} from ${entry.uploader} ${decision === "approve" ? "approved" : "rejected and deleted"} by ${req.user.username}`);
+  res.json({ ok: true, decision });
+});
+
+// ---- Members' cave maps wait for a reviewer ------------------------------
+// A map a member uploads is stored, but until an admin or webmaster approves
+// it in Pending Submissions only its uploader and reviewers see it in the
+// lists or can open it. Approving links it to the cave the member named;
+// rejecting deletes its files. Keyed like map links: "geotiff:<file>" or
+// "shapefile:<base name>" (a shapefile's parts arrive one by one).
+const MAP_REVIEWS_FILE = path.join(DATA_DIR, "map-reviews.json");
+let mapReviewsCache = null;
+function loadMapReviews() {
+  if (mapReviewsCache) return mapReviewsCache;
+  let data = {};
+  try {
+    if (fs.existsSync(MAP_REVIEWS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(MAP_REVIEWS_FILE, "utf8"));
+      if (isPlainObject(parsed)) data = parsed;
+    }
+  } catch (err) {
+    console.error("Error loading map reviews:", err);
+  }
+  mapReviewsCache = data;
+  return data;
+}
+function saveMapReviews(data) {
+  writeFileAtomicSync(MAP_REVIEWS_FILE, JSON.stringify(data, null, 2));
+  mapReviewsCache = data;
+}
+function mapReviewKey(name) {
+  const ext = path.extname(name).toLowerCase();
+  return ext === ".tif" || ext === ".tiff" ? `geotiff:${name}` : `shapefile:${name.slice(0, -ext.length)}`;
+}
+function recordUploadedMap(rel, name, user, caveId) {
+  const key = mapReviewKey(name);
+  const reviews = loadMapReviews();
+  const entry = reviews[key] || { uploader: user.username, userId: user.id, uploadedAt: new Date().toISOString(), caveId: "", files: [] };
+  if (!entry.files.includes(rel)) entry.files.push(rel);
+  if (caveId) entry.caveId = caveId;
+  saveMapReviews({ ...reviews, [key]: entry });
+}
+function forgetMapReview(key) {
+  const reviews = loadMapReviews();
+  if (!reviews[key]) return;
+  const rest = { ...reviews };
+  delete rest[key];
+  saveMapReviews(rest);
+}
+// Is this map still waiting for review, and not this person's to see?
+function mapHiddenFrom(user, key, reviews = loadMapReviews()) {
+  const entry = reviews[key];
+  return !!entry && !isReviewer(user) && entry.userId !== (user && user.id);
+}
+// In front of /cave-maps: a map waiting for review only opens for its
+// uploader and reviewers
+function mapReviewGate(req, res, next) {
+  let rel;
+  try { rel = decodeURIComponent(req.path.replace(/^\/+/, "")); } catch { return next(); }
+  const m = /^(geotiff|shapefiles)\/([^/]+)$/.exec(rel);
+  if (m && mapHiddenFrom(req.user, mapReviewKey(m[2]))) return res.status(404).json({ error: "File not found" });
+  next();
+}
+
+app.get("/api/map-reviews", authenticateToken, requireRole("admin", "webmaster"), (req, res) => {
+  const list = Object.entries(loadMapReviews()).map(([key, r]) => {
+    const kind = key.startsWith("geotiff:") ? "geotiff" : "shapefile";
+    const name = key.slice(key.indexOf(":") + 1);
+    const cave = r.caveId ? caveDatabase.find((c) => c.id === r.caveId) : null;
+    const main = kind === "geotiff" ? r.files[0] : (r.files.find((f) => /\.zip$/i.test(f)) || r.files.find((f) => /\.shp$/i.test(f)) || r.files[0]);
+    return {
+      key, kind, name,
+      files: r.files.map((f) => path.basename(f)),
+      url: main ? `/cave-maps/${main}` : null,
+      uploader: r.uploader, uploadedAt: r.uploadedAt,
+      caveId: r.caveId || null, caveName: cave ? cave.name || "" : "",
+    };
+  });
+  list.sort((a, b) => String(a.uploadedAt).localeCompare(String(b.uploadedAt)));
+  res.json(list);
+});
+
+app.post("/api/map-reviews/:key", authenticateToken, requireRole("admin", "webmaster"), requireNotReadOnly, async (req, res) => {
+  const key = String(req.params.key || "");
+  const reviews = loadMapReviews();
+  const entry = Object.prototype.hasOwnProperty.call(reviews, key) ? reviews[key] : null;
+  if (!entry) return res.status(404).json({ error: "That map isn't waiting for review." });
+  const decision = req.body && req.body.decision;
+  if (!["approve", "reject"].includes(decision)) return res.status(400).json({ error: "decision must be approve or reject." });
+  if (decision === "reject") {
+    try {
+      for (const rel of entry.files) {
+        const clean = fileSigning.cleanPath(rel);
+        if (clean && /^(geotiff|shapefiles)\//.test(clean)) await fileStore.remove("maps", clean);
+      }
+    } catch (err) {
+      return fileStoreError(res, err, "Couldn't delete the map.");
+    }
+    fileStore.invalidate("maps");
+  } else if (entry.caveId && caveDatabase.some((c) => c.id === entry.caveId)) {
+    const data = loadMapLinks();
+    if (!data.links[key]) { data.links[key] = entry.caveId; saveMapLinks(data); }
+  }
+  forgetMapReview(key);
+  console.log(`Cave map ${key} from ${entry.uploader} ${decision === "approve" ? "approved" : "rejected and deleted"} by ${req.user.username}`);
   res.json({ ok: true, decision });
 });
 
@@ -8423,7 +8545,6 @@ app.post(
       check = "image";
       label = rel;
     } else if (kind === "map") {
-      if (!["admin", "webmaster"].includes(req.user.role)) return res.status(403).json({ error: "Only admins and webmasters can upload cave maps." });
       if (req.user.role !== "webmaster" && (siteConfig.hiddenMapTools || []).includes("cave-map-upload")) {
         return res.status(403).json({ error: "Uploading cave maps is turned off right now." });
       }
@@ -8459,7 +8580,6 @@ app.post("/api/uploads/renew", authenticateToken, requireNotReadOnly, requireLar
   if (!fileStore.remote) return res.status(400).json({ error: "There's no data server to upload to." });
   const t = fileSigning.readUploadTicket(process.env.FILE_SERVER_SECRET, req.body && req.body.ticket, { graceSeconds: 24 * 3600 });
   if (!t || t.u !== req.user.id) return res.status(403).json({ error: "This upload's permission isn't valid." });
-  if (t.k === "map" && !["admin", "webmaster"].includes(req.user.role)) return res.status(403).json({ error: "Only admins and webmasters can upload cave maps." });
   const { id: _id, e: _e, ...fields } = t;
   const { ticket } = fileSigning.makeUploadTicket(process.env.FILE_SERVER_SECRET, fields, Date.now(), t.id);
   res.json({ ticket });
@@ -8485,6 +8605,10 @@ app.post("/api/uploads/finish", authenticateToken, requireNotReadOnly, async (re
   }
   const name = path.basename(t.rel);
   console.log(`Uploaded cave map file ${name} (straight to the data server, ${t.size} bytes) by ${req.user.username}`);
+  if (!isReviewer(req.user)) {
+    recordUploadedMap(t.rel, name, req.user, t.c && caveDatabase.some((c) => c.id === t.c) ? t.c : "");
+    return res.json({ message: `Uploaded ${name}. A webmaster or admin will review it before other members can see it.`, files: [name], pendingReview: true });
+  }
   let linked = null;
   if (t.c && caveDatabase.some((c) => c.id === t.c)) {
     const data = loadMapLinks();
@@ -8802,6 +8926,10 @@ function saveMapLinks(data) {
 // Every cave map file on the site, one entry per map (a shapefile's
 // components count as one), keyed "<kind>:<file or base name>"
 async function listAllMapFiles() {
+  const reviews = loadMapReviews();
+  return (await listAllMapFilesIncludingPending()).filter((m) => !reviews[m.key]);
+}
+async function listAllMapFilesIncludingPending() {
   const out = [];
   for (const f of await fileStore.list("maps", "geotiff")) {
     if (!isGeotiffName(f.name)) continue;

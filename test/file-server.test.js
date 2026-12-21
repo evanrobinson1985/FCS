@@ -323,7 +323,6 @@ describe("the website with its files on the file server", () => {
 
   test("a big map goes up in pieces, and a broken upload carries on where it stopped", async () => {
     const big = Buffer.concat([TIFF, Buffer.alloc(300000, 7)]);
-    assert.equal((await request(app).post("/api/uploads/start").set(member).send({ kind: "map", name: "m.tif", size: big.length })).status, 403, "members can't upload maps");
     const start = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "Gulch Hollow big.tif", size: big.length, caveId: "fal001" });
     assert.equal(start.status, 200, JSON.stringify(start.body));
     const { uploadUrl, ticket } = start.body;
@@ -540,6 +539,52 @@ describe("the home server's health emails", () => {
     const back = await emailsDuring(() => check(t0 + 51 * 60 * 1000));
     assert.equal(back.length, 1);
     assert.match(back[0], /Home file server: back online/);
+  });
+});
+
+describe("members' cave maps wait for review", () => {
+  const list = async (auth) => (await request(app).get("/api/cave-maps/list").set(auth)).body.map((m) => m.name);
+
+  test("a member's map is hidden from other members until approved, then linked to the cave they named", async () => {
+    const r = await directUpload(member, { kind: "map", name: "Member Survey.tif", body: Buffer.concat([TIFF, Buffer.from("member")]), caveId: "FAL001" });
+    assert.equal(r.finish.status, 200, JSON.stringify(r.finish.body));
+    assert.equal(r.finish.body.pendingReview, true);
+    assert.ok((await list(member)).includes("Member_Survey"), "the uploader sees it");
+    assert.ok((await list(wm)).includes("Member_Survey"), "reviewers see it");
+    assert.ok(!(await list(other2)).includes("Member_Survey"), "other members don't");
+    assert.equal((await request(app).get("/cave-maps/geotiff/Member_Survey.tif").set(other2)).status, 404);
+    assert.equal((await request(app).get("/cave-maps/geotiff/Member_Survey.tif").set(member)).status, 302);
+    const profile = await request(app).get("/api/caves/FAL001/profile").set(wm);
+    assert.equal(profile.status, 200);
+    assert.ok(!JSON.stringify(profile.body).includes("Member_Survey"), "not on the cave profile yet");
+
+    assert.equal((await request(app).get("/api/map-reviews").set(member)).status, 403);
+    const reviews = (await request(app).get("/api/map-reviews").set(wm)).body;
+    const entry = reviews.find((x) => x.name === "Member_Survey.tif");
+    assert.ok(entry, JSON.stringify(reviews));
+    assert.equal(entry.uploader, "caver");
+    assert.equal(entry.caveId, "FAL001");
+    assert.equal((await request(app).post(`/api/map-reviews/${encodeURIComponent(entry.key)}`).set(member).send({ decision: "approve" })).status, 403);
+    const ok = await request(app).post(`/api/map-reviews/${encodeURIComponent(entry.key)}`).set(wm).send({ decision: "approve" });
+    assert.equal(ok.status, 200);
+    assert.ok((await list(other2)).includes("Member_Survey"), "everyone sees it now");
+    const links = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR, "map-links.json"), "utf8"));
+    assert.equal(links.links[entry.key], "FAL001");
+  });
+
+  test("rejecting a member's shapefile deletes all its parts", async () => {
+    for (const ext of ["shp", "shx", "dbf"]) {
+      const r = await directUpload(member, { kind: "map", name: `Bad Map.${ext}`, body: Buffer.from(`part ${ext}`) });
+      assert.equal(r.finish.status, 200, JSON.stringify(r.finish && r.finish.body || r));
+    }
+    assert.ok(!(await list(other2)).includes("Bad_Map"));
+    const entry = (await request(app).get("/api/map-reviews").set(wm)).body.find((x) => x.key === "shapefile:Bad_Map");
+    assert.deepEqual(entry.files.sort(), ["Bad_Map.dbf", "Bad_Map.shp", "Bad_Map.shx"]);
+    const no = await request(app).post(`/api/map-reviews/${encodeURIComponent(entry.key)}`).set(wm).send({ decision: "reject" });
+    assert.equal(no.status, 200);
+    for (const ext of ["shp", "shx", "dbf"]) assert.ok(!fs.existsSync(path.join(HOME.maps, "shapefiles", `Bad_Map.${ext}`)), ext);
+    assert.ok(!(await list(member)).includes("Bad_Map"));
+    assert.equal((await request(app).get("/api/map-reviews").set(wm)).body.some((x) => x.key === entry.key), false);
   });
 });
 

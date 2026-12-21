@@ -821,6 +821,9 @@
 <h3 id="photo-reviews-heading" style="margin-top: 24px;">Photos Waiting for Approval</h3>
 <p style="color: #555; margin-top: 0;">Photos members add to narratives are hidden from other members until approved here. Rejecting a photo deletes it and takes it out of the narrative.</p>
 <div id="photo-reviews-list"></div>
+<h3 id="map-reviews-heading" style="margin-top: 24px;">Cave Maps Waiting for Approval</h3>
+<p style="color: #555; margin-top: 0;">Cave maps members upload are hidden from other members until approved here. Approving links the map to the cave the member named; rejecting deletes its files.</p>
+<div id="map-reviews-list"></div>
 </div>
 <div class="tab-content" id="approved-submissions">
 <h3>Approved Submissions</h3>
@@ -1453,12 +1456,13 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=35"></script>
+<script src="js/tips.js?v=36"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
 <script src="js/direct-upload.js?v=1"></script>
 <script src="js/photo-reviews.js?v=1"></script>
+<script src="js/map-reviews.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=8"></script>
@@ -6679,6 +6683,7 @@ function loadFcsDatabaseTable() {
       const pendingList = document.getElementById('pending-submissions-list');
       if (!pendingList) return;
       if (window.PhotoReviews) window.PhotoReviews.load();
+      if (window.MapReviews) window.MapReviews.load();
       pendingList.innerHTML = '<p>Loading pending submissions...</p>';
 
       try {
@@ -9041,7 +9046,7 @@ window.addEventListener('error', function(e) {
     const want = [];
     if (isWebmaster || isTreasurer) want.push('account-management');
     if (isWebmaster) want.push('website-management');
-    if (isAdmin) want.push('cave-map-upload');
+    want.push('cave-map-upload'); // members too: their maps wait for review
     await Promise.all(want.map(async (name) => {
       const box = document.getElementById(PANEL_BOXES[name]);
       if (!box) return;
@@ -11133,7 +11138,9 @@ window.addEventListener('error', function(e) {
       try {
         const result = await FCSUpload.send(file, { kind: 'map', caveId: (linkCave || '').trim(), onProgress: (f, phase) => bar.update(f, phase) });
         if (!result) { holder.removeChild(bar.element); direct = false; break; }
-        bar.done(`Uploaded and virus-scanned ✓${result.linkedTo ? ` Linked to cave ${result.linkedTo}.` : ''}`);
+        bar.done(result.pendingReview
+          ? 'Uploaded and virus-scanned ✓ Waiting for a webmaster or admin to approve it; until then only you can see it.'
+          : `Uploaded and virus-scanned ✓${result.linkedTo ? ` Linked to cave ${result.linkedTo}.` : ''}`);
         stored.push(file.name);
       } catch (err) {
         bar.fail(`Not uploaded: ${err.message}`);
@@ -11214,7 +11221,7 @@ window.addEventListener('error', function(e) {
       const option = document.createElement('option');
       option.value = map.id;
       const sizeStr = formatFileSize(map.size || 0);
-      option.textContent = `${map.name} (${map.type.toUpperCase()}) - ${sizeStr}`;
+      option.textContent = `${map.name} (${map.type.toUpperCase()}) - ${sizeStr}${map.pendingReview ? ' - waiting for approval' : ''}`;
       select.appendChild(option);
     });
   }
