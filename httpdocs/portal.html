@@ -11826,8 +11826,11 @@ async function loadNarrativeEditor() {
         
         headerDiv.appendChild(userInfo);
         
-        // Add edit and delete buttons if current user is the author
-        if (narrative.user === currentUser) {
+        // Edit for the author; Delete for the author, and for webmasters and
+        // admins on anyone's narrative
+        const isAuthor = narrative.user === currentUser;
+        const canModerate = ['webmaster', 'admin'].includes(FCSRole.get());
+        if (isAuthor || canModerate) {
           const buttonContainer = document.createElement('div');
           buttonContainer.style.cssText = 'display: flex; gap: 5px;';
           
@@ -11862,7 +11865,7 @@ async function loadNarrativeEditor() {
             deleteNarrative(caveId, narrative.timestamp, narrative.user);
           };
           
-          buttonContainer.appendChild(editBtn);
+          if (isAuthor) buttonContainer.appendChild(editBtn);
           buttonContainer.appendChild(deleteBtn);
           headerDiv.appendChild(buttonContainer);
         }
@@ -11946,9 +11949,9 @@ async function loadNarrativeEditor() {
 
             buttonsContainer.appendChild(downloadBtn);
 
-            // Add delete button if current user is the author
+            // Delete button for the author, and for webmasters and admins
             const currentUser = localStorage.getItem('username') || 'Anonymous';
-            if (narrative.user === currentUser) {
+            if (narrative.user === currentUser || ['webmaster', 'admin'].includes(FCSRole.get())) {
               const deleteBtn = document.createElement('button');
               deleteBtn.innerHTML = '🗑️';
               deleteBtn.title = 'Delete this image';
@@ -12090,14 +12093,15 @@ async function loadNarrativeEditor() {
 async function deleteNarrativeImage(caveId, narrativeTimestamp, narrativeUser, imageIndex, imageUrl) {
   const currentUser = localStorage.getItem('username') || 'Anonymous';
   
-  // Verify user permission
-  if (narrativeUser !== currentUser) {
+  const moderating = narrativeUser !== currentUser;
+  // Verify user permission (the server checks again)
+  if (moderating && !['webmaster', 'admin'].includes(FCSRole.get())) {
     alert('You can only delete images from your own narratives.');
     return;
   }
   
   // Ask for confirmation
-  const confirmDelete = confirm('Are you sure you want to delete this image?\n\nThis action cannot be undone.');
+  const confirmDelete = confirm(`Are you sure you want to delete this image${moderating ? ` from ${narrativeUser}'s narrative` : ''}?\n\nThis action cannot be undone.`);
   
   if (!confirmDelete) {
     return;
@@ -12198,14 +12202,15 @@ function downloadNarrativeImage(imageUrl, filename) {
 async function deleteNarrative(caveId, timestamp, narrativeUser) {
   const currentUser = localStorage.getItem('username') || 'Anonymous';
   
-  // Double-check user authorization
-  if (narrativeUser !== currentUser) {
+  const moderating = narrativeUser !== currentUser;
+  // Double-check user authorization (the server checks again)
+  if (moderating && !['webmaster', 'admin'].includes(FCSRole.get())) {
     alert('You can only delete your own narratives.');
     return;
   }
   
   // Ask for confirmation
-  const confirmDelete = confirm(`Are you sure you want to delete your narrative for cave ${caveId}?\n\nThis action cannot be undone.`);
+  const confirmDelete = confirm(`Are you sure you want to delete ${moderating ? `${narrativeUser}'s` : 'your'} narrative for cave ${caveId}?\n\nThis action cannot be undone.`);
   
   if (!confirmDelete) {
     return;
