@@ -652,6 +652,35 @@ describe("scanned maps and zips of maps", () => {
     assert.equal(Buffer.from(await got.arrayBuffer()).toString("latin1"), GIF.toString("latin1"));
   });
 
+  test("pairing maps with caves: members suggest, a webmaster approves, paired maps leave the list", async () => {
+    const unpaired = async (auth) => { const r = await request(app).get("/api/map-pairing/maps").set(auth); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.maps.map((m) => m.key); };
+    const key = "scan:0084-M01F-WarrenCave.gif";
+    assert.ok((await unpaired(member)).includes(key));
+    // a member's pairing waits
+    let r = await request(app).post("/api/map-pairing").set(member).send({ key, caveId: "FAL001" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.pending, true);
+    const listed = (await request(app).get("/api/map-pairing/maps").set(member)).body.maps.find((m) => m.key === key);
+    assert.equal(listed.waiting[0].caveId, "FAL001");
+    assert.equal((await request(app).post("/api/map-pairing").set(member).send({ key, caveId: "NOPE01" })).status, 400);
+    const props = (await request(app).get("/api/map-pairing/proposals").set(wm)).body;
+    assert.equal(props.length, 1);
+    r = await request(app).post(`/api/map-pairing/proposals/${props[0].id}`).set(wm).send({ decision: "approve" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    // paired: gone from everyone's list, on the cave's profile, can't be paired again
+    assert.ok(!(await unpaired(member)).includes(key));
+    assert.ok(!(await unpaired(wm)).includes(key));
+    const profile = (await request(app).get("/api/caves/FAL001/profile").set(member)).body;
+    assert.ok(profile.maps.some((m) => m.key === key && m.link === "linked"));
+    assert.equal((await request(app).post("/api/map-pairing").set(wm).send({ key, caveId: "FAL001" })).status, 409);
+    // the same cave takes another map too, straight away from a webmaster
+    r = await request(app).post("/api/map-pairing").set(wm).send({ key: "scan:0084-M10-Warren_overlay.pdf", caveId: "FAL001" });
+    assert.equal(r.body.paired, true);
+    const again = (await request(app).get("/api/caves/FAL001/profile").set(wm)).body.maps.filter((m) => m.link === "linked");
+    for (const k of [key, "scan:0084-M10-Warren_overlay.pdf"]) assert.ok(again.some((m) => m.key === k), k);
+    assert.equal((await request(app).get("/api/map-pairing/proposals").set(wm)).body.length, 0);
+  });
+
   test("a GIF that isn't really one is refused", async () => {
     const r = await directUpload(wm, { kind: "map", name: "fake.gif", body: Buffer.from("not a picture at all") });
     assert.notEqual((r.finish || r.state || r.put || r.start).status, 200);

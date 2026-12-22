@@ -28,7 +28,7 @@
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
 <link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
- <link rel="stylesheet" href="styles.css?v=23">
+ <link rel="stylesheet" href="styles.css?v=24">
 <!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
@@ -575,6 +575,24 @@
   <!-- "Upload Cave Maps": filled in after login for everyone signed in
        (the server sends it - views/panels/cave-map-upload.html; see loadPanels()) -->
   <div class="cave-maps-admin" id="cave-map-upload-panel" style="margin-bottom: 20px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa;" data-map-tool="cave-map-upload"></div>
+
+  <!-- Pair maps with caves (js/map-pairing.js) -->
+  <div id="map-pairing-panel" style="margin-bottom: 20px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa;">
+    <h4 style="margin: 0 0 6px;">Pair Maps with Caves</h4>
+    <p style="margin: 0 0 8px; color: #555; font-size: 0.9em;">Match each map file to its cave in the database so it shows on that cave's profile. Paired maps drop off this list. A cave can have several maps (older and newer ones). Pairings from members count once a webmaster or admin approves them.</p>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px;">
+      <input type="search" id="pair-map-search" placeholder="Filter maps by file name…" style="flex: 1 1 200px; padding: 8px;" autocomplete="off">
+      <select id="pair-map" style="flex: 3 1 320px; padding: 8px; max-width: 100%;"><option value="">Loading…</option></select>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+      <input type="text" id="pair-cave" list="pair-cave-list" placeholder="Cave: type its ID or name…" style="flex: 1 1 260px; padding: 8px;" autocomplete="off">
+      <datalist id="pair-cave-list"></datalist>
+      <button type="button" id="pair-btn" style="padding: 8px 16px;">Pair</button>
+    </div>
+    <div id="pair-suggest" style="margin-top: 6px; font-size: 0.9em;"></div>
+    <div id="pair-msg" role="status" style="margin-top: 6px; font-weight: 600;"></div>
+    <div id="pair-count" style="margin-top: 4px; color: #555; font-size: 0.85em;"></div>
+  </div>
   
   <div class="cave-maps-search-controls" style="margin-bottom: 20px;">
     <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
@@ -825,6 +843,9 @@
 <h3 id="map-reviews-heading" style="margin-top: 24px;">Cave Maps Waiting for Approval</h3>
 <p style="color: #555; margin-top: 0;">Cave maps members upload are hidden from other members until approved here. Approving links the map to the cave the member named; rejecting deletes its files.</p>
 <div id="map-reviews-list"></div>
+<h3 id="map-pairing-reviews-heading" style="margin-top: 24px;">Map Pairings Waiting for Approval</h3>
+<p style="color: #555; margin-top: 0;">Members' suggestions for which cave a map belongs to. Approving puts the map on that cave's profile.</p>
+<div id="map-pairing-reviews-list"></div>
 </div>
 <div class="tab-content" id="approved-submissions">
 <h3>Approved Submissions</h3>
@@ -1464,6 +1485,7 @@
 <script src="js/direct-upload.js?v=3"></script>
 <script src="js/photo-reviews.js?v=1"></script>
 <script src="js/map-reviews.js?v=2"></script>
+<script src="js/map-pairing.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=8"></script>
@@ -6685,6 +6707,7 @@ function loadFcsDatabaseTable() {
       if (!pendingList) return;
       if (window.PhotoReviews) window.PhotoReviews.load();
       if (window.MapReviews) window.MapReviews.load();
+      if (window.MapPairing) window.MapPairing.loadReviews();
       pendingList.innerHTML = '<p>Loading pending submissions...</p>';
 
       try {
@@ -11405,6 +11428,7 @@ window.addEventListener('error', function(e) {
       availableCaveMapsCollection = maps;
       populateCaveMapsDropdown();
       console.log(`Loaded ${maps.length} cave maps in collection`);
+      if (window.MapPairing) window.MapPairing.load();
     } catch (error) {
       console.error("Error loading cave maps collection:", error);
       availableCaveMapsCollection = [];
@@ -11540,6 +11564,8 @@ window.addEventListener('error', function(e) {
       if (noMapMessage) noMapMessage.style.display = 'block';
       alert('Error loading cave map preview.');
     };
+
+    if (window.MapPairing) window.MapPairing.selectFile(map.filename);
 
     // --- Open in the Map Georeferencer (unless a webmaster has hidden it) ---
     let georefBtn = null;

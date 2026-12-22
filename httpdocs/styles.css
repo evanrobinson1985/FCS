@@ -1549,3 +1549,8 @@ html[data-theme="dark"] .editing-submission-banner { background: #3a2a06; color:
 .photo-review-card img { width: 160px; height: 120px; object-fit: cover; border-radius: 4px; border: 1px solid #cbd5e1; }
 .photo-review-info { font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .photo-review-actions { display: flex; gap: 8px; margin-top: 6px; }
+
+/* Pair Maps with Caves (js/map-pairing.js) */
+.pair-chip { padding: 3px 9px !important; margin: 2px 2px; font-size: 12px !important; background: #e0f2fe !important; color: #075985 !important; border: 1px solid #7dd3fc !important; border-radius: 12px !important; }
+html[data-theme="dark"] #map-pairing-panel { background: #1c2833 !important; border-color: #2c3e50 !important; }
+html[data-theme="dark"] .pair-chip { background: #0c4a6e !important; color: #e0f2fe !important; }

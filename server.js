@@ -9141,6 +9141,124 @@ app.post("/api/map-links", authenticateToken, requireRole("admin", "webmaster"),
   res.json({ success: true });
 });
 
+// ---- Pairing maps with caves (Cave Maps page) ----
+// Anyone signed in can pair a map file with a cave from the database. A
+// webmaster's or admin's pairing counts straight away; a member's waits on
+// the Pending Submissions tab. A paired map leaves everyone's "not yet
+// paired" list; a cave can have any number of maps (older and newer ones).
+const MAP_LINK_PROPOSALS_FILE = path.join(DATA_DIR, "map-link-proposals.json");
+function loadMapLinkProposals() {
+  try {
+    if (fs.existsSync(MAP_LINK_PROPOSALS_FILE)) {
+      const d = JSON.parse(fs.readFileSync(MAP_LINK_PROPOSALS_FILE, "utf8"));
+      if (Array.isArray(d)) return d.filter((p) => p && typeof p.id === "string" && typeof p.key === "string" && typeof p.caveId === "string");
+    }
+  } catch (err) {
+    console.error("Error loading map pairings:", err);
+  }
+  return [];
+}
+function saveMapLinkProposals(list) {
+  writeFileAtomicSync(MAP_LINK_PROPOSALS_FILE, JSON.stringify(list, null, 2));
+}
+const caveLabel = (id) => {
+  const c = caveDatabase.find((x) => x.id === id);
+  return c ? `${c.id} ${c.name || ""}`.trim() : id;
+};
+
+// The maps nobody has paired with a cave yet
+app.get("/api/map-pairing/maps", authenticateToken, async (req, res) => {
+  let all;
+  try {
+    all = await listAllMapFiles();
+  } catch (error) {
+    return fileStoreError(res, error, "Could not read the map files.");
+  }
+  const { links } = loadMapLinks();
+  const proposals = loadMapLinkProposals();
+  const me = req.user.username;
+  const unpaired = all
+    .filter((m) => !links[m.key])
+    .map((m) => ({
+      key: m.key, kind: m.kind, name: m.name, filename: m.filename,
+      waiting: proposals.filter((p) => p.key === m.key).map((p) => ({ caveId: p.caveId, cave: caveLabel(p.caveId), mine: p.by === me })),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  res.set("Cache-Control", "no-store");
+  res.json({ maps: unpaired, pairedCount: all.length - unpaired.length, total: all.length });
+});
+
+app.post("/api/map-pairing", authenticateToken, requireNotReadOnly, express.json(), async (req, res) => {
+  const { key, caveId } = req.body || {};
+  if (typeof key !== "string" || key.length > 300) return res.status(400).json({ error: "Pick a map." });
+  if (!isSafeRecordId(caveId) || !caveDatabase.some((c) => c.id === caveId)) return res.status(400).json({ error: "Pick a cave from the database." });
+  let all;
+  try {
+    all = await listAllMapFiles();
+  } catch (error) {
+    return fileStoreError(res, error, "Could not read the map files.");
+  }
+  const map = all.find((m) => m.key === key);
+  if (!map) return res.status(404).json({ error: "That map isn't on the site (or is still waiting for approval)." });
+  const data = loadMapLinks();
+  if (data.links[key]) return res.status(409).json({ error: `That map is already paired with ${caveLabel(data.links[key])}.` });
+  const manager = req.user.role === "admin" || req.user.role === "webmaster";
+  if (manager) {
+    data.links[key] = caveId;
+    if (data.dismissed[key]) data.dismissed[key] = data.dismissed[key].filter((c) => c !== caveId);
+    saveMapLinks(data);
+    saveMapLinkProposals(loadMapLinkProposals().filter((p) => p.key !== key));
+    console.log(`Map ${key} paired with ${caveId} by ${req.user.username}`);
+    return res.json({ ok: true, paired: true, message: `${map.filename} is now paired with ${caveLabel(caveId)}.` });
+  }
+  const proposals = loadMapLinkProposals();
+  if (proposals.some((p) => p.key === key && p.caveId === caveId)) {
+    return res.json({ ok: true, pending: true, message: `That pairing is already waiting for a webmaster or admin to approve it.` });
+  }
+  if (proposals.filter((p) => p.by === req.user.username).length >= 2000) return res.status(429).json({ error: "You have a lot of pairings waiting already. Try again once some are approved." });
+  proposals.push({ id: crypto.randomBytes(8).toString("hex"), key, caveId, by: req.user.username, at: new Date().toISOString() });
+  saveMapLinkProposals(proposals);
+  res.json({ ok: true, pending: true, message: `Thanks! ${map.filename} → ${caveLabel(caveId)} will count once a webmaster or admin approves it.` });
+});
+
+app.get("/api/map-pairing/proposals", authenticateToken, requireRole("admin", "webmaster"), (req, res) => {
+  const { links } = loadMapLinks();
+  res.set("Cache-Control", "no-store");
+  res.json(loadMapLinkProposals().map((p) => {
+    const kind = p.key.slice(0, p.key.indexOf(":"));
+    const filename = p.key.slice(p.key.indexOf(":") + 1);
+    const folder = kind === "geotiff" ? "geotiff" : kind === "scan" ? "cavemaps" : null;
+    return {
+      id: p.id, key: p.key, kind, filename, caveId: p.caveId, cave: caveLabel(p.caveId), by: p.by, at: p.at,
+      url: folder ? `/cave-maps/${folder}/${filename}` : null,
+      alreadyPaired: links[p.key] ? caveLabel(links[p.key]) : null,
+    };
+  }));
+});
+
+app.post("/api/map-pairing/proposals/:id", authenticateToken, requireRole("admin", "webmaster"), requireNotReadOnly, express.json(), (req, res) => {
+  const decision = req.body && req.body.decision;
+  if (!["approve", "reject"].includes(decision)) return res.status(400).json({ error: "decision must be approve or reject." });
+  const proposals = loadMapLinkProposals();
+  const p = proposals.find((x) => x.id === String(req.params.id || ""));
+  if (!p) return res.status(404).json({ error: "That pairing isn't waiting any more." });
+  if (decision === "reject") {
+    saveMapLinkProposals(proposals.filter((x) => x.id !== p.id));
+    return res.json({ ok: true, decision });
+  }
+  if (!caveDatabase.some((c) => c.id === p.caveId)) return res.status(400).json({ error: "That cave is no longer in the database." });
+  const data = loadMapLinks();
+  if (data.links[p.key] && data.links[p.key] !== p.caveId) {
+    return res.status(409).json({ error: `That map was already paired with ${caveLabel(data.links[p.key])}. Unpair it on that cave's profile first, or reject this one.` });
+  }
+  data.links[p.key] = p.caveId;
+  saveMapLinks(data);
+  // the map is paired now: any other suggestions for it are done with
+  saveMapLinkProposals(proposals.filter((x) => x.key !== p.key));
+  console.log(`Map pairing ${p.key} -> ${p.caveId} from ${p.by} approved by ${req.user.username}`);
+  res.json({ ok: true, decision });
+});
+
 // Initialize global storage for database schemas
 global.sqliteSchemas = {};
 
@@ -9952,6 +10070,7 @@ const snapshots = createSnapshotStore({
     memberNumbers: MEMBER_NUMBERS_FILE,
     imageOwners: IMAGE_OWNERS_FILE,
     mapLinks: MAP_LINKS_FILE,
+    mapLinkProposals: MAP_LINK_PROPOSALS_FILE,
   },
   narrativeDir: NARRATIVE_DIR,
   writeFileAtomicSync,
