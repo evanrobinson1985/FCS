@@ -161,6 +161,50 @@
       text: 'To see sinkholes and water together in 3D: 1) tap Sink Scan and scan the map view (or drag a box); 2) tap Water Scan, under it, and scan the same area; 3) tap the 3D button and choose the same area. The possible sinkholes show as red pins and the streams, lakes and ponds are painted on the ground in blue, each with its own on/off box.' },
     { id: 'map-location', tab: 'map-tab', target: '#location-control-btn', title: 'Where am I?',
       text: 'Out in the field? This button shows where you are on the map (your browser asks first). Handy for walking to an entrance.' },
+    // ---- Map Georeferencer (its own page, map-georeferencer.html): one lesson,
+    // each part shown as the member reaches that step (FCSTips.setPage) ----
+    { id: 'gr-welcome', tab: 'georef-1', lesson: 'georef', requires: ['tool:georeferencer'], target: '.steps', title: 'The Map Georeferencer',
+      text: '{hello} This is where a cave map gets lined up with the real ground, so it can go on the Interactive Map. There are three steps, shown up here: 1 Pages (pick the map), 2 Scale (tell me how big it is) and 3 Place (put it where the cave really is). I\'ll walk you through each one as you get to it.' },
+    { id: 'gr-load', tab: 'georef-1', lesson: 'georef', requires: ['tool:georeferencer'], target: '#drop', title: 'Load a map',
+      text: 'Drop a PDF or a picture of a cave map here, or tap "browse". Came from the Cave Maps page with "Open in Georeferencer"? Then it\'s already loaded. You can also pick any map from the collection in the list just below.' },
+    { id: 'gr-pages', tab: 'georef-1', lesson: 'georef', requires: ['tool:georeferencer'], target: '#thumbs', title: 'Pick the pages',
+      text: 'Each page of the file shows here. Tap the ones you want: a check mark shows it\'s picked. Pick the plan view (the cave seen from above), not the profile or cross sections. A big cave drawn on several sheets? Pick them all and they\'ll be stitched together.' },
+    { id: 'gr-to-scale', tab: 'georef-1', lesson: 'georef', requires: ['tool:georeferencer'], target: '#toCalib', title: 'On to the scale',
+      text: 'Got the right pages? Tap "Set scale →" and I\'ll show you how to find the scale bar.' },
+
+    { id: 'gr-scale-find', tab: 'georef-2', lesson: 'georef', requires: ['tool:georeferencer'], target: '#calWrap', title: 'Find the scale bar',
+      text: 'Now tell me how big the map is. Look for the scale bar: a ruler-like line, usually near the title block or a corner, marked something like 0 - 25 - 50 feet. Scroll or pinch to zoom in on it, and drag to move around the page.' },
+    { id: 'gr-scale-auto', tab: 'georef-2', lesson: 'georef', requires: ['tool:georeferencer'], target: '#autoDetect', title: 'Let me look for it',
+      text: 'Try "Auto-detect scale & north" first: it hunts for the scale bar and the north arrow for you. Tick "Read labels with OCR" too and it reads the numbers on the bar. Check what it found in the box below. If it got it wrong, set it by hand: that\'s next.' },
+    { id: 'gr-scale-tap', tab: 'georef-2', lesson: 'georef', requires: ['tool:georeferencer'], target: '#calWrap', title: 'Mark the scale bar',
+      text: 'By hand: tap exactly on the 0 tick at one end of the scale bar, then on the tick at the other end (the 50 ft or 100 ft mark). Zoom in close so your taps land right on the lines: the longer the stretch you mark, the more accurate the map. No scale bar? Two survey stations, or two grid lines, a known distance apart work too.' },
+    { id: 'gr-scale-dist', tab: 'georef-2', lesson: 'georef', requires: ['tool:georeferencer'], target: '#calDist', title: 'How far is that?',
+      text: 'Type the real distance between your two taps, the number written on the scale bar, and pick feet or meters.' },
+    { id: 'gr-scale-apply', tab: 'georef-2', lesson: 'georef', requires: ['tool:georeferencer'], target: '#calApply', title: 'Apply the scale',
+      text: 'Tap "Apply scale". Made a wrong tap? "Reset points" starts the marks over. Several pages? Each one gets its own scale: "Next →" goes on to the next page. On the last one, "Place maps →" takes you to putting the map on the ground.' },
+
+    { id: 'gr-where', tab: 'georef-3', lesson: 'georef', requires: ['tool:georeferencer'], target: '#locateBar', title: 'Where is the cave?',
+      text: 'First, roughly where is it? Type a nearby town, road or landmark and tap Go, or just tap the spot on the map. Close is good enough: you\'ll pin it exactly in a moment.' },
+    { id: 'gr-backdrop', tab: 'georef-3', lesson: 'georef', requires: ['tool:georeferencer'], target: '#baseSel', title: 'Pick a backdrop',
+      text: 'Satellite imagery shows roads and clearings. "LiDAR hillshade" shows the bare ground under the trees, so sinks, cliffs and cave entrances stand out: often the best way to find the real entrance. Lower "All maps" transparency to see the ground through your map.' },
+    { id: 'gr-start', tab: 'georef-3', lesson: 'georef', requires: ['tool:georeferencer'], target: '#selPanel', title: 'Georeference by points',
+      text: 'Tap your map in the Maps list to select it, then tap "◎ Georeference by points" under Selected map. I\'ll show you the rest from there.' },
+
+    { id: 'gr-orient', tab: 'georef-orient', lesson: 'georef', requires: ['tool:georeferencer'], target: '#rot', title: 'Point it north',
+      text: 'First the orientation: slide "Rotate" until the map\'s north arrow points straight up, to the top of the screen. If auto-detect found the arrow, it\'s already turned. Old maps often show magnetic north, a few degrees off true north: don\'t worry, your second point will correct that. Then tap "Begin ▸" up top.' },
+
+    { id: 'gr-entrance', tab: 'georef-points', lesson: 'georef', requires: ['tool:georeferencer'], target: '#georefBar', title: 'Pin the entrance',
+      text: 'Start with the entrance. Tap the entrance on the cave map, then tap where the entrance really is on the ground: look for it on the LiDAR or satellite view, or use the coordinates from the cave\'s record. One point moves the whole map into place.' },
+    { id: 'gr-more-points', tab: 'georef-points', lesson: 'georef', requires: ['tool:georeferencer'], target: '#georefBar', title: 'Add a second point',
+      text: 'Now a second point, as far from the entrance as you can: another entrance, a surveyed station, a sink or a spring you can see on the ground. Map first, then the ground, just like before. Two points turn and size the map to fit; three or more stretch it to fit an old, warped drawing. "↶ Undo" takes back the last tap.' },
+    { id: 'gr-points-done', tab: 'georef-points', lesson: 'georef', requires: ['tool:georeferencer'], target: '#grDone', title: 'Lined up?',
+      text: 'Check the passages line up with the ground, then tap "Done". You can fine tune any time: "✥ Move maps" lets you drag a sheet, and "Selected map" has rotate, opacity and crop edges.' },
+
+    { id: 'gr-save', tab: 'georef-done', lesson: 'georef', requires: ['tool:georeferencer'], target: '#uploadSec', title: 'Share it',
+      text: 'Nicely done! Give the map a name and its cave\'s ID, then "⬆ Upload GeoTIFF" puts it on the Interactive Map for everyone (a member\'s map shows once a webmaster or admin approves it). Or use Export to download it. Want to come back to it later? 💾 Save, up top, saves your work as a project.' },
+    { id: 'gr-back', tab: 'georef-done', lesson: 'georef', requires: ['tool:georeferencer'], target: '#backToSite', title: 'Back to the website',
+      text: 'When you\'re finished, "← Back to website" takes you back to where you were on the site. I\'ll warn you first if there\'s anything you haven\'t saved.' },
+
     // ---- Map layers: a lesson, shown step by step (see `lesson` and `demo` above) ----
     { id: 'layers-intro', tab: 'map-tab', lesson: 'layers', target: '.basemap-options', title: 'Map layers',
       text: 'The map is built in layers, like sheets of tracing paper: a background at the bottom, then see-through layers on top - hillshade, slope, contour lines, the heatmap and the cave markers. Mixing them is how you read the ground. I\'ll walk you through each one, then a few good mixes. Tap "Show me" and I\'ll set it up for you one step at a time - tap again for each next step. "Undo" puts your own settings back.' },
@@ -1248,7 +1292,7 @@
     return out;
   }
   // "Map layers · step 2 of 13"
-  const LESSON_NAMES = { layers: 'Map layers' };
+  const LESSON_NAMES = { layers: 'Map layers', georef: 'Georeferencing a map' };
   function lessonStep(tip) {
     if (!tip.lesson) return null;
     const all = TIPS.filter(t => t.lesson === tip.lesson && (!t.staff || isStaff()) && featuresOn(t));
@@ -1332,9 +1376,10 @@
     const popupOpen = !!document.querySelector('.leaflet-popup .cave-popup');
     // a cave profile has no tab of its own: while one is open, its tips
     const profileOpen = !!document.querySelector('#cave-profile.active');
-    const here = profileOpen ? 'cave-profile' : tab;
+    const here = profileOpen ? 'cave-profile' : (tab || pageCtx);
     const mine = here ? tipsFor(here) : [];
-    queue = (popupOpen ? order(tipsFor('cave-popup')) : []).concat(keepLessons(order(mine), mine), order(tipsFor('any')));
+    // (a page of its own, like the Georeferencer, has only its own tips)
+    queue = (popupOpen ? order(tipsFor('cave-popup')) : []).concat(keepLessons(order(mine), mine), pageCtx ? [] : order(tipsFor('any')));
     showNext();
   }
 
@@ -1427,6 +1472,12 @@
     }
     updateMenu();
     if (!prefs || !loggedIn) return;
+    // a page of its own (the Georeferencer): just its tips for where it's at
+    if (pageCtx) {
+      queue = prefs.enabled ? unread(tipsFor(pageCtx)) : [];
+      if (queue.length) setTimeout(showNext, 800);
+      return;
+    }
     notices = await loadNotices();
     if (!loggedIn) return;
     queue = notices.concat(prefs.enabled ? loginQueue() : []);
@@ -1472,5 +1523,19 @@
     waitTimer = setTimeout(showNext, 400);
   }
 
-  window.FCSTips = { startAfterLogin, stop, toggleFromMenu, switchHelper, tipText, HELPERS, ask, onContext, setSiteStatus, tipsFor, TIPS };
+  // A page with tips of its own (map-georeferencer.html) says which part of
+  // it is showing: setPage('georef-2') on reaching step 2, and so on
+  let pageCtx = null;
+  function setPage(ctx) {
+    const first = !pageCtx;
+    pageCtx = ctx;
+    if (first) { startAfterLogin(); return; }
+    // moved on to another step: the last step's tips that are left wait for
+    // the next time it's opened (unread), rather than coming up out of place
+    if (showing && showing.tab !== ctx) { hideBubble(); dismissClippy(); }
+    queue = [];
+    onContext(ctx);
+  }
+
+  window.FCSTips = { setPage, startAfterLogin, stop, toggleFromMenu, switchHelper, tipText, HELPERS, ask, onContext, setSiteStatus, tipsFor, TIPS };
 })();

@@ -26,6 +26,9 @@
 })();
 </script>
 <script src="/js/direct-upload.js?v=3"></script>
+<!-- Clippy or Sallie explain each step (js/tips.js; the same tips and
+     helper choice as on the rest of the site) -->
+<script src="/js/tips.js?v=40" defer></script>
 <link rel="stylesheet" href="/js/vendor/leaflet-1.9.4/leaflet.css"/>
 <script src="/js/vendor/leaflet-1.9.4/leaflet.js"></script>
 <script src="/js/vendor/pdfjs-3.11.174/pdf.min.js"></script>
@@ -2182,6 +2185,7 @@ function startGeoref(m){
   if(document.body.classList.contains('narrow')) document.querySelector('.g-side').classList.add('open');
   $('georefBar').classList.add('on');
   updateGeorefBar(); canvasLayer.redraw();
+  tipsAt('georef-orient');
 }
 function endGeoref(){
   georef.active=false; georef.map=null; georef.pendingSrc=null; georef.pendingLL=null;
@@ -2204,6 +2208,7 @@ function updateGeorefBar(){
 }
 $('grBegin').addEventListener('click',()=>{
   georef.phase='feature';
+  tipsAt('georef-points');
   if(document.body.classList.contains('narrow')) document.querySelector('.g-side').classList.remove('open');
   updateGeorefBar();
 });
@@ -2228,7 +2233,11 @@ $('grUndo').addEventListener('click',()=>{
   else if((m.gcps||[]).length){ m.gcps.pop(); fitPlacement(m); }
   updateGeorefBar(); canvasLayer.redraw(); buildSelPanel();
 });
-$('grDone').addEventListener('click',endGeoref);
+$('grDone').addEventListener('click',()=>{
+  const placed=georef.map && (georef.map.gcps||[]).length>0;
+  endGeoref();
+  if(placed) tipsAt('georef-done');
+});
 
 // --- general-location controls ---
 $('locGo').addEventListener('click',doGeocode);
@@ -4166,6 +4175,9 @@ window.addEventListener('orientationchange',()=>setTimeout(applyLayout,200));
 applyLayout();
 
 // ================= step navigation =================
+// Tell Clippy/Sallie which step is showing, so they explain it
+function tipsAt(ctx){ try{ if(window.FCSTips && sessionStorage.getItem('sessionToken')) FCSTips.setPage(ctx); }catch(_){} }
+window.addEventListener('load',()=>tipsAt('georef-'+currentStage()));
 function setStep(n){
   ['s1','s2','s3'].forEach((id,i)=>$(id).classList.toggle('on',i===n-1));
   document.querySelectorAll('.step').forEach(el=>{
@@ -4175,6 +4187,7 @@ function setStep(n){
   });
   if(n===2){ resizeCal(); drawCal(); $('headHint').textContent='Calibrate each page to a known distance.'; }
   if(n===3){ $('headHint').textContent='Position, rotate & crop each map over the world.'; setTimeout(()=>{map&&map.invalidateSize();},50); }
+  tipsAt('georef-'+n);
 }
 </script>
 </body>
