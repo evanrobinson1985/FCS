@@ -275,7 +275,8 @@
           <span style="font-size:12px">Multi-page PDFs or map images (PNG, JPG, TIFF, WebP, GIF, BMP). Select one or several to stitch.</span>
         </div>
         <div id="collectionPicker" style="margin-top:14px;display:none;align-items:center;gap:9px;flex-wrap:wrap">
-          <span style="font-size:12px;color:var(--dim);font-weight:600">Or load from your cave maps collection:</span>
+          <span style="font-size:12px;color:var(--dim);font-weight:600;flex:1 0 100%">Or load from your cave maps collection:</span>
+          <input id="collectionSearch" type="search" placeholder="🔍 Search the collection by name or number…" autocomplete="off" style="flex:1 0 100%;max-width:560px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:14px"/>
           <select id="collectionSelect" style="max-width:320px;flex:1 1 220px"><option value="">Loading…</option></select>
           <button class="btn small" id="collectionLoadBtn" disabled>Load selected</button>
           <span class="hint" id="collectionMsg" style="font-size:12px"></span>
@@ -583,6 +584,23 @@ let authToken=null;
 try{ authToken=sessionStorage.getItem('sessionToken'); }catch(_){ authToken=null; }
 
 
+let collectionMaps=[];
+// The collection list, narrowed to what's typed in the search box
+function fillCollection(){
+  const sel=$('collectionSelect'), btn=$('collectionLoadBtn');
+  const words=$('collectionSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const squash=t=>t.toLowerCase().replace(/[^a-z0-9]/g,'');
+  const hits=collectionMaps.filter(m=>{ const hay=(m.name+' '+m.filename).toLowerCase(), flat=squash(hay); return words.every(w=>hay.includes(w)||flat.includes(squash(w))); });
+  const keep=sel.value;
+  sel.innerHTML=`<option value="">${words.length?`— ${hits.length} of ${collectionMaps.length} match —`:`— select a map (${collectionMaps.length}) —`}</option>`+
+    hits.slice(0,2000).map(m=>`<option value="${_escHtml(m.filename)}">${_escHtml(m.name)}</option>`).join('');
+  if(hits.some(m=>m.filename===keep)) sel.value=keep;
+  else if(hits.length===1) sel.value=hits[0].filename;   // one match: ready to load
+  btn.disabled=!sel.value;
+}
+$('collectionSearch').addEventListener('input',fillCollection);
+$('collectionSearch').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); if($('collectionSelect').value) $('collectionLoadBtn').click(); } });
+
 async function loadCaveMapsCollection(){
   if(!authToken) return;
   const picker=$('collectionPicker'), sel=$('collectionSelect'), btn=$('collectionLoadBtn'), msg=$('collectionMsg');
@@ -601,8 +619,9 @@ async function loadCaveMapsCollection(){
       sel.innerHTML='<option value="">(collection is empty)</option>';
       return;
     }
-    sel.innerHTML='<option value="">— select a map —</option>' +
-      maps.map(m=>`<option value="${_escHtml(m.filename)}">${_escHtml(m.name)}</option>`).join('');
+    // only maps this page can open (not CAD drawings)
+    collectionMaps=maps.filter(m=>/\.(pdf|gif|jpe?g|jfif|png|bmp|webp|tiff?)$/i.test(m.filename));
+    fillCollection();
     sel.addEventListener('change',()=>{ btn.disabled=!sel.value; });
   }catch(err){
     sel.innerHTML='<option value="">Unavailable</option>';
