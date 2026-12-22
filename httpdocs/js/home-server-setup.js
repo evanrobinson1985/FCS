@@ -32,7 +32,7 @@
     const h = d.health || {};
     const facts = [
       'Answering',
-      h.freeBytes != null ? `${(h.freeBytes / 1e12).toFixed(2)} TB free` : null,
+      h.freeBytes != null ? (h.totalBytes ? `${size(h.freeBytes)} free of ${size(h.totalBytes)}` : `${size(h.freeBytes)} free`) : null,
       h.bootedAt ? `running since ${new Date(h.bootedAt).toLocaleString()}` : null,
       h.checkedAt ? `last self-check ${new Date(h.checkedAt).toLocaleString()}` : 'no self-check yet (run the setup again to add it)',
     ].filter(Boolean).join(' · ');
@@ -44,6 +44,58 @@
     const color = { critical: '#b3261e', warning: '#7a4a00', info: '#555' };
     probs.forEach((p) => ul.appendChild(el('li', p.text, `color:${color[p.severity] || '#555'};`)));
     out.appendChild(ul);
+  };
+
+  // Website Management -> Home Server Storage
+  const size = (b) => {
+    if (b == null || !isFinite(b)) return '?';
+    const u = ['bytes', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    let i = 0; let n = b;
+    while (n >= 1000 && i < u.length - 1) { n /= 1000; i += 1; }
+    return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(n >= 10 ? 1 : 2)} ${u[i]}`;
+  };
+  window.loadHomeStorage = async function (withUsage) {
+    const out = document.getElementById('hs-storage');
+    if (!out) return;
+    out.textContent = withUsage ? 'Adding up the photos and maps…' : 'Asking the home server…';
+    let d;
+    try {
+      const res = await fetch('/api/home-server/storage' + (withUsage ? '?usage=1' : ''), { cache: 'no-store' });
+      d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `The server said ${res.status}.`);
+    } catch (e) { out.textContent = `Couldn't check: ${e.message}`; return; }
+    out.textContent = '';
+    if (d.configured && !d.reachable) {
+      out.appendChild(el('p', `The home server isn't answering right now: ${d.error || ''}`, 'color:#b3261e;font-weight:600;margin:4px 0;'));
+      return;
+    }
+    if (!d.configured) out.appendChild(el('p', 'No home file server is set up yet: photos and maps are on the website\'s own server, shown here.', 'color:#555;margin:0 0 6px;'));
+    if (d.totalBytes) {
+      const used = d.totalBytes - d.freeBytes;
+      const pct = Math.max(0, Math.min(100, (used / d.totalBytes) * 100));
+      const color = pct >= 90 ? '#b3261e' : pct >= 80 ? '#d97706' : '#16a34a';
+      const bar = el('div', null, 'height:18px;max-width:560px;background:#e2e8f0;border-radius:9px;overflow:hidden;border:1px solid #cbd5e1;');
+      bar.setAttribute('role', 'meter'); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-valuenow', pct.toFixed(0));
+      bar.setAttribute('aria-label', 'Home server drive used');
+      bar.appendChild(el('div', null, `height:100%;width:${pct.toFixed(1)}%;background:${color};`));
+      out.appendChild(bar);
+      out.appendChild(el('p', `${pct.toFixed(1)}% full: ${size(used)} used of ${size(d.totalBytes)} · ${size(d.freeBytes)} free`, `font-weight:600;margin:6px 0 0;color:${pct >= 80 ? color : 'inherit'};`));
+    } else if (d.freeBytes != null) {
+      out.appendChild(el('p', `${size(d.freeBytes)} free.`, 'font-weight:600;margin:4px 0;'));
+      if (d.configured) out.appendChild(el('p', 'Press "Update Home Server" (in Home File Server Setup below) and it will report the drive\'s total size too, for the full picture.', 'color:#555;margin:2px 0;'));
+    } else {
+      out.appendChild(el('p', 'The drive size isn\'t available.', 'color:#555;margin:4px 0;'));
+    }
+    if (d.usage) {
+      const ul = el('ul', null, 'margin:6px 0 0 18px;');
+      const row = (label, u) => ul.appendChild(el('li', `${label}: ${size(u.bytes)} in ${u.files.toLocaleString()} file${u.files === 1 ? '' : 's'}`));
+      if (d.usage.pictures) row('Cave photos', d.usage.pictures);
+      if (d.usage.maps) row('Cave maps (scans, GeoTIFFs and shapefiles)', d.usage.maps);
+      out.appendChild(ul);
+    } else if (d.usageError) {
+      out.appendChild(el('p', `Couldn't add up the files: ${d.usageError}`, 'color:#7a4a00;margin:4px 0;'));
+    }
+    if (d.checkedAt) out.appendChild(el('p', `Checked ${new Date(d.checkedAt).toLocaleString()}.`, 'color:#777;font-size:0.85em;margin:4px 0 0;'));
   };
 
   // How the last "Update Home Server" went, as the home server reports it

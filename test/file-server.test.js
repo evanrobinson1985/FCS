@@ -681,6 +681,16 @@ describe("scanned maps and zips of maps", () => {
     assert.equal((await request(app).get("/api/map-pairing/proposals").set(wm)).body.length, 0);
   });
 
+  test("Website Management shows how full the home server's drive is", async () => {
+    let r = await request(app).get("/api/home-server/storage?usage=1").set(wm);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.reachable, true);
+    assert.ok(r.body.totalBytes > 0 && r.body.freeBytes > 0 && r.body.freeBytes <= r.body.totalBytes, JSON.stringify(r.body));
+    assert.ok(r.body.usage.maps.files >= 2 && r.body.usage.maps.bytes > 0, JSON.stringify(r.body.usage));
+    r = await request(app).get("/api/home-server/storage").set(wm);
+    assert.equal(r.body.usage, null);
+  });
+
   test("a GIF that isn't really one is refused", async () => {
     const r = await directUpload(wm, { kind: "map", name: "fake.gif", body: Buffer.from("not a picture at all") });
     assert.notEqual((r.finish || r.state || r.put || r.start).status, 200);

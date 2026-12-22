@@ -6520,7 +6520,7 @@ async function checkHomeServerHealth(now = Date.now()) {
   state.offlineEmailed = false;
   state.lastError = null;
   state.lastReachableAt = new Date(now).toISOString();
-  state.health = { freeBytes: health.freeBytes ?? null, checkedAt: checks ? checks.checkedAt || null : null, bootedAt: checks ? checks.bootedAt || null : null, problems };
+  state.health = { freeBytes: health.freeBytes ?? null, totalBytes: health.totalBytes ?? null, checkedAt: checks ? checks.checkedAt || null : null, bootedAt: checks ? checks.bootedAt || null : null, problems };
   state.health.updater = health.updater === true;
   state.health.update = cleanHomeUpdate(health.update);
   const upd = state.health.update;
@@ -6625,6 +6625,32 @@ app.post("/api/home-server/check", authenticateToken, requireRole("webmaster"), 
   if (!fileStore.remote) return res.json({ configured: false });
   const state = await checkHomeServerHealth();
   res.json({ configured: true, reachable: !state.offlineSince, offlineSince: state.offlineSince, lastError: state.lastError || null, health: state.health, lastReachableAt: state.lastReachableAt });
+});
+
+// Website Management -> Home Server Storage: how full the home server's
+// drive is, and how much the photos and the maps take
+app.get("/api/home-server/storage", authenticateToken, requireRole("webmaster"), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!fileStore.remote) {
+    // no home server yet: the files are on this server
+    const out = { configured: false, freeBytes: null, totalBytes: null, usage: null };
+    try { const s = await fs.promises.statfs(CAVE_PICTURES_DIR); out.freeBytes = s.bavail * s.bsize; out.totalBytes = s.blocks * s.bsize; } catch { /* older Node */ }
+    if (req.query.usage === "1") {
+      try { out.usage = await fileStore.usage(); } catch (err) { out.usageError = String(err.message || err).slice(0, 300); }
+    }
+    return res.json(out);
+  }
+  let health;
+  try {
+    health = await fileStore.health();
+  } catch (err) {
+    return res.json({ configured: true, reachable: false, error: String(err.message || err).slice(0, 300) });
+  }
+  const out = { configured: true, reachable: true, freeBytes: health.freeBytes ?? null, totalBytes: health.totalBytes ?? null, usage: null, checkedAt: new Date().toISOString() };
+  if (req.query.usage === "1") {
+    try { out.usage = await fileStore.usage(); } catch (err) { out.usageError = String(err.message || err).slice(0, 300); }
+  }
+  res.json(out);
 });
 
 // ---- Home file server setup -----------------------------------------------

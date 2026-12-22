@@ -24,6 +24,17 @@
       <div id="security-alerts-list"></div>
     </details>
 
+    <!-- How full the home file server's drive is (js/home-server-setup.js) -->
+    <div class="control-section" id="home-storage-section">
+      <h4>Home Server Storage</h4>
+      <p style="margin: 0 0 8px; color: #555;">How full the drive on the home file server is, where the photos and maps are kept. Webmasters are emailed when it passes 80%, 90% and 97% full.</p>
+      <div id="hs-storage">Not checked yet.</div>
+      <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn-success" onclick="loadHomeStorage()">Refresh</button>
+        <button type="button" onclick="loadHomeStorage(true)" title="Adds up every photo and map file: can take a little while with lots of files">Show what's using it</button>
+      </div>
+    </div>
+
     <div class="control-section" id="staff-activity-section">
       <h4>Staff Activity</h4>
       <p style="margin: 0 0 10px; color: #555;">Every change made by a webmaster, an admin or the Treasurer: approving or removing accounts, role changes, deletions, restores, site settings, dues, and cave approvals and edits - who did it, when, and from what address.</p>

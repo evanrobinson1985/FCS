@@ -617,7 +617,8 @@ function createFileServer(options = {}) {
     const op = url.pathname;
     if (op === "/api/health" && req.method === "GET") {
       let free = null;
-      try { const s = await fsp.statfs(roots.maps); free = s.bavail * s.bsize; } catch { /* older Node */ }
+      let total = null;
+      try { const s = await fsp.statfs(roots.maps); free = s.bavail * s.bsize; total = s.blocks * s.bsize; } catch { /* older Node */ }
       // What health-check.js (run by fcs-health.timer) last found, if anything
       let checks = null;
       if (healthFile) {
@@ -632,7 +633,7 @@ function createFileServer(options = {}) {
       }
       let updater = false;
       if (updateDir) { try { await fsp.access(updateDir, fs.constants.W_OK); updater = true; } catch { updater = false; } }
-      return send(res, 200, { ok: true, freeBytes: free, virusScan: scanner.name, checks, update, updater });
+      return send(res, 200, { ok: true, freeBytes: free, totalBytes: total, virusScan: scanner.name, checks, update, updater });
     }
     if (op === "/api/request-update" && req.method === "POST") {
       req.resume();
