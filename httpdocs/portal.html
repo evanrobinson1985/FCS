@@ -738,7 +738,7 @@
        target="_blank" as rel="noopener" by default, which leaves the new tab
        with empty sessionStorage. Safe only because this points at our own
        page, never third-party content. -->
-  <a href="map-georeferencer.html" target="_blank" rel="opener" class="btn-success" style="display: inline-block; text-decoration: none; padding: 8px 14px; border-radius: 4px;">Open Map Georeferencer &#8599;</a>
+  <a href="/map-georeferencer" target="_blank" rel="opener" class="btn-success" style="display: inline-block; text-decoration: none; padding: 8px 14px; border-radius: 4px;">Open Map Georeferencer &#8599;</a>
 </div>
 
 <!-- Map display controls, in three groups. Element IDs are what the map's scripts and the saved
@@ -6705,9 +6705,13 @@ function loadFcsDatabaseTable() {
     async function loadSubmissions() {
       const pendingList = document.getElementById('pending-submissions-list');
       if (!pendingList) return;
-      if (window.PhotoReviews) window.PhotoReviews.load();
-      if (window.MapReviews) window.MapReviews.load();
-      if (window.MapPairing) window.MapPairing.loadReviews();
+      // The approval lists are staff-only: a member asking for them would be
+      // refused, and repeated refusals count against the account
+      if (FCSRole.isAdminOrWebmaster()) {
+        if (window.PhotoReviews) window.PhotoReviews.load();
+        if (window.MapReviews) window.MapReviews.load();
+        if (window.MapPairing) window.MapPairing.loadReviews();
+      }
       pendingList.innerHTML = '<p>Loading pending submissions...</p>';
 
       try {

@@ -4911,10 +4911,50 @@ app.get("/portal", (req, res) => {
   res.sendFile(path.join(__dirname, "httpdocs", "portal.html"));
 });
 
-// The Map Georeferencer at a clean address (fcs.caves.org/map-georeferencer).
-// The page itself sends anyone who isn't logged in to the login page first.
-app.get("/map-georeferencer", (req, res) => {
-  res.sendFile(path.join(__dirname, "httpdocs", "map-georeferencer.html"));
+// The Map Georeferencer: members only. The page itself (views/, outside the
+// public web folder, so neither this server nor the web server in front of
+// it hands it out as a plain file) is only sent to a signed-in member, by
+// GET /api/pages/georeferencer. /map-georeferencer is a small loader: the
+// login lives in the tab's sessionStorage, which a plain page request can't
+// carry, so the loader fetches the page with it and shows it - or sends
+// anyone not signed in to the login page, which brings them back here.
+const GEOREF_LOADER = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Florida Cave and Karst Survey - Map Georeferencer</title>
+<style>body{font-family:system-ui,sans-serif;color:#475569;display:flex;align-items:center;justify-content:center;min-height:90vh;margin:0}</style>
+</head><body><p id="m">Loading the Map Georeferencer…</p>
+<script>
+(async function () {
+  var toLogin = function () { location.replace('/portal?next=georeferencer'); };
+  var token = null;
+  try { token = sessionStorage.getItem('sessionToken'); } catch (e) { token = null; }
+  if (!token) return toLogin();
+  try {
+    var res = await fetch('/api/pages/georeferencer', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) {
+      var why = await res.json().catch(function () { return {}; });
+      if (why && why.hidden) { document.getElementById('m').textContent = why.error; return; }
+      return toLogin();
+    }
+    if (!res.ok) throw new Error('the server said ' + res.status);
+    var html = await res.text();
+    document.open(); document.write(html); document.close();
+  } catch (e) {
+    document.getElementById('m').textContent = 'Couldn\u2019t load the Map Georeferencer (' + e.message + '). Check your connection and try again.';
+  }
+})();
+</script></body></html>`;
+app.get(["/map-georeferencer", "/map-georeferencer.html"], (req, res) => {
+  // the old address: on to the new one, keeping ?map=
+  if (req.path.endsWith(".html")) return res.redirect(301, "/map-georeferencer" + (req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : ""));
+  res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }).send(GEOREF_LOADER);
+});
+app.get("/api/pages/georeferencer", authenticateToken, (req, res) => {
+  if ((siteConfig.hiddenMapTools || []).includes("georeferencer") && req.user.role !== "webmaster") {
+    return res.status(403).json({ hidden: true, error: "The Map Georeferencer isn't available right now: the webmasters have turned it off for the moment. Please check back later." });
+  }
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.join(__dirname, "views", "map-georeferencer.html"));
 });
 
 // Lets a standalone page (the Map Georeferencer) check that the session

@@ -2687,6 +2687,23 @@ describe("website management: site status, banner, and maintenance mode", () => 
       assert.match(res.text, /\/portal\?next=georeferencer/);
     });
 
+    test("the page itself only goes to signed-in members, never as a plain file", async () => {
+      const loader = await request(app).get("/map-georeferencer");
+      assert.ok(!/exportCOG|startGeoreference/.test(loader.text), "the loader holds none of the tool");
+      for (const url of ["/map-georeferencer.html", "/views/map-georeferencer.html", "/httpdocs/map-georeferencer.html"]) {
+        const r = await request(app).get(url);
+        assert.ok(!/startGeoreference/.test(r.text || ""), url);
+      }
+      const old = await request(app).get("/map-georeferencer.html?map=a.pdf");
+      assert.equal(old.status, 301);
+      assert.equal(old.headers.location, "/map-georeferencer?map=a.pdf");
+      assert.equal((await request(app).get("/api/pages/georeferencer")).status, 401);
+      const token = await login("member1", MEMBER_PASSWORD);
+      const page = await request(app).get("/api/pages/georeferencer").set("Authorization", `Bearer ${token}`);
+      assert.equal(page.status, 200);
+      assert.match(page.text, /startGeoreference/);
+    });
+
     test("/api/session needs a valid login and reports who it is", async () => {
       assert.equal((await request(app).get("/api/session")).status, 401);
       assert.equal((await request(app).get("/api/session").set("Authorization", "Bearer nonsense")).status, 403);
