@@ -51,6 +51,10 @@ const IMAGE_MAGIC = [
 ];
 const isTiff = (b) => ["49492a00", "4d4d002a", "49492b00", "4d4d002b"].includes(b.slice(0, 4).toString("hex"));
 
+// Never store a video, whatever its name says
+let videoCheck = null;
+try { videoCheck = require("./video-check"); } catch { /* an older install without it */ }
+
 function contentMatchesName(check, rel, head) {
   const ext = path.extname(rel).toLowerCase();
   if (check === "image") return IMAGE_MAGIC.some((m) => m.exts.includes(ext) && m.test(head));
@@ -153,6 +157,11 @@ function createFileServer(options = {}) {
   async function vet(file, area, rel, check, who = {}) {
     let head;
     try { head = await readHead(file); } catch { head = Buffer.alloc(0); }
+    if (videoCheck && (videoCheck.isVideoName(rel) || videoCheck.isVideoBytes(head))) {
+      await fsp.unlink(file).catch(() => {});
+      log(`refused ${area}/${rel}: it's a video`);
+      return [415, videoCheck.VIDEO_MESSAGE];
+    }
     if (!contentMatchesName(check, rel, head)) {
       await fsp.unlink(file).catch(() => {});
       log(`refused ${area}/${rel}: content doesn't match its file type`);

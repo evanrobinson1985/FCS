@@ -1456,11 +1456,11 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=36"></script>
+<script src="js/tips.js?v=37"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
-<script src="js/direct-upload.js?v=1"></script>
+<script src="js/direct-upload.js?v=2"></script>
 <script src="js/photo-reviews.js?v=1"></script>
 <script src="js/map-reviews.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
@@ -11739,6 +11739,7 @@ async function loadNarrativeEditor() {
         </div>
         <div id="quill-editor-dynamic" style="height: 300px; background: white; border: 1px solid #ccc; border-radius: 4px;"></div>
         <input type="file" id="narrative-image-upload-dynamic" accept="image/*" multiple style="margin-top: 15px;">
+        <small style="display: block; color: #555; margin-top: 4px;">Photos only. Have a video? Upload it to YouTube, then paste its link into your narrative.</small>
         <div id="narrative-image-container-dynamic" style="margin-top: 10px;"></div>
         <button class="btn-success" style="margin-top: 15px; padding: 10px 20px;" onclick="saveNarrativeToServer()">Save Your Narrative</button>
       </div>

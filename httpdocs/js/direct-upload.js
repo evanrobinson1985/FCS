@@ -53,7 +53,16 @@
     }
   }
 
+  // Videos are never uploaded (the website and the data server refuse
+  // them too): members put them on YouTube and link them in the narrative
+  const VIDEO_MESSAGE = "Video files can't be uploaded to the website. Upload the video to YouTube instead, then paste its link into the cave's narrative.";
+  const VIDEO_EXT = /\.(mp4|m4v|mov|qt|avi|wmv|asf|flv|f4v|mkv|webm|mpg|mpeg|mpe|m2v|m2ts|mts|ts|vob|3gp|3g2|ogv|rm|rmvb|divx|dv|mxf|insv|lrv)$/i;
+  function isVideo(file) {
+    return !!file && (VIDEO_EXT.test(String(file.name || '').trim()) || /^video\//i.test(String(file.type || '')));
+  }
+
   async function send(file, { kind, caveId, onProgress } = {}) {
+    if (isVideo(file)) throw new Error(VIDEO_MESSAGE);
     const progress = typeof onProgress === 'function' ? onProgress : () => {};
     const start = await postJson('/api/uploads/start', { kind, name: file.name, size: file.size, type: file.type, caveId: caveId || '' });
     if (!start.ok) throw new Error(start.data.error || 'Upload failed');
@@ -182,5 +191,5 @@
     };
   }
 
-  window.FCSUpload = { send, progress };
+  window.FCSUpload = { send, progress, isVideo, VIDEO_MESSAGE };
 })();

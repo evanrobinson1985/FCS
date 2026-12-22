@@ -6644,7 +6644,7 @@ const HOME_SETUP_DOWNLOADS = 3;
 const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
 let homeSetupMisses = 0;
 let homeSetupNewSecret = null; // made here when the website has no key yet
-const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
+const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "video-check.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
 const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
 
 function homeSetupSecret() {
@@ -6947,6 +6947,9 @@ const CAVE_MAP_EXTENSIONS = new Set([
   ".zip",
 ]);
 const UPLOAD_TMP_DIR = path.join(DATA_DIR, "upload-tmp");
+// Videos are never stored: members are asked to put them on YouTube and
+// link them in the narrative instead
+const videoCheck = require("./file-server/video-check");
 // Without the file server, photos are virus-scanned here if VIRUS_SCAN names
 // a ClamAV command (with the file server, it scans them itself)
 const localScanner = require("./file-server/virus-scan").createScanner({ command: process.env.VIRUS_SCAN || "off" });
@@ -6966,6 +6969,7 @@ const caveMapUpload = multer({
   limits: { fileSize: 200 * 1024 * 1024, files: 20 }, // GeoTIFFs can be large
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
+    if (videoCheck.isVideoName(file.originalname) || videoCheck.isVideoType(file.mimetype)) return cb(new Error(videoCheck.VIDEO_MESSAGE));
     if (!CAVE_MAP_EXTENSIONS.has(ext)) {
       return cb(new Error(`Unsupported file type: ${ext || "(no extension)"}`));
     }
@@ -8478,6 +8482,9 @@ app.post("/upload-narrative-image", authenticateToken, requireNotReadOnly, requi
       return res.status(400).json({ error: err.message || "Upload failed" });
     }
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    if (videoCheck.isVideoName(req.file.originalname) || videoCheck.isVideoType(req.file.mimetype) || videoCheck.isVideoBytes(req.file.buffer.subarray(0, 16))) {
+      return res.status(415).json({ error: videoCheck.VIDEO_MESSAGE, video: true });
+    }
 
     const detected = detectImageType(req.file.buffer);
     if (!detected) {
@@ -8533,6 +8540,7 @@ app.post(
     if (!fileStore.remote) return res.json({ direct: false });
     const { kind, name, type } = req.body || {};
     const size = Number(req.body && req.body.size);
+    if (videoCheck.isVideoName(name) || videoCheck.isVideoType(type)) return res.status(415).json({ error: videoCheck.VIDEO_MESSAGE, video: true });
     if (!Number.isSafeInteger(size) || size < 1) return res.status(400).json({ error: "That file is empty." });
     let area, rel, check, label;
     let caveId = "";

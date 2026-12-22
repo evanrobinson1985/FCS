@@ -318,7 +318,7 @@
     { id: 'narr-format', tab: 'narrative-tab', requires: ['write'], target: '#narrative-cave-select', title: 'Formatting',
       text: 'The toolbar over your narrative adds headings, bold, colours, lists and links, so a long trip report stays easy to read.' },
     { id: 'narr-photos', tab: 'narrative-tab', requires: ['write', 'files'], target: '#narrative-cave-select', title: 'Adding photos',
-      text: 'Under your narrative, choose photos to add (several at once is fine). A bar shows each one uploading, then a virus scan. You see them straight away; other members see them once a webmaster approves them. You can delete your own photos later.' },
+      text: 'Under your narrative, choose photos to add (several at once is fine). A bar shows each one uploading, then a virus scan. You see them straight away; other members see them once a webmaster approves them. You can delete your own photos later. Videos can't be uploaded: put them on YouTube and paste the link into your narrative.' },
     { id: 'narr-recent', tab: 'narrative-tab', target: '#narrative-log-container', title: 'What\'s new',
       text: 'Recent Narrative Activity lists the latest trip reports from everyone. Tap it to see them all.' },
     { id: 'narr-search', tab: 'narrative-tab', target: '#narrative-search', title: 'Finding a cave',

@@ -2181,6 +2181,17 @@ describe("narrative image upload validates real file content", () => {
     assert.equal(res.status, 400);
   });
 
+  test("rejects a video, pointing to YouTube", async () => {
+    const token = await login("webmaster1", WEBMASTER_PASSWORD);
+    const mp4 = Buffer.concat([Buffer.from("00000020667479706d703432", "hex"), Buffer.alloc(64, 1)]);
+    const res = await request(app)
+      .post("/upload-narrative-image")
+      .set("Authorization", `Bearer ${token}`)
+      .attach("image", mp4, { filename: "photo.jpg", contentType: "image/jpeg" });
+    assert.equal(res.status, 415);
+    assert.match(res.body.error, /YouTube/);
+  });
+
   test("rejects plain text declared as an image", async () => {
     const token = await login("webmaster1", WEBMASTER_PASSWORD);
     const res = await request(app)

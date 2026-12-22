@@ -268,7 +268,7 @@ FILES_FROM_WEBSITE=0
 if [ "$FILES_FROM_WEBSITE" != 1 ]; then
   HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)
   [ -f "$HERE/server.js" ] && [ -f "$HERE/signing.js" ] || fail "the file server's code isn't here. Use the command from the website, or run this from the file-server folder."
-  for f in server.js signing.js virus-scan.js health-check.js fcs-update.sh package.json fcs-files.service fcs-health.service fcs-health.timer fcs-update.service fcs-update.path fcs-files.env.example README.md; do
+  for f in server.js signing.js virus-scan.js video-check.js health-check.js fcs-update.sh package.json fcs-files.service fcs-health.service fcs-health.timer fcs-update.service fcs-update.path fcs-files.env.example README.md; do
     [ -f "$HERE/$f" ] && cp "$HERE/$f" "$APP_DIR/$f"
   done
   [ -f "$HERE/../lib/attack-detect.js" ] && cp "$HERE/../lib/attack-detect.js" "$APP_DIR/attack-detect.js"

@@ -588,6 +588,25 @@ describe("members' cave maps wait for review", () => {
   });
 });
 
+describe("videos are never uploaded", () => {
+  const MP4 = Buffer.concat([Buffer.from("00000020667479706d703432", "hex"), Buffer.alloc(64, 1)]);
+  test("a video by name or type is refused before anything is sent, with the YouTube message", async () => {
+    for (const [kind, name, type] of [["photo", "dive.mp4", "video/mp4"], ["photo", "clip.jpg", "video/quicktime"], ["map", "survey.MOV", ""]]) {
+      const r = await directUpload(member, { kind, name, type, body: MP4 });
+      assert.equal(r.start.status, 415, name);
+      assert.equal(r.start.body.video, true);
+      assert.match(r.start.body.error, /YouTube/);
+    }
+  });
+  test("a video renamed to look like a map is refused by the data server", async () => {
+    const r = await directUpload(member, { kind: "map", name: "Sneaky.zip", body: MP4 });
+    assert.equal(r.start.status, 200);
+    assert.notEqual((r.finish || r.state || r.put).status, 200, JSON.stringify(r.finish || r.state || r.put));
+    assert.match(JSON.stringify((r.finish || r.state || r.put).body), /YouTube/);
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "shapefiles", "Sneaky.zip")));
+  });
+});
+
 describe("Update Home Server", () => {
   const SCRIPT = "/api/home-server/update-script";
   const fetchScript = (secret = SECRET) => request(app).get(SCRIPT).set(signing.apiHeaders(secret, "GET", SCRIPT)).set("User-Agent", "node");
