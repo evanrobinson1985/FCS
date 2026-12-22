@@ -6608,3 +6608,15 @@ describe("NSS membership verification", () => {
     assert.equal((await request(app).get("/api/nss-verify").set(wm)).body.directoryUrl, "https://caves.org/directory");
   });
 });
+
+// A page script that doesn't parse stops everything in it from working
+// (an unescaped quote in tips.js once did), so every one is checked here
+describe("page scripts parse", () => {
+  const vm = require("vm");
+  const dir = path.join(__dirname, "..", "httpdocs", "js");
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".js"))) {
+    test(f, () => {
+      assert.doesNotThrow(() => new vm.Script(fs.readFileSync(path.join(dir, f), "utf8"), { filename: f }));
+    });
+  }
+});

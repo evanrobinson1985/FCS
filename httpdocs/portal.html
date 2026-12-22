@@ -571,6 +571,10 @@
 <div class="tab-content" id="cave-maps-section">
   <h3>Cave Maps Collection</h3>
   <p>Browse and download cave maps from the collection.</p>
+
+  <!-- "Upload Cave Maps": filled in after login for everyone signed in
+       (the server sends it - views/panels/cave-map-upload.html; see loadPanels()) -->
+  <div class="cave-maps-admin" id="cave-map-upload-panel" style="margin-bottom: 20px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa;" data-map-tool="cave-map-upload"></div>
   
   <div class="cave-maps-search-controls" style="margin-bottom: 20px;">
     <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
@@ -704,9 +708,6 @@
   </div>
 </div>
 
-<!-- "Upload Cave Maps": filled in after login for admins and webmasters only
-     (the server sends it - views/panels/cave-map-upload.html; see loadPanels()) -->
-<div class="cave-maps-admin" id="cave-map-upload-panel" style="margin-top: 20px;" data-map-tool="cave-map-upload"></div>
 
 <div class="cave-maps-admin" style="margin-top: 20px;" data-map-tool="georeferencer">
   <h4>Map Georeferencer</h4>
@@ -1456,7 +1457,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=37"></script>
+<script src="js/tips.js?v=38"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
