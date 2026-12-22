@@ -6,6 +6,26 @@
 <title>Florida Cave and Karst Survey - Map Georeferencer</title>
 <!-- Dark mode, shared with the rest of the site (same saved choice) -->
 <script src="/js/theme.js?v=2"></script>
+<script>
+// Uploads from this page go through the website's own upload code
+// (direct-upload.js), which expects requests to the website to carry the
+// login, as they do on the main site
+(function(){
+  const original=window.fetch.bind(window);
+  window.fetch=function(input,init){
+    let same=false;
+    try{ same=new URL(typeof input==='string'?input:(input&&input.url)||'', location.href).origin===location.origin; }catch(_){ same=false; }
+    let token=null; try{ token=sessionStorage.getItem('sessionToken'); }catch(_){ token=null; }
+    if(same && token){
+      init=init||{}; const h=new Headers(init.headers||{});
+      if(!h.has('Authorization')) h.set('Authorization','Bearer '+token);
+      init=Object.assign({},init,{headers:h});
+    }
+    return original(input,init);
+  };
+})();
+</script>
+<script src="/js/direct-upload.js?v=3"></script>
 <link rel="stylesheet" href="/js/vendor/leaflet-1.9.4/leaflet.css"/>
 <script src="/js/vendor/leaflet-1.9.4/leaflet.js"></script>
 <script src="/js/vendor/pdfjs-3.11.174/pdf.min.js"></script>
@@ -30,6 +50,26 @@
   #app{display:flex;flex-direction:column;height:100vh;height:100dvh}
   header{display:flex;align-items:center;gap:18px;padding:12px 18px;background:var(--primary);color:#fff;flex:0 0 auto;box-shadow:var(--shadow);z-index:5}
   .brand{display:flex;align-items:baseline;gap:9px}
+  .backsite{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:6px;padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .backsite:hover{background:rgba(255,255,255,.25)}
+  .upl-row{display:flex;gap:6px;margin-top:7px}
+  .upl-row input{flex:1;min-width:0}
+  /* Upload progress (the same as the main site's, js/direct-upload.js) */
+  .fcs-upload-progress { margin: 8px 0; max-width: 520px; }
+  .fcs-upload-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fcs-upload-bar { height: 10px; background: #e2e8f0; border-radius: 5px; overflow: hidden; margin: 4px 0; }
+  .fcs-upload-fill { height: 100%; width: 0; background: #2563eb; transition: width 0.2s; }
+  .fcs-upload-progress.scanning .fcs-upload-fill {
+    background: repeating-linear-gradient(45deg, #7c3aed, #7c3aed 10px, #a78bfa 10px, #a78bfa 20px);
+    background-size: 28px 28px; animation: fcs-scan 1s linear infinite;
+  }
+  @keyframes fcs-scan { from { background-position: 0 0; } to { background-position: 28px 0; } }
+  .fcs-upload-progress.ok .fcs-upload-fill { background: #16a34a; }
+  .fcs-upload-progress.failed .fcs-upload-fill { background: #dc2626; }
+  .fcs-upload-text { font-size: 12px; color: #475569; }
+  .fcs-upload-progress.failed .fcs-upload-text { color: #b91c1c; }
+  @media (prefers-reduced-motion: reduce) { .fcs-upload-progress.scanning .fcs-upload-fill { animation: none; } }
+  .fcs-upload-text{color:var(--dim)}
   .brand b{font-weight:700;letter-spacing:.3px;color:#fff}
   .brand span{color:rgba(255,255,255,.7);font-size:11px}
   .steps{display:flex;gap:5px;margin-left:6px}
@@ -201,6 +241,7 @@
 <body>
 <div id="app">
   <header>
+    <button type="button" class="backsite" id="backToSite" title="Close the georeferencer and go back to the website">← Back to website</button>
     <div class="brand"><b>Florida Cave and Karst Survey</b><span>Map Georeferencer</span></div>
     <span style="background:var(--amber);color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:3px 8px;border-radius:10px;margin-left:2px">BETA</span>
     <div class="steps">
@@ -352,6 +393,19 @@
           <button class="btn primary" id="exportCog" style="width:100%">⬇ Export Cloud-Optimized GeoTIFF</button>
           <div style="color:var(--faint);font-size:11px;margin-top:7px">Composites all visible, georeferenced maps into one EPSG:3857 COG with overviews — drops straight into QGIS/ArcGIS.</div>
           <div class="readout" id="exportStatus" style="display:none;margin-top:9px"></div>
+        </div>
+        <div class="g-sec" id="uploadSec">
+          <h3>Upload to the website</h3>
+          <div style="color:var(--faint);font-size:11px;margin-bottom:4px">Sends the georeferenced map straight to the survey's map server, where it shows on the Interactive Map. Maps from members show to everyone once a webmaster or admin approves them.</div>
+          <label class="fld" for="uplName">Name</label>
+          <input id="uplName" type="text" maxlength="120" placeholder="e.g. Warren Cave" autocomplete="off"/>
+          <label class="fld" for="uplCave" style="margin-top:6px">Cave ID <span style="color:var(--faint)">(optional, links it to the cave's profile)</span></label>
+          <input id="uplCave" type="text" maxlength="20" placeholder="e.g. FCI004" autocomplete="off"/>
+          <div class="upl-row">
+            <button class="btn primary" id="uplCog" style="flex:1">⬆ Upload GeoTIFF</button>
+            <button class="btn" id="uplShp" style="flex:1">⬆ Upload Shapefile</button>
+          </div>
+          <div id="uplProgress" style="margin-top:8px"></div>
         </div>
         <div class="g-sec">
           <h3>Cave outline → Shapefile</h3>
@@ -509,9 +563,9 @@ const IMG_RE=/\.(png|jpe?g|gif|webp|bmp|avif|svg|tiff?)$/i;
 function handleFiles(fileList){
   const files=[...fileList];
   const pdf=files.find(f=>/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name));
-  if(pdf){ loadPdf(pdf); return; }
+  if(pdf){ return loadPdf(pdf); }
   const imgs=files.filter(f=>/^image\//.test(f.type)||IMG_RE.test(f.name));
-  if(imgs.length) loadImages(imgs);
+  if(imgs.length) return loadImages(imgs);
   else $('headHint').textContent='Unsupported file — use a PDF or an image (PNG, JPG, TIFF, WebP, GIF, BMP).';
 }
 
@@ -553,25 +607,68 @@ async function loadCaveMapsCollection(){
     msg.textContent='Could not reach the server.';
   }
 }
-$('collectionLoadBtn').addEventListener('click', async ()=>{
-  const filename=$('collectionSelect').value;
+// Fetches one map from the collection. With the survey's own map server the
+// website answers ?link=1 with a short-lived link to the file there (a page
+// can't read a file through a redirect to another address).
+async function fetchCollectionFile(filename){
+  const res=await fetch('/cave-maps-collection/'+encodeURIComponent(filename)+'?link=1',{headers:{'Authorization':'Bearer '+authToken}});
+  if(!res.ok) throw new Error(res.status===404?'it isn\'t in the collection (or is still waiting for approval)':'server returned '+res.status);
+  if(/json/i.test(res.headers.get('Content-Type')||'')){
+    const {url}=await res.json();
+    const r2=await fetch(url,{cache:'no-store'});
+    if(!r2.ok) throw new Error('the map server returned '+r2.status);
+    return r2.blob();
+  }
+  return res.blob();
+}
+const MIME_BY_EXT={pdf:'application/pdf',gif:'image/gif',jpg:'image/jpeg',jpeg:'image/jpeg',jfif:'image/jpeg',png:'image/png',bmp:'image/bmp',webp:'image/webp',tif:'image/tiff',tiff:'image/tiff'};
+async function loadFromCollection(filename){
   if(!filename||!authToken) return;
   const msg=$('collectionMsg'), btn=$('collectionLoadBtn');
-  btn.disabled=true; msg.textContent='Loading…';
+  btn.disabled=true; msg.textContent='Loading '+filename+'…'; $('headHint').textContent='Loading '+filename+'…';
   try{
-    const res=await fetch('/cave-maps-collection/'+encodeURIComponent(filename),{headers:{'Authorization':'Bearer '+authToken}});
-    if(!res.ok) throw new Error('server returned '+res.status);
-    const blob=await res.blob();
-    const file=new File([blob], filename, {type:blob.type});
+    const blob=await fetchCollectionFile(filename);
+    const ext=(filename.split('.').pop()||'').toLowerCase();
+    const file=new File([blob], filename, {type:blob.type&&blob.type!=='application/octet-stream'?blob.type:(MIME_BY_EXT[ext]||'')});
     msg.textContent='';
-    handleFiles([file]);
+    if(!$('uplName').value) $('uplName').value=filename.replace(/\.[^.]+$/,'').replace(/[_]+/g,' ');
+    await handleFiles([file]);
+    // one page: ready to set its scale straight away
+    if(pages.length===1 && !pages[0].sel && !$('selAll').disabled) $('selAll').click();
   }catch(err){
     msg.textContent='Could not load that map: '+err.message;
+    $('headHint').textContent='Could not load '+filename+': '+err.message;
   }finally{
     btn.disabled=false;
   }
-});
+}
+$('collectionLoadBtn').addEventListener('click', ()=>loadFromCollection($('collectionSelect').value));
 loadCaveMapsCollection();
+// Opened from a map on the Cave Maps page: load it straight away
+(function(){
+  const wanted=new URLSearchParams(location.search).get('map');
+  if(wanted && authToken) loadFromCollection(wanted);
+})();
+
+// ---- Back to the website ----
+// Unsaved work: anything placed, and not since downloaded, uploaded or saved
+let workDirty=false;
+function hasUnsavedWork(){ return workDirty && (maps.length>0 || pages.length>0); }
+// any change to the maps (not the header's buttons) counts as new work
+['pointerup','input','change'].forEach(ev=>document.querySelector('main').addEventListener(ev, ()=>{ if(maps.length||pages.length) workDirty=true; }, true));
+window.addEventListener('beforeunload', e=>{ if(hasUnsavedWork()){ e.preventDefault(); e.returnValue=''; } });
+$('backToSite').addEventListener('click', ()=>{
+  if(hasUnsavedWork() && !confirm('Leave the georeferencer? Anything you haven\'t downloaded, uploaded or saved as a project will be lost.')) return;
+  workDirty=false;
+  // Opened from the website in its own tab: closing it goes straight back
+  // to the page it came from, still signed in and as it was
+  if(window.opener && !window.opener.closed){
+    try{ window.opener.focus(); }catch(_){}
+    window.close();
+  }
+  // (if the tab couldn't be closed, open the website here instead)
+  setTimeout(()=>{ location.href='/portal'; }, 250);
+});
 
 function resetPages(){ pages=[]; maps=[]; $('thumbs').innerHTML=''; projectHandle=null; }
 // ---- add pages/images to an ALREADY-georeferenced project, without disturbing existing maps ----
@@ -2389,10 +2486,11 @@ function mapCorners(m){ // unified: cropped-region corner latlngs (manual or aff
     BL:activeSrcToLatLng(m,o.sx,o.sy+o.sh),   BR:activeSrcToLatLng(m,o.sx+o.sw,o.sy+o.sh)};
 }
 
-async function exportCOG(){
-  const st=$('exportStatus'); st.style.display='block';
+// Builds the GeoTIFF of every visible, placed map: { bytes, outW, outH,
+// levels } or null (with the reason shown in st)
+async function buildCOG(st){
   const use=maps.filter(m=>m.visible && m.center && m.mpp!=null);
-  if(!use.length){ st.textContent='No visible, georeferenced maps to export.'; return; }
+  if(!use.length){ st.textContent='No visible, georeferenced maps to export.'; return null; }
   st.textContent='Projecting…';
   await new Promise(r=>setTimeout(r,20));
   const P=L.CRS.EPSG3857.project.bind(L.CRS.EPSG3857);
@@ -2435,11 +2533,19 @@ async function exportCOG(){
   st.textContent='Encoding COG…'; await new Promise(r=>setTimeout(r,20));
   const geo={pixelScale:[pxSize,pxSize], tiepoint:[0,0,0,originX,originY,0], epsg:3857};
   const bytes=encodeGeoTIFF(levels, geo, T);
+  return { bytes, outW, outH, levels };
+}
+async function exportCOG(){
+  const st=$('exportStatus'); st.style.display='block';
+  const built=await buildCOG(st);
+  if(!built) return;
+  const { bytes, outW, outH, levels }=built;
   const mb=(bytes.length/1048576).toFixed(1);
   st.textContent='Choose where to save…';
   const saved=await saveAs(new Blob([bytes],{type:'image/tiff'}), 'cave-survey-cog.tif', {desc:'Cloud-Optimized GeoTIFF', mime:'image/tiff', ext:'.tif'});
   if(!saved){ st.textContent='Export cancelled.'; return; }
   st.innerHTML=`Saved “${saved}” · <span class="v">${outW}×${outH}px</span> · ${levels.length} levels · <span class="v">${mb} MB</span> · EPSG:3857`;
+  workDirty=false;
 }
 $('exportCog').addEventListener('click',()=>{ exportCOG().catch(e=>{$('exportStatus').style.display='block';$('exportStatus').textContent='Export failed: '+e.message;}); });
 
@@ -3782,25 +3888,89 @@ $('breakLineToggle').addEventListener('click',()=>{ setBreakLineMode(!breakLineM
 $('editPointsDelete').addEventListener('click',()=>{ deleteEditSelected(); });
 $('editPointsReset').addEventListener('click',()=>{ resetEditedOutline(); });
 $('vecRefresh').addEventListener('click',e=>{ e.preventDefault(); scheduleVecPreview(0); });
-$('vecExport').addEventListener('click',async ()=>{
-  const st=$('vecStatus'); st.style.display='block'; st.textContent='Building shapefile…';
+// Builds the zipped shapefile of the traced cave outline: { zip, shpFeats }
+// or null (with the reason shown in st)
+async function buildShpZip(st, baseName){
+  st.textContent='Building shapefile…';
   clearTimeout(vecPreviewTimer);
   await new Promise(r=>setTimeout(r,10));
+  const feats=computeOutlines();     // always recompute fresh so the export matches exactly what's on screen
+  outlinePreview=feats; canvasLayer.redraw(); drawVecPreviewCanvas();
+  if(!feats.length){ st.textContent='No cave outline to export — adjust the settings above.'; return null; }
+  const shpFeats=feats.map((f,i)=>({ id:i+1, map:f.map, type:f.kind||'passage', rings:f.rings.map(r=>r.map(p=>[p.lng,p.lat])) }));
+  return { zip: buildShapefileZip(shpFeats,baseName), shpFeats };
+}
+$('vecExport').addEventListener('click',async ()=>{
+  const st=$('vecStatus'); st.style.display='block';
   try{
-    const feats=computeOutlines();     // always recompute fresh so the export matches exactly what's on screen
-    outlinePreview=feats; canvasLayer.redraw(); drawVecPreviewCanvas();
-    if(!feats.length){ st.textContent='No cave outline to export — adjust the settings above.'; return; }
     const detailed=vecDetailMode==='detailed';
-    const shpFeats=feats.map((f,i)=>({ id:i+1, map:f.map, type:f.kind||'passage', rings:f.rings.map(r=>r.map(p=>[p.lng,p.lat])) }));
     const baseName=detailed?'cave-outline-detailed':'cave-outline';
-    const zip=buildShapefileZip(shpFeats,baseName);
+    const built=await buildShpZip(st, baseName);
+    if(!built) return;
+    const { zip, shpFeats }=built;
     const saved=await saveAs(new Blob([zip],{type:'application/zip'}), baseName+'.zip', {desc:'Shapefile (zipped)', mime:'application/zip', ext:'.zip'});
     if(!saved){ st.textContent='Export cancelled.'; return; }
     const details=shpFeats.filter(f=>f.type==='detail').length, passages=shpFeats.length-details;
     const holes=shpFeats.reduce((s,f)=>s+(f.type==='detail'?0:f.rings.length-1),0);
     st.innerHTML=`Saved “${saved}” · <span class="v">${passages}</span> passage polygon(s), ${holes} hole(s)${details?`, <span class="v">${details}</span> detail shape(s)`:''} · WGS84.`;
+    workDirty=false;
   }catch(err){ st.textContent='Export failed: '+err.message; }
 });
+
+// ---- Upload to the website ----
+// The name a georeferenced map is uploaded under: letters, numbers, - and _
+function uploadBaseName(){
+  const typed=$('uplName').value.trim() || (maps[0] && maps[0].name) || 'georeferenced-map';
+  return typed.replace(/\.[a-z0-9]{2,4}$/i,'').replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^[._]+|_+$/g,'').slice(0,100) || 'georeferenced-map';
+}
+async function uploadToSite(blob, fileName){
+  const holder=$('uplProgress');
+  const bar=FCSUpload.progress(holder, fileName);
+  const caveId=$('uplCave').value.trim();
+  const file=new File([blob], fileName, {type:blob.type||'application/octet-stream'});
+  try{
+    let result=await FCSUpload.send(file, { kind:'map', caveId, onProgress:(f,phase)=>bar.update(f,phase) });
+    if(!result){
+      // no separate map server: through the website itself
+      bar.update(0.5,'saving');
+      const fd=new FormData(); fd.append('mapFiles', file); if(caveId) fd.append('caveId', caveId);
+      const res=await fetch('/api/cave-maps/upload',{method:'POST',body:fd});
+      result=await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(result.error||'Upload failed');
+    }
+    bar.done(`${result.message||'Uploaded'} ✓ It's on the Interactive Map${result.pendingReview?' once a webmaster or admin approves it':''}.`);
+    workDirty=false;
+    // the website's map list, if it's open in the tab this came from
+    try{ if(window.opener && !window.opener.closed && typeof window.opener.loadAvailableCaveMaps==='function') window.opener.loadAvailableCaveMaps(); }catch(_){}
+  }catch(err){
+    bar.fail(`Not uploaded: ${err.message}`);
+  }
+}
+$('uplCog').addEventListener('click', async ()=>{
+  const btn=$('uplCog'), st=$('exportStatus'); st.style.display='block';
+  btn.disabled=true;
+  try{
+    const built=await buildCOG(st);
+    if(!built) return;
+    st.textContent='Built the GeoTIFF; uploading…';
+    await uploadToSite(new Blob([built.bytes],{type:'image/tiff'}), uploadBaseName()+'.tif');
+    st.style.display='none';
+  }catch(err){ st.textContent='Upload failed: '+err.message; }
+  finally{ btn.disabled=false; }
+});
+$('uplShp').addEventListener('click', async ()=>{
+  const btn=$('uplShp'), st=$('vecStatus'); st.style.display='block';
+  btn.disabled=true;
+  try{
+    const base=uploadBaseName();
+    const built=await buildShpZip(st, base);
+    if(!built){ $('uplProgress').insertAdjacentHTML('beforeend','<div class="hint" style="font-size:12px">Trace the cave outline below first (Cave outline → Shapefile).</div>'); return; }
+    st.textContent='Built the shapefile; uploading…';
+    await uploadToSite(new Blob([built.zip],{type:'application/zip'}), base+'.zip');
+  }catch(err){ st.textContent='Upload failed: '+err.message; }
+  finally{ btn.disabled=false; }
+});
+if(!sessionStorage.getItem('sessionToken')) $('uploadSec').style.display='none';
 
 // --- shapefile + zip writers ---
 function _crc32(buf){ let t=_crc32._t; if(!t){t=_crc32._t=[]; for(let n=0;n<256;n++){let c=n; for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0;}}
@@ -3902,7 +4072,7 @@ async function saveProject(){
     try{
       if(!await handleWritable(projectHandle)) throw new Error('permission denied');
       const w=await projectHandle.createWritable(); await w.write(json); await w.close();
-      $('headHint').textContent=`Saved “${projectHandle.name}” (${mb} MB).`; return;
+      workDirty=false; $('headHint').textContent=`Saved “${projectHandle.name}” (${mb} MB).`; return;
     }catch(err){ if(err&&err.name==='AbortError') return; /* fall through to Save As */ }
   }
   return saveProjectAs();
@@ -3918,7 +4088,7 @@ async function saveProjectAs(){
         types:[{description:'Georeferencer project', accept:{'application/json':['.json']}}] });
       const w=await handle.createWritable(); await w.write(json); await w.close();
       projectHandle=handle;
-      $('headHint').textContent=`Saved “${handle.name}” (${mb} MB).`; return;
+      workDirty=false; $('headHint').textContent=`Saved “${handle.name}” (${mb} MB).`; return;
     }catch(err){ if(err&&err.name==='AbortError') return; }
   }
   let name=prompt('Save project as:', suggested); if(name===null) return;
@@ -3926,7 +4096,7 @@ async function saveProjectAs(){
   const url=URL.createObjectURL(new Blob([json],{type:'application/json'})), a=document.createElement('a');
   a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),3000);
-  $('headHint').textContent=`Saved “${name}” (${mb} MB) to your downloads.`;
+  workDirty=false; $('headHint').textContent=`Saved “${name}” (${mb} MB) to your downloads.`;
 }
 // "Open" — use the native picker (so later Save can write back), else the hidden input
 async function openProject(){

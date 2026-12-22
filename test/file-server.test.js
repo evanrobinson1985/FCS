@@ -642,6 +642,16 @@ describe("scanned maps and zips of maps", () => {
     assert.ok(!o.some((n) => /Warren|Old_Scan/.test(n)), JSON.stringify(o));
   });
 
+  test("?link=1 gives a page a direct link it can read the map from", async () => {
+    const r = await request(app).get("/cave-maps-collection/0084-M01F-WarrenCave.gif?link=1").set(wm);
+    assert.equal(r.status, 200);
+    assert.ok(r.body.url.startsWith(base + "/f/maps/cavemaps/"), r.body.url);
+    const got = await fetch(r.body.url, { headers: { Origin: SITE } });
+    assert.equal(got.status, 200);
+    assert.equal(got.headers.get("access-control-allow-origin"), SITE);
+    assert.equal(Buffer.from(await got.arrayBuffer()).toString("latin1"), GIF.toString("latin1"));
+  });
+
   test("a GIF that isn't really one is refused", async () => {
     const r = await directUpload(wm, { kind: "map", name: "fake.gif", body: Buffer.from("not a picture at all") });
     assert.notEqual((r.finish || r.state || r.put || r.start).status, 200);

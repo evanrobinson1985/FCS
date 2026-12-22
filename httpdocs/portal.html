@@ -11541,6 +11541,23 @@ window.addEventListener('error', function(e) {
       alert('Error loading cave map preview.');
     };
 
+    // --- Open in the Map Georeferencer (unless a webmaster has hidden it) ---
+    let georefBtn = null;
+    const georefTool = document.querySelector('[data-map-tool="georeferencer"]');
+    const georefHidden = georefTool && georefTool.style.display === 'none';
+    if (!georefHidden && /\.(pdf|gif|jpe?g|jfif|png|bmp|webp|tiff?)$/i.test(map.filename)) {
+      georefBtn = document.createElement('button');
+      georefBtn.style.cssText = 'padding: 10px 20px; font-size: 16px; margin-left: 8px;';
+      georefBtn.textContent = '🗺 Open in Georeferencer';
+      georefBtn.title = 'Place this map on the real ground, then save it as a GeoTIFF or shapefile for the Interactive Map';
+      // Its own tab, opened from here so it shares this login (and can be
+      // closed to come straight back to this page as it was)
+      georefBtn.addEventListener('click', () => {
+        const w = window.open('/map-georeferencer?map=' + encodeURIComponent(map.filename), '_blank');
+        if (!w) alert('Your browser blocked the new tab. Allow pop-ups for this site, then try again.');
+      });
+    }
+
     // --- Create download button ---
     const downloadBtn = document.createElement('button');
     downloadBtn.id = 'download-cave-map';
@@ -11560,6 +11577,7 @@ window.addEventListener('error', function(e) {
     const buttonContainer = document.createElement('div');
     buttonContainer.style.marginTop = '15px';
     buttonContainer.appendChild(downloadBtn);
+    if (georefBtn) buttonContainer.appendChild(georefBtn);
 
     // --- Create info block ---
     const infoDiv = document.createElement('div');

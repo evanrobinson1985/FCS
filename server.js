@@ -6753,6 +6753,10 @@ function sendToFileServer(area, prefix = "") {
     rel = rel && fileSigning.cleanPath(prefix + rel);
     if (!rel) return res.status(404).json({ error: "File not found" });
     res.set("Cache-Control", "no-store");
+    // ?link=1: the signed link as JSON, for a page that reads the file with
+    // fetch() (a browser won't let it follow the redirect to the file
+    // server and still read the answer)
+    if (req.query.link === "1") return res.json({ url: fileStore.linkFor(area, rel, { download }) });
     res.redirect(302, fileStore.linkFor(area, rel, { download }));
   };
 }
