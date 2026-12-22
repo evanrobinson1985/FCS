@@ -25,10 +25,11 @@
   };
 })();
 </script>
+<script src="/js/role.js?v=2"></script>
 <script src="/js/direct-upload.js?v=3"></script>
 <!-- Clippy or Sallie explain each step (js/tips.js; the same tips and
      helper choice as on the rest of the site) -->
-<script src="/js/tips.js?v=40" defer></script>
+<script src="/js/tips.js?v=41" defer></script>
 <link rel="stylesheet" href="/js/vendor/leaflet-1.9.4/leaflet.css"/>
 <script src="/js/vendor/leaflet-1.9.4/leaflet.js"></script>
 <script src="/js/vendor/pdfjs-3.11.174/pdf.min.js"></script>
@@ -55,8 +56,7 @@
   .brand{display:flex;align-items:baseline;gap:9px}
   .backsite{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:6px;padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
   .backsite:hover{background:rgba(255,255,255,.25)}
-  .upl-row{display:flex;gap:6px;margin-top:7px}
-  .upl-row input{flex:1;min-width:0}
+  .upl-send{border-color:var(--secondary);color:var(--primary);font-weight:600}
   /* Upload progress (the same as the main site's, js/direct-upload.js) */
   .fcs-upload-progress { margin: 8px 0; max-width: 520px; }
   .fcs-upload-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -391,24 +391,21 @@
             </div>
           </div>
         </div>
-        <div class="g-sec">
-          <h3>Export</h3>
-          <button class="btn primary" id="exportCog" style="width:100%">⬇ Export Cloud-Optimized GeoTIFF</button>
-          <div style="color:var(--faint);font-size:11px;margin-top:7px">Composites all visible, georeferenced maps into one EPSG:3857 COG with overviews — drops straight into QGIS/ArcGIS.</div>
-          <div class="readout" id="exportStatus" style="display:none;margin-top:9px"></div>
-        </div>
         <div class="g-sec" id="uploadSec">
-          <h3>Upload to the website</h3>
-          <div style="color:var(--faint);font-size:11px;margin-bottom:4px">Sends the georeferenced map straight to the survey's map server, where it shows on the Interactive Map. Maps from members show to everyone once a webmaster or admin approves them.</div>
+          <h3>Map details (for the file server)</h3>
+          <div style="color:var(--faint);font-size:11px;margin-bottom:4px">Used by the “Send to file server” buttons below. A map sent from a member's account shows to everyone once a webmaster or admin approves it on Pending Submissions.</div>
           <label class="fld" for="uplName">Name</label>
           <input id="uplName" type="text" maxlength="120" placeholder="e.g. Warren Cave" autocomplete="off"/>
           <label class="fld" for="uplCave" style="margin-top:6px">Cave ID <span style="color:var(--faint)">(optional, links it to the cave's profile)</span></label>
           <input id="uplCave" type="text" maxlength="20" placeholder="e.g. FCI004" autocomplete="off"/>
-          <div class="upl-row">
-            <button class="btn primary" id="uplCog" style="flex:1">⬆ Upload GeoTIFF</button>
-            <button class="btn" id="uplShp" style="flex:1">⬆ Upload Shapefile</button>
-          </div>
-          <div id="uplProgress" style="margin-top:8px"></div>
+        </div>
+        <div class="g-sec">
+          <h3>Export</h3>
+          <button class="btn primary" id="exportCog" style="width:100%">⬇ Export Cloud-Optimized GeoTIFF</button>
+          <button class="btn upl-send" id="uplCog" style="width:100%;margin-top:7px">⬆ Send to file server for approval</button>
+          <div id="uplProgressCog"></div>
+          <div style="color:var(--faint);font-size:11px;margin-top:7px">Composites all visible, georeferenced maps into one EPSG:3857 COG with overviews — drops straight into QGIS/ArcGIS.</div>
+          <div class="readout" id="exportStatus" style="display:none;margin-top:9px"></div>
         </div>
         <div class="g-sec">
           <h3>Cave outline → Shapefile</h3>
@@ -496,6 +493,8 @@
           <div class="vec-preview-box"><canvas id="vecPreviewCanvas" width="560" height="320"></canvas></div>
           <div class="readout" id="vecStatus" style="display:none;margin-top:9px"></div>
           <button class="btn primary" id="vecExport" style="width:100%;margin-top:9px">⬇ Export Shapefile (.zip)</button>
+          <button class="btn upl-send" id="uplShp" style="width:100%;margin-top:7px">⬆ Send to file server for approval</button>
+          <div id="uplProgressShp"></div>
           <div style="color:var(--faint);font-size:11px;margin-top:7px">Traces only the main overhead passage view of visible maps into WGS84 polygons. A north arrow, profile view, legend, or other page content stays out of the shapefile as long as it sits outside whatever you've cropped (Crop edges, in the map's properties) or circled with Outline — with neither set, the tracer has no way to tell those apart from passages. The preview above updates automatically as you adjust the settings.</div>
         </div>
         <div class="g-sec">
@@ -3932,8 +3931,7 @@ function uploadBaseName(){
   const typed=$('uplName').value.trim() || (maps[0] && maps[0].name) || 'georeferenced-map';
   return typed.replace(/\.[a-z0-9]{2,4}$/i,'').replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^[._]+|_+$/g,'').slice(0,100) || 'georeferenced-map';
 }
-async function uploadToSite(blob, fileName){
-  const holder=$('uplProgress');
+async function uploadToSite(blob, fileName, holder){
   const bar=FCSUpload.progress(holder, fileName);
   const caveId=$('uplCave').value.trim();
   const file=new File([blob], fileName, {type:blob.type||'application/octet-stream'});
@@ -3947,7 +3945,13 @@ async function uploadToSite(blob, fileName){
       result=await res.json().catch(()=>({}));
       if(!res.ok) throw new Error(result.error||'Upload failed');
     }
-    bar.done(`${result.message||'Uploaded'} ✓ It's on the Interactive Map${result.pendingReview?' once a webmaster or admin approves it':''}.`);
+    if(Array.isArray(result.files) && !result.files.length){
+      const why=(result.skipped||[]).map(x=>x.reason).filter(Boolean)[0];
+      throw new Error(why||'the file server didn\'t keep it');
+    }
+    bar.done(result.pendingReview
+      ? '✓ Sent for approval. A webmaster or admin checks it, then it shows on the Interactive Map for everyone.'
+      : '✓ Sent. It\'s on the Interactive Map now.');
     workDirty=false;
     // the website's map list, if it's open in the tab this came from
     try{ if(window.opener && !window.opener.closed && typeof window.opener.loadAvailableCaveMaps==='function') window.opener.loadAvailableCaveMaps(); }catch(_){}
@@ -3962,7 +3966,7 @@ $('uplCog').addEventListener('click', async ()=>{
     const built=await buildCOG(st);
     if(!built) return;
     st.textContent='Built the GeoTIFF; uploading…';
-    await uploadToSite(new Blob([built.bytes],{type:'image/tiff'}), uploadBaseName()+'.tif');
+    await uploadToSite(new Blob([built.bytes],{type:'image/tiff'}), uploadBaseName()+'.tif', $('uplProgressCog'));
     st.style.display='none';
   }catch(err){ st.textContent='Upload failed: '+err.message; }
   finally{ btn.disabled=false; }
@@ -3973,13 +3977,18 @@ $('uplShp').addEventListener('click', async ()=>{
   try{
     const base=uploadBaseName();
     const built=await buildShpZip(st, base);
-    if(!built){ $('uplProgress').insertAdjacentHTML('beforeend','<div class="hint" style="font-size:12px">Trace the cave outline below first (Cave outline → Shapefile).</div>'); return; }
-    st.textContent='Built the shapefile; uploading…';
-    await uploadToSite(new Blob([built.zip],{type:'application/zip'}), base+'.zip');
+    if(!built) return;
+    st.textContent='Built the shapefile; sending it…';
+    await uploadToSite(new Blob([built.zip],{type:'application/zip'}), base+'.zip', $('uplProgressShp'));
   }catch(err){ st.textContent='Upload failed: '+err.message; }
   finally{ btn.disabled=false; }
 });
-if(!sessionStorage.getItem('sessionToken')) $('uploadSec').style.display='none';
+if(!sessionStorage.getItem('sessionToken')){
+  ['uploadSec','uplCog','uplShp'].forEach(id=>{ $(id).style.display='none'; });
+} else if(window.FCSRole && FCSRole.isAdminOrWebmaster()){
+  // a webmaster's or admin's map goes up straight away, no approval needed
+  ['uplCog','uplShp'].forEach(id=>{ $(id).textContent='⬆ Send to file server'; });
+}
 
 // --- shapefile + zip writers ---
 function _crc32(buf){ let t=_crc32._t; if(!t){t=_crc32._t=[]; for(let n=0;n<256;n++){let c=n; for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0;}}

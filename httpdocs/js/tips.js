@@ -201,7 +201,7 @@
       text: 'Check the passages line up with the ground, then tap "Done". You can fine tune any time: "✥ Move maps" lets you drag a sheet, and "Selected map" has rotate, opacity and crop edges.' },
 
     { id: 'gr-save', tab: 'georef-done', lesson: 'georef', requires: ['tool:georeferencer'], target: '#uploadSec', title: 'Share it',
-      text: 'Nicely done! Give the map a name and its cave\'s ID, then "⬆ Upload GeoTIFF" puts it on the Interactive Map for everyone (a member\'s map shows once a webmaster or admin approves it). Or use Export to download it. Want to come back to it later? 💾 Save, up top, saves your work as a project.' },
+      text: 'Nicely done! Give the map a name and its cave\'s ID under "Map details", then "⬆ Send to file server" (under the GeoTIFF or the Shapefile export) puts it on the Interactive Map. A member\'s map shows to everyone once a webmaster or admin approves it. The ⬇ Export buttons download a copy instead. Want to come back to it later? 💾 Save, up top, saves your work as a project.' },
     { id: 'gr-back', tab: 'georef-done', lesson: 'georef', requires: ['tool:georeferencer'], target: '#backToSite', title: 'Back to the website',
       text: 'When you\'re finished, "← Back to website" takes you back to where you were on the site. I\'ll warn you first if there\'s anything you haven\'t saved.' },
 
