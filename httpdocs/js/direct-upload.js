@@ -137,6 +137,9 @@
       if (!s || s.status >= 500 && s.status !== 503 && s.status !== 507) { await retryAfterTrouble(); continue; }
       if (s.status !== 200) fail(s.body);
       state = s.body;
+      // A zip of maps being unpacked: each file in it is checked in turn
+      const u = state.unpacking;
+      if (u && u.total) progress(u.done / u.total, `Unpacking the zip: ${u.done} of ${u.total} files checked and virus-scanned…`);
     }
 
     progress(1, 'saving');
@@ -175,7 +178,7 @@
         fill.style.width = pct + '%';
         bar.setAttribute('aria-valuenow', String(pct));
         box.classList.toggle('scanning', phase !== 'uploading');
-        text.textContent = phase === 'uploading' ? `Uploading… ${pct}%` : PHASES[phase] || '';
+        text.textContent = phase === 'uploading' ? `Uploading… ${pct}%` : PHASES[phase] || phase || '';
       },
       done(message) {
         fill.style.width = '100%';

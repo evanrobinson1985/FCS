@@ -208,7 +208,7 @@
     { id: 'map-georef', tab: 'map-tab', requires: ['tool:georeferencer'], target: '[data-map-tool="georeferencer"]', title: 'Map Georeferencer',
       text: 'Have a scanned or PDF cave map? The Map Georeferencer lines it up with the real world, so it can be added as an overlay.' },
     { id: 'map-upload', tab: 'cave-maps-section', requires: ['tool:cave-map-upload', 'files'], target: '#cave-map-upload-panel', title: 'Uploading cave maps',
-      text: 'Upload georeferenced cave maps here. Add the cave ID so the map is linked to its cave and shows on its profile. Files go straight to the survey\'s data server with a progress bar, however big they are, and each one is virus-scanned before it\'s stored. Maps from members show to other members once a webmaster or admin approves them.' },
+      text: 'Upload cave maps here: pick many files at once, or one .zip full of them. Scanned maps (PDF, GIF and other pictures) go on this Cave Maps page; GeoTIFFs and shapefiles go on the Interactive Map. A zip is unpacked for you and each file sorted the same way. Add a cave ID to link the files to that cave\'s profile. Every file is virus-scanned, and maps from members show to other members once a webmaster or admin approves them.' },
     { id: 'map-review', tab: 'pending-submissions', staff: true, needsTarget: true, target: '#map-reviews-heading', title: 'Cave maps to approve',
       text: 'Cave maps members upload wait here. Download one to check it, then Approve (it\'s linked to the cave they named and everyone can see it) or Reject (its files are deleted).' },
 
@@ -303,7 +303,7 @@
     // ---- Cave Maps ----
     { id: 'maps-browse', tab: 'cave-maps-section', requires: ['files'], target: '#cave-maps-search',
       title: 'Cave Maps',
-      text: 'Search the collection by cave name, then pick a map to preview it.' },
+      text: 'Search the collection by cave name, then pick a map to preview it. These are the scanned and drawn maps; GeoTIFFs and shapefiles are on the Interactive Map.' },
     { id: 'maps-pick', tab: 'cave-maps-section', requires: ['files'], target: '#cave-maps-dropdown', title: 'Previewing a map',
       text: 'Pick a map from this list to see a preview, then use Download to save a copy.' },
     { id: 'maps-overlay', tab: 'cave-maps-section', requires: ['files', 'tool:cave-map-overlays', 'tab:map-tab'], target: '#cave-maps-search', title: 'Maps on the map',

@@ -3,7 +3,7 @@
      in server.js). A member's maps wait for an admin or webmaster to approve
      them (Pending Submissions) before other members see them. -->
   <h4>Upload Cave Maps</h4>
-  <input type="file" id="cave-map-upload" accept=".tif,.tiff,.shp,.dbf,.shx,.prj,.cpg,.sbn,.sbx,.zip" multiple>
+  <input type="file" id="cave-map-upload" accept=".pdf,.gif,.jpg,.jpeg,.jfif,.png,.bmp,.webp,.heic,.heif,.dxf,.dwg,.tif,.tiff,.shp,.dbf,.shx,.prj,.cpg,.sbn,.sbx,.zip,image/*,application/pdf" multiple>
   <input type="text" id="cave-map-upload-cave" placeholder="Cave ID (optional), e.g. FCI004" style="width: 220px; padding: 6px;" autocomplete="off">
   <button onclick="uploadCaveMaps()">Upload Maps</button>
-  <small style="display: block; color: #555; margin-top: 4px;">GeoTIFFs (.tif), or a shapefile's .shp, .shx, .dbf and .prj together. Give the cave's ID to link these files to it, so they show on its Cave Profile. Maps from members are virus-scanned and checked by a webmaster or admin before other members can see them. Video files can't be uploaded: put videos on YouTube and paste the link into the cave's narrative.</small>
+  <small style="display: block; color: #555; margin-top: 4px;">Scanned or drawn cave maps (PDF, GIF, JPEG, PNG and other pictures, or CAD drawings) go on this Cave Maps page. GeoTIFFs and shapefiles (.shp, .shx, .dbf and .prj together) go on the Interactive Map. A .zip full of maps is unpacked for you, subfolders and all, and every file in it sorted the same way. Give a cave's ID to link the files to it, so they show on its Cave Profile. Every file is virus-scanned, and maps from members are checked by a webmaster or admin before other members can see them. Video files can't be uploaded: put videos on YouTube and paste the link into the cave's narrative.</small>

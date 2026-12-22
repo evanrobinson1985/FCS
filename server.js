@@ -6644,7 +6644,7 @@ const HOME_SETUP_DOWNLOADS = 3;
 const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
 let homeSetupMisses = 0;
 let homeSetupNewSecret = null; // made here when the website has no key yet
-const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "video-check.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
+const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "video-check.js", "map-files.js", "zip-unpack.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
 const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
 
 function homeSetupSecret() {
@@ -6771,7 +6771,10 @@ if (!fs.existsSync(sqliteHillshadesDir)) {
 }
 
 const isGeotiffName = (f) => /\.(tif|tiff)$/i.test(f);
-const isCollectionName = (f) => /\.(jpe?g|png|gif|bmp|tiff?|pdf)$/i.test(f);
+// Scanned and drawn maps (the Cave Maps page): see file-server/map-files.js
+const mapFiles = require("./file-server/map-files");
+const zipUnpack = require("./file-server/zip-unpack");
+const isCollectionName = (f) => mapFiles.SCANS.has(mapFiles.extOf(f)) || mapFiles.GEOTIFF.has(mapFiles.extOf(f));
 
 // Shapefiles: one entry per map. A .zip wins; otherwise a .shp needs its
 // .shx and .dbf beside it.
@@ -6878,9 +6881,11 @@ app.get("/api/cave-maps/validate/:type/:filename", authenticateToken, async (req
 // API endpoint to list the collection of scanned cave maps (cavemaps folder)
 app.get("/api/cave-maps-collection/list", authenticateToken, async (req, res) => {
   try {
+    const reviews = loadMapReviews();
     const maps = (await fileStore.list("maps", "cavemaps"))
-      .filter((f) => isCollectionName(f.name))
+      .filter((f) => isCollectionName(f.name) && !mapHiddenFrom(req.user, `scan:${f.name}`, reviews))
       .map((f) => ({
+        pendingReview: !!reviews[`scan:${f.name}`],
         filename: f.name,
         name: f.name.replace(/\.[^/.]+$/, ""), // Remove extension
         url: `/cave-maps/cavemaps/${f.name}`,
@@ -6903,7 +6908,7 @@ app.get(
     const filename = path.basename(req.params.filename);
     const rel = fileSigning.cleanPath(`cavemaps/${filename}`);
     try {
-      if (!rel || !(await fileStore.stat("maps", rel))) {
+      if (!rel || mapHiddenFrom(req.user, `scan:${filename}`) || !(await fileStore.stat("maps", rel))) {
         return res.status(404).json({ error: "Cave map file not found" });
       }
       logDownload(req, { kind: "map file", file: filename });
@@ -6926,6 +6931,12 @@ app.use(
   authenticateToken,
   requireLargeFilesEnabled,
   bulkGuard("maps", (req) => "collection" + req.path),
+  (req, res, next) => {
+    let name;
+    try { name = decodeURIComponent(req.path.replace(/^\/+/, "")); } catch { return next(); }
+    if (mapHiddenFrom(req.user, `scan:${name}`)) return res.status(404).json({ error: "File not found" });
+    next();
+  },
   logFileDownloads("map file"),
   FILE_SERVER_URL ? sendToFileServer("maps", "cavemaps/") : express.static(caveMapsCollectionDir)
 );
@@ -6934,18 +6945,7 @@ app.use(
 // components (.shp/.shx/.dbf/...) to shapefiles/, matched by extension.
 // Files arrive in a temporary folder on this server first, then move to
 // their place here or on the file server.
-const CAVE_MAP_EXTENSIONS = new Set([
-  ".tif",
-  ".tiff",
-  ".shp",
-  ".shx",
-  ".dbf",
-  ".prj",
-  ".cpg",
-  ".sbn",
-  ".sbx",
-  ".zip",
-]);
+const CAVE_MAP_EXTENSIONS = mapFiles.MAP_EXTENSIONS;
 const UPLOAD_TMP_DIR = path.join(DATA_DIR, "upload-tmp");
 // Videos are never stored: members are asked to put them on YouTube and
 // link them in the narrative instead
@@ -6958,8 +6958,8 @@ fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
 // shapefile is only complete when its .shp/.shx/.dbf/.prj share one base
 // name. So the original name is kept, stripped of anything that isn't a
 // safe filename character.
-const caveMapFileName = (original) => path.basename(original).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_");
-const caveMapFolder = (name) => (isGeotiffName(name) ? "geotiff" : "shapefiles");
+const caveMapFileName = mapFiles.safeName;
+const caveMapFolder = mapFiles.folderFor;
 
 const caveMapUpload = multer({
   storage: multer.diskStorage({
@@ -6999,7 +6999,8 @@ app.post(
     }
     caveMapUpload.array("mapFiles", 20)(req, res, async (err) => {
       const uploaded = req.files || [];
-      const discard = () => Promise.all(uploaded.map((f) => fsp.unlink(f.path).catch(() => {})));
+      const extracted = []; // files unpacked from zips, waiting here
+      const discard = () => Promise.all([...uploaded.map((f) => f.path), ...extracted].map((p) => fsp.unlink(p).catch(() => {})));
       if (err) {
         await discard();
         return res.status(400).json({ error: err.message || "Upload failed" });
@@ -7008,17 +7009,67 @@ app.post(
         return res.status(400).json({ error: "No files uploaded" });
       }
       // Never silently replace a map that's already there; delete the old
-      // one first to replace it
-      const planned = uploaded.map((f) => {
-        const name = caveMapFileName(f.originalname);
-        return { f, name, rel: `${caveMapFolder(name)}/${name}` };
-      });
+      // one first to replace it. A zip of maps is unpacked into its files
+      // (one shapefile's zip is kept whole); a .tif without map coordinates
+      // is a scanned map, for the Cave Maps page.
+      const skipped = [];
+      let planned = [];
       try {
-        for (const { name, rel } of planned) {
-          if (await fileStore.stat("maps", rel)) {
-            await discard();
-            return res.status(400).json({ error: `A map file named ${name} already exists. Delete it first if you want to replace it.` });
+        for (const f of uploaded) {
+          const name = caveMapFileName(f.originalname);
+          if (/\.zip$/i.test(name)) {
+            let plan;
+            try { plan = mapFiles.planZip(await zipUnpack.listZip(f.path)); } catch (e) { skipped.push({ name, reason: `the zip couldn't be opened: ${e.message}` }); continue; }
+            if (plan.keep) { planned.push({ f, name, rel: `shapefiles/${name}` }); continue; }
+            skipped.push(...plan.skipped);
+            for (const item of plan.items) {
+              const tmp = path.join(UPLOAD_TMP_DIR, `${Date.now()}-${crypto.randomBytes(8).toString("hex")}`);
+              try { await zipUnpack.extractEntry(f.path, item.entry, tmp); } catch (e) { skipped.push({ name: item.name, reason: e.message }); continue; }
+              extracted.push(tmp);
+              planned.push({ f: { path: tmp }, name: item.name, rel: item.rel });
+            }
+            continue;
           }
+          planned.push({ f, name, rel: `${caveMapFolder(name)}/${name}` });
+        }
+        const checked = [];
+        for (const item of planned) {
+          const head = Buffer.alloc(16);
+          const fh = await fsp.open(item.f.path, "r");
+          try { await fh.read(head, 0, 16, 0); } finally { await fh.close(); }
+          if (videoCheck.isVideoBytes(head)) { skipped.push({ name: item.name, reason: videoCheck.VIDEO_MESSAGE }); continue; }
+          if (!mapFiles.contentLooksRight(item.name, head)) { skipped.push({ name: item.name, reason: "it isn't really the kind of file its name says" }); continue; }
+          if (localScanner.enabled) {
+            const scan = await localScanner.scan(item.f.path);
+            if (!scan.clean) {
+              if (scan.virus) recordSecurityEvent(req, [{ category: "virus", field: "file", sample: `${scan.virus} in a map from "${req.user.username}"` }], "The file was deleted, not stored", { urgent: true, noSuspicion: true });
+              skipped.push({ name: item.name, reason: scan.virus ? `the virus scanner found ${scan.virus} in it` : scan.error });
+              continue;
+            }
+          }
+          if (item.rel.startsWith("geotiff/") && !(await mapFiles.tiffIsGeo(item.f.path))) item.rel = `cavemaps/${item.name}`;
+          checked.push(item);
+        }
+        planned = checked;
+        const zipsOnly = uploaded.every((f) => /\.zip$/i.test(f.originalname));
+        if (!zipsOnly) {
+          for (const { name, rel } of planned) {
+            if (await fileStore.stat("maps", rel)) {
+              await discard();
+              return res.status(400).json({ error: `A map file named ${name} already exists. Delete it first if you want to replace it.` });
+            }
+          }
+        } else {
+          const fresh = [];
+          for (const item of planned) {
+            if (await fileStore.stat("maps", item.rel)) skipped.push({ name: item.name, reason: "a map file with that name is already on the site" });
+            else fresh.push(item);
+          }
+          planned = fresh;
+        }
+        if (planned.length === 0) {
+          await discard();
+          return res.status(400).json({ error: skipped.length ? `Nothing was stored: ${skipped.slice(0, 3).map((x) => `${x.name} (${x.reason})`).join("; ")}` : "No cave map files found.", skipped });
         }
         const stored = [];
         for (const { f, name, rel } of planned) {
@@ -7033,7 +7084,8 @@ app.post(
           }
           stored.push(name);
         }
-        console.log(`Uploaded ${stored.length} cave map file(s) by ${req.user.username}`);
+        await discard();
+        console.log(`Uploaded ${stored.length} cave map file(s) by ${req.user.username}${skipped.length ? `, ${skipped.length} skipped` : ""}`);
         // Optional: the cave these files are for (shown on its Cave Profile)
         const linkTo = typeof req.body.caveId === "string" ? req.body.caveId.trim().toUpperCase() : "";
         let linked = null;
@@ -7041,24 +7093,24 @@ app.post(
           const caveId = linkTo && isSafeRecordId(linkTo) && caveDatabase.some((c) => c.id === linkTo) ? linkTo : "";
           for (const { name, rel } of planned) recordUploadedMap(rel, name, req.user, caveId);
           return res.json({
-            message: `Uploaded ${stored.length} file(s). A webmaster or admin will review ${stored.length === 1 ? "it" : "them"} before other members can see ${stored.length === 1 ? "it" : "them"}.`,
+            message: `Uploaded ${stored.length} file(s)${skipped.length ? `; ${skipped.length} skipped` : ""}. A webmaster or admin will review ${stored.length === 1 ? "it" : "them"} before other members can see ${stored.length === 1 ? "it" : "them"}.`,
             files: stored,
+            skipped,
             pendingReview: true,
           });
         }
         if (linkTo && isSafeRecordId(linkTo) && caveDatabase.some((c) => c.id === linkTo)) {
           const data = loadMapLinks();
           for (const name of stored) {
-            const ext = path.extname(name).toLowerCase();
-            const key = ext === ".tif" || ext === ".tiff" ? `geotiff:${name}` : `shapefile:${name.slice(0, -ext.length)}`;
-            data.links[key] = linkTo;
+            data.links[mapReviewKey(name)] = linkTo;
           }
           saveMapLinks(data);
           linked = linkTo;
         }
         res.json({
-          message: `Uploaded ${stored.length} file(s) successfully.${linked ? ` Linked to cave ${linked}.` : ""}`,
+          message: `Uploaded ${stored.length} file(s) successfully${skipped.length ? `; ${skipped.length} skipped` : ""}.${linked ? ` Linked to cave ${linked}.` : ""}`,
           files: stored,
+          skipped,
           linkedTo: linked,
         });
       } catch (error) {
@@ -7381,10 +7433,7 @@ function saveMapReviews(data) {
   writeFileAtomicSync(MAP_REVIEWS_FILE, JSON.stringify(data, null, 2));
   mapReviewsCache = data;
 }
-function mapReviewKey(name) {
-  const ext = path.extname(name).toLowerCase();
-  return ext === ".tif" || ext === ".tiff" ? `geotiff:${name}` : `shapefile:${name.slice(0, -ext.length)}`;
-}
+const mapReviewKey = mapFiles.mapKey;
 function recordUploadedMap(rel, name, user, caveId) {
   const key = mapReviewKey(name);
   const reviews = loadMapReviews();
@@ -7410,17 +7459,17 @@ function mapHiddenFrom(user, key, reviews = loadMapReviews()) {
 function mapReviewGate(req, res, next) {
   let rel;
   try { rel = decodeURIComponent(req.path.replace(/^\/+/, "")); } catch { return next(); }
-  const m = /^(geotiff|shapefiles)\/([^/]+)$/.exec(rel);
+  const m = /^(geotiff|shapefiles|cavemaps)\/([^/]+)$/.exec(rel);
   if (m && mapHiddenFrom(req.user, mapReviewKey(m[2]))) return res.status(404).json({ error: "File not found" });
   next();
 }
 
 app.get("/api/map-reviews", authenticateToken, requireRole("admin", "webmaster"), (req, res) => {
   const list = Object.entries(loadMapReviews()).map(([key, r]) => {
-    const kind = key.startsWith("geotiff:") ? "geotiff" : "shapefile";
+    const kind = key.startsWith("geotiff:") ? "geotiff" : key.startsWith("scan:") ? "scan" : "shapefile";
     const name = key.slice(key.indexOf(":") + 1);
     const cave = r.caveId ? caveDatabase.find((c) => c.id === r.caveId) : null;
-    const main = kind === "geotiff" ? r.files[0] : (r.files.find((f) => /\.zip$/i.test(f)) || r.files.find((f) => /\.shp$/i.test(f)) || r.files[0]);
+    const main = kind !== "shapefile" ? r.files[0] : (r.files.find((f) => /\.zip$/i.test(f)) || r.files.find((f) => /\.shp$/i.test(f)) || r.files[0]);
     return {
       key, kind, name,
       files: r.files.map((f) => path.basename(f)),
@@ -7444,7 +7493,7 @@ app.post("/api/map-reviews/:key", authenticateToken, requireRole("admin", "webma
     try {
       for (const rel of entry.files) {
         const clean = fileSigning.cleanPath(rel);
-        if (clean && /^(geotiff|shapefiles)\//.test(clean)) await fileStore.remove("maps", clean);
+        if (clean && /^(geotiff|shapefiles|cavemaps)\//.test(clean)) await fileStore.remove("maps", clean);
       }
     } catch (err) {
       return fileStoreError(res, err, "Couldn't delete the map.");
@@ -8576,7 +8625,9 @@ app.post(
     } else {
       return res.status(400).json({ error: "Unknown kind of upload." });
     }
-    const { ticket } = fileSigning.makeUploadTicket(process.env.FILE_SERVER_SECRET, { area, rel, size, check, k: kind, u: req.user.id, c: caveId });
+    // x: a zip of maps is unpacked on the data server (one shapefile's zip is kept whole)
+    const unpack = kind === "map" && /\.zip$/i.test(rel) ? { x: 1 } : {};
+    const { ticket } = fileSigning.makeUploadTicket(process.env.FILE_SERVER_SECRET, { area, rel, size, check, k: kind, u: req.user.id, c: caveId, ...unpack });
     res.json({ direct: true, uploadUrl: `${FILE_SERVER_URL}/up`, ticket, chunkBytes: DIRECT_CHUNK_BYTES, name: label });
   }
 );
@@ -8599,34 +8650,52 @@ app.post("/api/uploads/finish", authenticateToken, requireNotReadOnly, async (re
   if (!fileStore.remote) return res.status(400).json({ error: "There's no data server to upload to." });
   const t = fileSigning.readUploadTicket(process.env.FILE_SERVER_SECRET, req.body && req.body.ticket, { graceSeconds: 24 * 3600 });
   if (!t || t.u !== req.user.id) return res.status(403).json({ error: "This upload's permission isn't valid." });
-  let st;
-  try {
-    st = await fileStore.stat(t.area, t.rel);
-  } catch (err) {
-    return fileStoreError(res, err, "Couldn't check the data server.");
+  // Which files the upload became: a map can be filed elsewhere (a plain
+  // scanned .tif goes to the Cave Maps page), and a zip becomes many
+  let result = null;
+  if (t.k === "map" && typeof fileStore.uploadResult === "function") {
+    try { result = await fileStore.uploadResult(t.area, t.id); } catch (err) { return fileStoreError(res, err, "Couldn't check the data server."); }
+    if (result && !result.done) return res.status(result.status || 400).json({ error: result.error || "The upload didn't finish." });
   }
-  if (!st || st.size !== t.size) return res.status(409).json({ error: "The file hasn't finished arriving on the data server." });
+  const stored = result && Array.isArray(result.stored) ? result.stored.filter((r) => fileSigning.cleanPath(r) === r) : [t.rel];
+  if (!result || !result.unpacked) {
+    let st;
+    try {
+      st = await fileStore.stat(t.area, stored[0]);
+    } catch (err) {
+      return fileStoreError(res, err, "Couldn't check the data server.");
+    }
+    if (!st || st.size !== t.size) return res.status(409).json({ error: "The file hasn't finished arriving on the data server." });
+  }
   fileStore.invalidate(t.area);
   if (t.k === "photo") {
     const pendingReview = recordUploadedPhoto(t.rel, req.user);
     return res.json({ imageUrl: `/cave-pictures/${t.rel}`, pendingReview });
   }
-  const name = path.basename(t.rel);
-  console.log(`Uploaded cave map file ${name} (straight to the data server, ${t.size} bytes) by ${req.user.username}`);
+  const names = stored.map((r) => path.posix.basename(r));
+  const skipped = result && Array.isArray(result.skipped) ? result.skipped.slice(0, 2000) : [];
+  const where = (rels) => {
+    const scans = rels.filter((r) => r.startsWith("cavemaps/")).length;
+    const overlays = rels.length - scans;
+    return [scans ? `${scans} on the Cave Maps page` : "", overlays ? `${overlays} on the Interactive Map` : ""].filter(Boolean).join(", ");
+  };
+  const summary = result && result.unpacked
+    ? `Unpacked ${names.length} map file${names.length === 1 ? "" : "s"} (${where(stored) || "none"})${skipped.length ? `; ${skipped.length} skipped` : ""}.`
+    : `Uploaded ${names[0]} (${where(stored)}).`;
+  console.log(`Uploaded cave map file(s) ${result && result.unpacked ? `from ${path.basename(t.rel)}: ${names.length} stored, ${skipped.length} skipped` : names[0]} (straight to the data server) by ${req.user.username}`);
+  const caveId = t.c && caveDatabase.some((c) => c.id === t.c) ? t.c : "";
   if (!isReviewer(req.user)) {
-    recordUploadedMap(t.rel, name, req.user, t.c && caveDatabase.some((c) => c.id === t.c) ? t.c : "");
-    return res.json({ message: `Uploaded ${name}. A webmaster or admin will review it before other members can see it.`, files: [name], pendingReview: true });
+    for (const rel of stored) recordUploadedMap(rel, path.posix.basename(rel), req.user, caveId);
+    return res.json({ message: `${summary} A webmaster or admin will review ${names.length === 1 ? "it" : "them"} before other members can see ${names.length === 1 ? "it" : "them"}.`, files: names, skipped, unpacked: !!(result && result.unpacked), pendingReview: true });
   }
   let linked = null;
-  if (t.c && caveDatabase.some((c) => c.id === t.c)) {
+  if (caveId && names.length) {
     const data = loadMapLinks();
-    const ext = path.extname(name).toLowerCase();
-    const key = ext === ".tif" || ext === ".tiff" ? `geotiff:${name}` : `shapefile:${name.slice(0, -ext.length)}`;
-    data.links[key] = t.c;
+    for (const name of names) data.links[mapReviewKey(name)] = caveId;
     saveMapLinks(data);
-    linked = t.c;
+    linked = caveId;
   }
-  res.json({ message: `Uploaded ${name}.${linked ? ` Linked to cave ${linked}.` : ""}`, files: [name], linkedTo: linked });
+  res.json({ message: `${summary}${linked ? ` Linked to cave ${linked}.` : ""}`, files: names, skipped, unpacked: !!(result && result.unpacked), linkedTo: linked });
 });
 
 const narrativesDir = NARRATIVE_DIR;

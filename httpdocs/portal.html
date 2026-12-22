@@ -1457,13 +1457,13 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=38"></script>
+<script src="js/tips.js?v=39"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
-<script src="js/direct-upload.js?v=2"></script>
+<script src="js/direct-upload.js?v=3"></script>
 <script src="js/photo-reviews.js?v=1"></script>
-<script src="js/map-reviews.js?v=1"></script>
+<script src="js/map-reviews.js?v=2"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=8"></script>
@@ -11139,9 +11139,8 @@ window.addEventListener('error', function(e) {
       try {
         const result = await FCSUpload.send(file, { kind: 'map', caveId: (linkCave || '').trim(), onProgress: (f, phase) => bar.update(f, phase) });
         if (!result) { holder.removeChild(bar.element); direct = false; break; }
-        bar.done(result.pendingReview
-          ? 'Uploaded and virus-scanned ✓ Waiting for a webmaster or admin to approve it; until then only you can see it.'
-          : `Uploaded and virus-scanned ✓${result.linkedTo ? ` Linked to cave ${result.linkedTo}.` : ''}`);
+        bar.done(`${result.message || 'Uploaded'} ✓${result.pendingReview ? ' Until then only you can see it.' : ''}`);
+        showSkippedMapFiles(bar.element, result.skipped);
         stored.push(file.name);
       } catch (err) {
         bar.fail(`Not uploaded: ${err.message}`);
@@ -11151,6 +11150,7 @@ window.addEventListener('error', function(e) {
       if (stored.length) {
         input.value = '';
         if (typeof loadAvailableCaveMaps === 'function') loadAvailableCaveMaps();
+        if (typeof loadCaveMapsCollection === 'function') loadCaveMapsCollection();
       }
       return;
     }
@@ -11169,12 +11169,36 @@ window.addEventListener('error', function(e) {
         throw new Error(result.error || 'Upload failed');
       }
       alert(result.message || 'Upload complete.');
+      if (result.skipped && result.skipped.length) {
+        const note = document.createElement('div');
+        holder.appendChild(note);
+        showSkippedMapFiles(note, result.skipped);
+      }
       input.value = '';
       if (typeof loadAvailableCaveMaps === 'function') loadAvailableCaveMaps();
+        if (typeof loadCaveMapsCollection === 'function') loadCaveMapsCollection();
     } catch (error) {
       console.error('Cave map upload failed:', error);
       alert('Upload failed: ' + error.message);
     }
+  }
+
+  // The files from an upload (most often a zip) that weren't stored, and why
+  function showSkippedMapFiles(container, skipped) {
+    if (!container || !Array.isArray(skipped) || !skipped.length) return;
+    const box = document.createElement('details');
+    box.style.cssText = 'margin: 4px 0 8px; font-size: 13px; color: #92400e;';
+    const sum = document.createElement('summary');
+    sum.textContent = `${skipped.length} file${skipped.length === 1 ? ' was' : 's were'} skipped — tap to see why`;
+    const ul = document.createElement('ul');
+    ul.style.cssText = 'margin: 4px 0 0 18px; max-height: 240px; overflow-y: auto;';
+    skipped.forEach((s) => {
+      const li = document.createElement('li');
+      li.textContent = `${s.name}: ${s.reason}`;
+      ul.appendChild(li);
+    });
+    box.append(sum, ul);
+    container.appendChild(box);
   }
 
   // Load available cave maps from server
@@ -11411,7 +11435,7 @@ window.addEventListener('error', function(e) {
     availableCaveMapsCollection.forEach(map => {
       const option = document.createElement('option');
       option.value = map.filename;
-      option.textContent = `${map.name} (${formatFileSize(map.size)})`;
+      option.textContent = `${map.name} (${formatFileSize(map.size)})${map.pendingReview ? ' - waiting for approval' : ''}`;
       dropdown.appendChild(option);
     });
   }
@@ -11439,7 +11463,7 @@ window.addEventListener('error', function(e) {
     filteredMaps.forEach(map => {
       const option = document.createElement('option');
       option.value = map.filename;
-      option.textContent = `${map.name} (${formatFileSize(map.size)})`;
+      option.textContent = `${map.name} (${formatFileSize(map.size)})${map.pendingReview ? ' - waiting for approval' : ''}`;
       dropdown.appendChild(option);
     });
   }
@@ -11481,8 +11505,16 @@ window.addEventListener('error', function(e) {
 
     // --- Create media preview (image or PDF) ---
     let mediaElement;
+    // Files a browser can't show (CAD drawings, plain TIFF scans, HEIC
+    // photos): no preview, just the download button
+    const previewable = /\.(pdf|gif|jpe?g|jfif|png|bmp|webp)$/i.test(map.filename);
 
-    if (map.filename.toLowerCase().endsWith(".pdf")) {
+    if (!previewable) {
+      mediaElement = document.createElement('p');
+      mediaElement.style.cssText = 'padding: 30px; color: #555;';
+      mediaElement.textContent = 'This kind of file can\'t be shown in the browser. Download it to open it.';
+      setTimeout(() => { if (loadingIndicator) loadingIndicator.style.display = 'none'; if (previewContainer) previewContainer.style.display = 'block'; }, 0);
+    } else if (map.filename.toLowerCase().endsWith(".pdf")) {
       mediaElement = document.createElement('iframe');
       mediaElement.src = safeUrl;
       mediaElement.width = "100%";

@@ -11,6 +11,8 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+// A minimal GeoTIFF: a TIFF whose first directory has a ModelTiepoint tag
+const GEO_TIFF = Buffer.from("49492a00080000000100828" + "40c000600000000000000000000000000", "hex");
 const bcrypt = require("bcryptjs");
 const XLSX = require("xlsx");
 
@@ -5394,7 +5396,7 @@ describe("Cave Profile", () => {
   test("an upload can name its cave, which links the files", async () => {
     const res = await request(app).post("/api/cave-maps/upload").set(wm)
       .field("caveId", cave.id.toLowerCase())
-      .attach("mapFiles", Buffer.from("x"), { filename: "survey_plot.tif", contentType: "image/tiff" });
+      .attach("mapFiles", GEO_TIFF, { filename: "survey_plot.tif", contentType: "image/tiff" });
     assert.equal(res.status, 200);
     assert.equal(res.body.linkedTo, cave.id);
     const maps = (await request(app).get(`/api/caves/${cave.id}/profile`).set(member)).body.maps;
@@ -5540,9 +5542,32 @@ describe("security review fixes", () => {
     assert.ok(directive("connect-src").includes("https://tigerweb.geo.census.gov"));
   });
 
+  test("a zip of maps is unpacked and sorted here too (no data server)", async () => {
+    const zlib = require("zlib");
+    const entries = [["scans/zip-local.pdf", Buffer.from("%PDF-1.4 x")], ["zip-local.gif", Buffer.from("GIF89a x")], ["zip-local-geo.tif", GEO_TIFF], ["zip-local.mov", Buffer.from("x")]];
+    const parts = []; const central = []; let off = 0;
+    for (const [name, data] of entries) {
+      const n = Buffer.from(name); const crc = zlib.crc32(data) >>> 0;
+      const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(n.length, 26);
+      const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(off, 42);
+      parts.push(h, n, data); central.push(c, n); off += 30 + n.length + data.length;
+    }
+    const cd = Buffer.concat(central); const e = Buffer.alloc(22);
+    e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(entries.length, 8); e.writeUInt16LE(entries.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+    const h = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const res = await request(app).post("/api/cave-maps/upload").set(h).attach("mapFiles", Buffer.concat([...parts, cd, e]), "local maps.zip");
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.files.sort(), ["zip-local-geo.tif", "zip-local.gif", "zip-local.pdf"]);
+    assert.deepEqual(res.body.skipped.map((x) => x.name), ["zip-local.mov"]);
+    const coll = (await request(app).get("/api/cave-maps-collection/list").set(h)).body.map((m) => m.filename);
+    assert.ok(coll.includes("zip-local.pdf") && coll.includes("zip-local.gif"));
+    const overlays = (await request(app).get("/api/cave-maps/list").set(h)).body.map((m) => m.name);
+    assert.ok(overlays.includes("zip-local-geo") && !overlays.includes("zip-local"));
+  });
+
   test("an uploaded map never silently replaces one that's already there", async () => {
     const h = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
-    const up = () => request(app).post("/api/cave-maps/upload").set(h).attach("mapFiles", Buffer.from("II*\0data"), "review-dup.tif");
+    const up = () => request(app).post("/api/cave-maps/upload").set(h).attach("mapFiles", GEO_TIFF, "review-dup.tif");
     assert.equal((await up()).status, 200);
     const second = await up();
     assert.equal(second.status, 400);
@@ -5595,7 +5620,7 @@ describe("download log and export watermarks", () => {
 
   test("map file downloads are recorded", async () => {
     const wm = await webmaster();
-    await request(app).post("/api/cave-maps/upload").set(wm).attach("mapFiles", Buffer.from("II*\0map"), "dl-log-map.tif");
+    await request(app).post("/api/cave-maps/upload").set(wm).attach("mapFiles", GEO_TIFF, "dl-log-map.tif");
     const got = await request(app).get("/cave-maps/geotiff/dl-log-map.tif").set(await member());
     assert.equal(got.status, 200);
     const log = await request(app).get("/api/download-log?q=dl-member&kind=map file").set(wm);

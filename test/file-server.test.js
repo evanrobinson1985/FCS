@@ -34,7 +34,14 @@ const UPDATE_DIR = path.join(ROOT, "home", "update");
 fs.mkdirSync(UPDATE_DIR, { recursive: true });
 const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner, healthFile: HEALTH_FILE, updateDir: UPDATE_DIR });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const TIFF = Buffer.concat([Buffer.from("49492a00", "hex"), Buffer.from("TIFFDATA")]);
+// A GeoTIFF: a TIFF whose first directory has a ModelTiepoint tag (33922)
+const TIFF = Buffer.concat([
+  Buffer.from("49492a0008000000", "hex"),            // II*, first directory at 8
+  Buffer.from("0100" + "8284" + "0c00" + "06000000" + "00000000" + "00000000", "hex"), // 1 tag
+  Buffer.from("TIFFDATA"),
+]);
+// A plain scan saved as .tif: no map coordinates
+const PLAIN_TIFF = Buffer.concat([Buffer.from("49492a0008000000", "hex"), Buffer.from("0100" + "0001" + "0300" + "01000000" + "64000000" + "00000000", "hex")]);
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" + "1f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082", "hex");
 
@@ -585,6 +592,120 @@ describe("members' cave maps wait for review", () => {
     for (const ext of ["shp", "shx", "dbf"]) assert.ok(!fs.existsSync(path.join(HOME.maps, "shapefiles", `Bad_Map.${ext}`)), ext);
     assert.ok(!(await list(member)).includes("Bad_Map"));
     assert.equal((await request(app).get("/api/map-reviews").set(wm)).body.some((x) => x.key === entry.key), false);
+  });
+});
+
+// A small .zip, built here: [[name, contents, deflate?]]
+function makeZip(files) {
+  const zlib = require("zlib");
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, data, deflate] of files) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const body = deflate ? zlib.deflateRawSync(data) : data;
+    const crc = zlib.crc32(data) >>> 0;
+    const h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x800, 6); h.writeUInt16LE(deflate ? 8 : 0, 8);
+    h.writeUInt32LE(crc, 14); h.writeUInt32LE(body.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(nameBuf.length, 26);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x800, 8); c.writeUInt16LE(deflate ? 8 : 0, 10);
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(nameBuf.length, 28); c.writeUInt32LE(offset, 42);
+    locals.push(h, nameBuf, body);
+    centrals.push(c, nameBuf);
+    offset += 30 + nameBuf.length + body.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, e]);
+}
+const PDF = Buffer.from("%PDF-1.4\n% a cave map\n");
+const GIF = Buffer.from("GIF89a\x01\x00\x01\x00 a scan", "latin1");
+
+describe("scanned maps and zips of maps", () => {
+  const collection = async (auth) => (await request(app).get("/api/cave-maps-collection/list").set(auth)).body.map((m) => m.filename);
+  const overlays = async (auth) => (await request(app).get("/api/cave-maps/list").set(auth)).body.map((m) => m.name);
+
+  test("PDFs, GIFs and plain scanned TIFFs go on the Cave Maps page, not the Interactive Map", async () => {
+    for (const [name, body] of [["0084-M10-Warren overlay.pdf", PDF], ["0084-M01F-WarrenCave.gif", GIF], ["Old Scan.tif", PLAIN_TIFF]]) {
+      const r = await directUpload(wm, { kind: "map", name, body });
+      assert.equal(r.finish && r.finish.status, 200, JSON.stringify(r.finish ? r.finish.body : r));
+      assert.match(r.finish.body.message, /Cave Maps page/);
+    }
+    const files = await collection(wm);
+    for (const f of ["0084-M10-Warren_overlay.pdf", "0084-M01F-WarrenCave.gif", "Old_Scan.tif"]) {
+      assert.ok(files.includes(f), f);
+      assert.ok(fs.existsSync(path.join(HOME.maps, "cavemaps", f)), f);
+    }
+    const o = await overlays(wm);
+    assert.ok(!o.some((n) => /Warren|Old_Scan/.test(n)), JSON.stringify(o));
+  });
+
+  test("a GIF that isn't really one is refused", async () => {
+    const r = await directUpload(wm, { kind: "map", name: "fake.gif", body: Buffer.from("not a picture at all") });
+    assert.notEqual((r.finish || r.state || r.put || r.start).status, 200);
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "cavemaps", "fake.gif")));
+  });
+
+  test("a zip of maps is unpacked: each file checked, sorted, and the rest listed as skipped", async () => {
+    const zip = makeZip([
+      ["Maps/0092-L01-AlachuaGreenSink.gif", GIF, true],
+      ["Maps/sub folder/0095 Daves.pdf", PDF, true],
+      ["Maps/Geo Survey.tif", TIFF, false],
+      ["Maps/Line Plot.shp", Buffer.from("shp"), true],
+      ["Maps/Line Plot.shx", Buffer.from("shx"), true],
+      ["Maps/Line Plot.dbf", Buffer.from("dbf"), true],
+      ["Maps/trip.mp4", Buffer.from("not really a video"), false],
+      ["Maps/notes.txt", Buffer.from("hello"), true],
+      ["Maps/bogus.pdf", Buffer.from("not a pdf"), true],
+      ["__MACOSX/Maps/._0095 Daves.pdf", Buffer.from("junk"), false],
+      ["Maps/", Buffer.alloc(0), false],
+    ]);
+    const r = await directUpload(wm, { kind: "map", name: "All the maps.zip", body: zip });
+    assert.equal(r.finish && r.finish.status, 200, JSON.stringify(r.finish ? r.finish.body : r));
+    const b = r.finish.body;
+    assert.equal(b.unpacked, true);
+    assert.deepEqual(b.files.sort(), ["0092-L01-AlachuaGreenSink.gif", "0095_Daves.pdf", "Geo_Survey.tif", "Line_Plot.dbf", "Line_Plot.shp", "Line_Plot.shx"]);
+    assert.deepEqual(b.skipped.map((x) => x.name).sort(), ["bogus.pdf", "notes.txt", "trip.mp4"]);
+    assert.match(b.skipped.find((x) => x.name === "trip.mp4").reason, /YouTube/);
+    assert.ok(fs.existsSync(path.join(HOME.maps, "cavemaps", "0095_Daves.pdf")));
+    assert.ok(fs.existsSync(path.join(HOME.maps, "geotiff", "Geo_Survey.tif")));
+    assert.ok(fs.existsSync(path.join(HOME.maps, "shapefiles", "Line_Plot.shp")));
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "shapefiles", "All_the_maps.zip")), "the zip itself isn't kept");
+    assert.ok((await collection(wm)).includes("0092-L01-AlachuaGreenSink.gif"));
+    const o = await overlays(wm);
+    assert.ok(o.includes("Geo_Survey") && o.includes("Line_Plot"), JSON.stringify(o));
+  });
+
+  test("a file already on the site is skipped, not replaced", async () => {
+    const r = await directUpload(wm, { kind: "map", name: "again.zip", body: makeZip([["0095 Daves.pdf", Buffer.from("%PDF-1.4 new"), true], ["fresh.pdf", PDF, true]]) });
+    assert.equal(r.finish.status, 200, JSON.stringify(r.finish.body));
+    assert.deepEqual(r.finish.body.files, ["fresh.pdf"]);
+    assert.match(r.finish.body.skipped[0].reason, /already on the site/);
+    assert.equal(fs.readFileSync(path.join(HOME.maps, "cavemaps", "0095_Daves.pdf"), "utf8"), PDF.toString());
+  });
+
+  test("a zip that is one shapefile is kept whole", async () => {
+    const zip = makeZip([["Cave Line.shp", Buffer.from("s"), true], ["Cave Line.shx", Buffer.from("x"), true], ["Cave Line.dbf", Buffer.from("d"), true], ["Cave Line.prj", Buffer.from("p"), true]]);
+    const r = await directUpload(wm, { kind: "map", name: "Cave Line.zip", body: zip });
+    assert.equal(r.finish.status, 200, JSON.stringify(r.finish.body));
+    assert.ok(fs.existsSync(path.join(HOME.maps, "shapefiles", "Cave_Line.zip")));
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "shapefiles", "Cave_Line.shp")));
+  });
+
+  test("a member's zip waits for review, file by file", async () => {
+    const r = await directUpload(member, { kind: "map", name: "member maps.zip", body: makeZip([["m1.pdf", PDF, true], ["m2.gif", GIF, true]]) });
+    assert.equal(r.finish.status, 200, JSON.stringify(r.finish.body));
+    assert.equal(r.finish.body.pendingReview, true);
+    assert.ok((await collection(member)).includes("m1.pdf"), "the uploader sees it");
+    assert.ok(!(await collection(other2)).includes("m1.pdf"), "other members don't");
+    assert.equal((await request(app).get("/cave-maps-collection/m1.pdf").set(other2)).status, 404);
+    const reviews = (await request(app).get("/api/map-reviews").set(wm)).body.filter((x) => x.kind === "scan");
+    assert.deepEqual(reviews.map((x) => x.name).sort(), ["m1.pdf", "m2.gif"]);
+    for (const x of reviews) assert.equal((await request(app).post(`/api/map-reviews/${encodeURIComponent(x.key)}`).set(wm).send({ decision: x.name === "m1.pdf" ? "approve" : "reject" })).status, 200);
+    assert.ok((await collection(other2)).includes("m1.pdf"));
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "cavemaps", "m2.gif")), "rejected scans are deleted");
   });
 });
 

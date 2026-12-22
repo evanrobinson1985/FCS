@@ -55,9 +55,16 @@ const isTiff = (b) => ["49492a00", "4d4d002a", "49492b00", "4d4d002b"].includes(
 let videoCheck = null;
 try { videoCheck = require("./video-check"); } catch { /* an older install without it */ }
 
+// Which map files go where, and zips full of maps (older installs may not
+// have these yet; then maps are stored as they come, as before)
+let mapFiles = null;
+let zipUnpack = null;
+try { mapFiles = require("./map-files"); zipUnpack = require("./zip-unpack"); } catch { /* older install */ }
+
 function contentMatchesName(check, rel, head) {
   const ext = path.extname(rel).toLowerCase();
   if (check === "image") return IMAGE_MAGIC.some((m) => m.exts.includes(ext) && m.test(head));
+  if (mapFiles) return mapFiles.contentLooksRight(rel, head);
   if (ext === ".tif" || ext === ".tiff") return isTiff(head);
   return true;
 }
@@ -406,7 +413,7 @@ function createFileServer(options = {}) {
       const result = await readResult();
       if (result && result.done) return send(res, 200, { received: t.size, done: true }, cors);
       if (result) return send(res, result.status || 400, { error: result.error, received: 0 }, cors);
-      return send(res, 200, { received: have, done: false, scanning: scanning() }, cors);
+      return send(res, 200, { received: have, done: false, scanning: scanning(), unpacking: unpackProgress.get(t.id) || null }, cors);
     }
     if (req.method !== "PUT") { req.resume(); return send(res, 405, { error: "Method not allowed." }, cors); }
     const earlier = await readResult();
@@ -477,25 +484,114 @@ function createFileServer(options = {}) {
     }
   }
 
+  // Moves a checked file into place, without ever replacing one
+  async function putInPlace(from, to) {
+    await fsp.mkdir(path.dirname(to), { recursive: true });
+    try {
+      await fsp.link(from, to); // fails if the name was taken meanwhile
+    } catch (err) {
+      if (err.code !== "EXDEV") throw err;
+      await fsp.copyFile(from, to, fs.constants.COPYFILE_EXCL);
+    }
+    await fsp.unlink(from).catch(() => {});
+  }
+
+  // A .tif without map coordinates is a scanned map, not one for the
+  // interactive map: it goes to the collection
+  async function sortedMapRel(file, rel) {
+    if (!mapFiles || !/^geotiff\//.test(rel) || await mapFiles.tiffIsGeo(file)) return rel;
+    return `cavemaps/${path.posix.basename(rel)}`;
+  }
+
+  // A zip of maps: each file in it is checked and virus-scanned like an
+  // upload of its own, then filed where its kind goes
+  const unpackProgress = new Map(); // upload id -> { done, total }
+  async function unpackZip(t, part, record) {
+    let entries;
+    try {
+      entries = await zipUnpack.listZip(part);
+    } catch (err) {
+      await fsp.unlink(part).catch(() => {});
+      return record({ status: 400, error: `That zip couldn't be opened: ${err.message}.` });
+    }
+    const plan = mapFiles.planZip(entries);
+    if (plan.keep) return null; // just one shapefile: kept whole
+    if (plan.items.length === 0) {
+      await fsp.unlink(part).catch(() => {});
+      return record({ status: 400, error: "That zip has no cave map files in it.", skipped: plan.skipped.slice(0, 500) });
+    }
+    try {
+      const s = await fsp.statfs(roots.maps);
+      if (s.bavail * s.bsize < plan.bytes + FREE_SPACE_MARGIN) {
+        await fsp.unlink(part).catch(() => {});
+        log(`refused to unpack ${t.rel}: not enough free space for ${plan.bytes} bytes`);
+        return record({ status: 507, error: "The data server doesn't have enough free space to unpack this zip. Please tell the webmaster." });
+      }
+    } catch { /* older Node: no free-space check */ }
+    const stored = [];
+    const skipped = [...plan.skipped];
+    const dir = path.join(roots.maps, ".partial");
+    unpackProgress.set(t.id, { done: 0, total: plan.items.length });
+    try {
+      for (let i = 0; i < plan.items.length; i++) {
+        const { entry, name } = plan.items[i];
+        let rel = plan.items[i].rel;
+        const tmp = path.join(dir, `${t.id}-${i}`);
+        try {
+          await fsp.rm(tmp, { force: true });
+          await zipUnpack.extractEntry(part, entry, tmp);
+          const refused = await vet(tmp, "maps", rel, "map", { userId: t.u, ip: t.ip });
+          if (refused) { skipped.push({ name, reason: refused[1] }); continue; }
+          rel = await sortedMapRel(tmp, rel);
+          const full = resolve("maps", rel);
+          if (!full) { skipped.push({ name, reason: "its name can't be used" }); continue; }
+          try {
+            await putInPlace(tmp, full);
+          } catch (err) {
+            if (err.code === "EEXIST") { skipped.push({ name, reason: "a map file with that name is already on the site" }); continue; }
+            throw err;
+          }
+          stored.push(rel);
+        } catch (err) {
+          skipped.push({ name, reason: err.message || "it couldn't be unpacked" });
+        } finally {
+          await fsp.rm(tmp, { force: true }).catch(() => {});
+          unpackProgress.set(t.id, { done: i + 1, total: plan.items.length });
+        }
+      }
+    } finally {
+      unpackProgress.delete(t.id);
+      await fsp.unlink(part).catch(() => {});
+    }
+    log(`unpacked ${t.rel}: ${stored.length} map file(s) stored, ${skipped.length} skipped`);
+    return record({ done: true, unpacked: true, stored, skipped: skipped.slice(0, 2000) });
+  }
+
   async function finishUpload(t, part, full, resultFile) {
     const record = (result) => fsp.writeFile(resultFile, JSON.stringify(result)).catch(() => {});
     try {
       const refused = await vet(part, t.area, t.rel, t.check, { userId: t.u, ip: t.ip });
       if (refused) return record({ status: refused[0], error: refused[1] });
-      await fsp.mkdir(path.dirname(full), { recursive: true });
+      if (t.area === "maps" && mapFiles && zipUnpack && t.x && /\.zip$/i.test(t.rel)) {
+        const done = await unpackZip(t, part, record);
+        if (done !== null) return done;
+      }
+      let rel = t.rel;
+      if (t.area === "maps") {
+        rel = await sortedMapRel(part, t.rel);
+        full = resolve("maps", rel) || full;
+      }
       try {
-        await fsp.link(part, full); // fails if the name was taken meanwhile
+        await putInPlace(part, full);
       } catch (err) {
         if (err.code === "EEXIST") {
           await fsp.unlink(part).catch(() => {});
           return record({ status: 409, error: "A file with that name already exists." });
         }
-        if (err.code !== "EXDEV") throw err;
-        await fsp.copyFile(part, full, fs.constants.COPYFILE_EXCL);
+        throw err;
       }
-      await fsp.unlink(part).catch(() => {});
-      log(`stored ${t.area}/${t.rel} (${t.size} bytes, from a browser upload${scanner.enabled ? ", virus-scanned" : ""})`);
-      return record({ done: true });
+      log(`stored ${t.area}/${rel} (${t.size} bytes, from a browser upload${scanner.enabled ? ", virus-scanned" : ""})`);
+      return record({ done: true, stored: [rel] });
     } catch (err) {
       log(`couldn't finish upload ${t.area}/${t.rel}: ${err.message}`);
       await fsp.unlink(part).catch(() => {});
@@ -563,6 +659,16 @@ function createFileServer(options = {}) {
       return send(res, 200, virusFinds.filter((f) => f.at > since));
     }
     if (!signing.isArea(area)) { req.resume(); return send(res, 400, { error: "Unknown area." }); }
+    // How a browser upload ended (which files a zip became, for one)
+    if (op === "/api/upload-result" && req.method === "GET") {
+      const id = url.searchParams.get("id") || "";
+      if (!/^[a-f0-9]{32}$/.test(id)) return send(res, 400, { error: "Bad upload id." });
+      try {
+        return send(res, 200, JSON.parse(await fsp.readFile(path.join(roots[area], ".partial", `${id}.result`), "utf8")));
+      } catch {
+        return send(res, 404, { error: "Not found." });
+      }
+    }
     if (op === "/api/list" && req.method === "GET") {
       const dir = url.searchParams.get("dir") || "";
       const files = await listFiles(area, dir);
