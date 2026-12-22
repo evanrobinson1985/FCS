@@ -10788,6 +10788,22 @@ window.addEventListener('error', function(e) {
   }
 
   // Add selected cave map as new overlay
+  // Zooms the Interactive Map to a cave map overlay, centred, and scrolls
+  // the map into view (the overlay list sits below it)
+  function zoomToCaveMap(layer) {
+    let b = null;
+    try { b = layer && typeof layer.getBounds === 'function' ? layer.getBounds() : null; } catch (_) { b = null; }
+    if (!b || !b.isValid || !b.isValid()) return false;
+    map.invalidateSize();
+    map.fitBounds(b, { padding: [30, 30], maxZoom: 20 });
+    const box = document.getElementById('map-container');
+    if (box && box.scrollIntoView) {
+      const r = box.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    return true;
+  }
+
   async function addSelectedCaveMap() {
     const select = document.getElementById('cave-maps-select');
     const selectedMapId = select.value;
@@ -10797,9 +10813,10 @@ window.addEventListener('error', function(e) {
       return;
     }
     
-    // Check if map is already active
+    // Already on the map: just go to it
     if (activeCaveMaps.has(selectedMapId)) {
-      alert("This cave map is already active");
+      zoomToCaveMap(activeCaveMaps.get(selectedMapId).layer);
+      select.value = '';
       return;
     }
     
@@ -10837,6 +10854,9 @@ window.addEventListener('error', function(e) {
         
         // Update UI
         updateActiveCaveMapsDisplay();
+
+        // Take the member to it: zoomed in, the cave map in the middle
+        zoomToCaveMap(layer);
         
         console.log(`Successfully added cave map: ${selectedMap.name}`);
       }
@@ -11026,6 +11046,7 @@ window.addEventListener('error', function(e) {
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
             <strong style="font-size: 12px;">${escapeStatsHtml(map.name)}</strong>
             <div>
+              <button type="button" onclick="zoomToCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" title="Zoom the map to this cave map" style="padding: 2px 6px; font-size: 10px; margin-right: 3px;">⌖ Go to</button>
               <button onclick="downloadCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" style="padding: 2px 6px; font-size: 10px; margin-right: 3px;" class="btn-success">↓</button>
               <button onclick="removeCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" style="padding: 2px 6px; font-size: 10px;" class="btn-danger">×</button>
             </div>
@@ -11043,6 +11064,12 @@ window.addEventListener('error', function(e) {
     
     container.innerHTML = html;
   }
+
+  function zoomToCaveMapById(mapId) {
+    const e = activeCaveMaps.get(mapId);
+    if (e) zoomToCaveMap(e.layer);
+  }
+  window.zoomToCaveMapById = zoomToCaveMapById;
 
   // Remove specific cave map
   function removeCaveMapById(mapId) {
@@ -11367,7 +11394,8 @@ window.addEventListener('error', function(e) {
           }
           
           // Load the map if overlay is enabled
-          if (document.getElementById('cave-maps-toggle').checked) {
+          const overlayToggle = document.getElementById('cave-maps-toggle');
+          if (overlayToggle && overlayToggle.checked) {
             loadSelectedCaveMap(mapId);
           }
         } else {
