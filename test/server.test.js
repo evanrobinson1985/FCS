@@ -5359,6 +5359,9 @@ describe("Cave Profile", () => {
     fs.writeFileSync(path.join(process.env.NARRATIVE_DIR, `${cave.id}.json`), JSON.stringify([
       { user: "member1", html: "<p>Trip report <script>alert(1)</script>with a gate</p>", timestamp: "2026-11-01T10:00:00Z", images: [{ url: "/cave-pictures/123-abc.jpg", caption: "Gate" }] },
     ]));
+    // the photo's file exists (a photo whose file is gone isn't shown)
+    fs.mkdirSync(process.env.CAVE_PICTURES_DIR, { recursive: true });
+    fs.writeFileSync(path.join(process.env.CAVE_PICTURES_DIR, "123-abc.jpg"), "x");
     // a map whose name mentions the cave, and one that doesn't
     const geo = path.join(process.env.CAVE_MAPS_DIR, "geotiff");
     fs.mkdirSync(geo, { recursive: true });
