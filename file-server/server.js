@@ -687,6 +687,23 @@ function createFileServer(options = {}) {
     if (op === "/api/file" && req.method === "PUT") {
       return receiveUpload(req, res, area, rel, url.searchParams.get("overwrite") === "1");
     }
+    // Rename (or move within the area); never replaces an existing file
+    if (op === "/api/rename" && req.method === "POST") {
+      req.resume();
+      const to = resolve(area, url.searchParams.get("to") || "");
+      if (!full || !to) return send(res, 400, { error: "Bad file name." });
+      try {
+        await fsp.mkdir(path.dirname(to), { recursive: true });
+        await fsp.link(full, to);
+        await fsp.unlink(full);
+        log(`renamed ${area}/${rel} to ${url.searchParams.get("to")}`);
+        return send(res, 200, { renamed: true });
+      } catch (err) {
+        if (err.code === "EEXIST") return send(res, 409, { error: "A file with that name already exists." });
+        if (err.code === "ENOENT") return send(res, 404, { error: "Not found." });
+        throw err;
+      }
+    }
     if (op === "/api/file" && req.method === "DELETE") {
       if (!full) return send(res, 400, { error: "Bad file name." });
       try {

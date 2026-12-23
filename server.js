@@ -791,7 +791,7 @@ try { const raw = JSON.parse(fs.readFileSync(STAFF_LOG_FILE, "utf8")); if (Array
 // Routine requests that aren't changes worth a line (or are logged elsewhere)
 const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/civic/notices/ack", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/tips-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
 // The request fields worth recording - names, ids and choices, never secrets
-const STAFF_LOG_FIELDS = ["username", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "paypalAccount", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
+const STAFF_LOG_FIELDS = ["username", "name", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "paypalAccount", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
 app.use((req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
   res.on("finish", () => { try {
@@ -9205,6 +9205,68 @@ app.post("/api/map-links", authenticateToken, requireRole("admin", "webmaster"),
   }
   saveMapLinks(data);
   res.json({ success: true });
+});
+
+// ---- Renaming a map file (webmasters) ----
+// Renames the file (every part of a shapefile) and carries its cave
+// pairing, review and pairing suggestions over to the new name.
+app.post("/api/cave-maps/rename", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json(), async (req, res) => {
+  const { key, name } = req.body || {};
+  if (typeof key !== "string" || typeof name !== "string") return res.status(400).json({ error: "Give the map and its new name." });
+  let all, shpFiles;
+  try {
+    all = await listAllMapFilesIncludingPending();
+    shpFiles = key.startsWith("shapefile:") ? await fileStore.list("maps", "shapefiles") : [];
+  } catch (error) {
+    return fileStoreError(res, error, "Could not read the map files.");
+  }
+  const map = all.find((m) => m.key === key);
+  if (!map) return res.status(404).json({ error: "That map isn't on the site any more." });
+  // the new name: the same kind of file, so its extension stays
+  const oldBase = map.kind === "shapefile" ? map.name : map.filename.replace(/\.[^.]+$/, "");
+  const ext = map.kind === "shapefile" ? "" : map.filename.slice(oldBase.length);
+  const newBase = mapFiles.safeName(name.trim().replace(/\.[A-Za-z0-9]{2,4}$/, (e) => (e.toLowerCase() === ext.toLowerCase() || map.kind === "shapefile" ? "" : e))).replace(/[._-]+$/, "").slice(0, 150);
+  if (!newBase || newBase === "_") return res.status(400).json({ error: "Type a new name (letters, numbers, - and _)." });
+  if (newBase === oldBase) return res.status(400).json({ error: "That's its name already." });
+  const folder = map.kind === "geotiff" ? "geotiff" : map.kind === "scan" ? "cavemaps" : "shapefiles";
+  const moves = map.kind === "shapefile"
+    ? shpFiles.filter((f) => f.name.slice(0, f.name.length - path.extname(f.name).length) === oldBase)
+      .map((f) => [`shapefiles/${f.name}`, `shapefiles/${newBase}${path.extname(f.name)}`])
+    : [[`${folder}/${map.filename}`, `${folder}/${newBase}${ext}`]];
+  const newKey = map.kind === "shapefile" ? `shapefile:${newBase}` : mapFiles.mapKey(`${newBase}${ext}`);
+  if (all.some((m) => m.key === newKey)) return res.status(409).json({ error: `There's already a map named ${newBase}${ext}.` });
+  const done = [];
+  try {
+    for (const [from, to] of moves) {
+      await fileStore.rename("maps", from, to);
+      done.push([from, to]);
+    }
+  } catch (err) {
+    // put back what was renamed, so a shapefile never ends up half renamed
+    for (const [from, to] of done.reverse()) await fileStore.rename("maps", to, from).catch(() => {});
+    fileStore.invalidate("maps");
+    if (err.code === "EEXIST") return res.status(409).json({ error: `There's already a file named ${newBase}. Pick another name.` });
+    return fileStoreError(res, err, "Couldn't rename the map.");
+  }
+  fileStore.invalidate("maps");
+  // everything that points at the old name follows it
+  const links = loadMapLinks();
+  if (links.links[key]) { links.links[newKey] = links.links[key]; delete links.links[key]; }
+  if (links.dismissed[key]) { links.dismissed[newKey] = links.dismissed[key]; delete links.dismissed[key]; }
+  saveMapLinks(links);
+  const reviews = loadMapReviews();
+  if (reviews[key]) {
+    const rest = { ...reviews };
+    const entry = { ...rest[key], files: rest[key].files.map((f) => (moves.find(([from]) => from === f) || [null, f])[1]) };
+    delete rest[key];
+    rest[newKey] = entry;
+    saveMapReviews(rest);
+  }
+  const proposals = loadMapLinkProposals();
+  if (proposals.some((p) => p.key === key)) saveMapLinkProposals(proposals.map((p) => (p.key === key ? { ...p, key: newKey } : p)));
+  const newFile = map.kind === "shapefile" ? path.basename(moves.find(([, to]) => /\.(zip|shp)$/i.test(to))?.[1] || `${newBase}.shp`) : `${newBase}${ext}`;
+  console.log(`Map ${key} renamed to ${newKey} by ${req.user.username}`);
+  res.json({ ok: true, key: newKey, filename: newFile, name: newBase, message: `Renamed to ${map.kind === "shapefile" ? newBase : newFile}.` });
 });
 
 // ---- Pairing maps with caves (Cave Maps page) ----

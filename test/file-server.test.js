@@ -758,6 +758,48 @@ describe("scanned maps and zips of maps", () => {
   });
 });
 
+describe("webmasters rename map files", () => {
+  const rename = (auth, key, name) => request(app).post("/api/cave-maps/rename").set(auth).send({ key, name });
+
+  test("a scanned map is renamed on the file server, its cave pairing comes with it", async () => {
+    const up = await directUpload(wm, { kind: "map", name: "old_scan_name.gif", body: GIF });
+    assert.equal(up.finish.status, 200);
+    await request(app).post("/api/map-pairing").set(wm).send({ key: "scan:old_scan_name.gif", caveId: "FAL001" });
+    const r = await rename(wm, "scan:old_scan_name.gif", "0001-M01 Gulch Hollow.gif");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.filename, "0001-M01_Gulch_Hollow.gif");
+    assert.ok(fs.existsSync(path.join(HOME.maps, "cavemaps", "0001-M01_Gulch_Hollow.gif")));
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "cavemaps", "old_scan_name.gif")));
+    const profile = (await request(app).get("/api/caves/FAL001/profile").set(wm)).body;
+    assert.ok(profile.maps.some((m) => m.key === "scan:0001-M01_Gulch_Hollow.gif" && m.link === "linked"));
+    const list = (await request(app).get("/api/cave-maps-collection/list").set(wm)).body.map((m) => m.filename);
+    assert.ok(list.includes("0001-M01_Gulch_Hollow.gif") && !list.includes("old_scan_name.gif"));
+  });
+
+  test("every part of a shapefile is renamed together", async () => {
+    for (const ext of ["shp", "shx", "dbf", "prj"]) {
+      const r = await directUpload(wm, { kind: "map", name: `outline.${ext}`, body: Buffer.from(ext) });
+      assert.equal(r.finish.status, 200);
+    }
+    const r = await rename(wm, "shapefile:outline", "Gulch Hollow outline");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.key, "shapefile:Gulch_Hollow_outline");
+    for (const ext of ["shp", "shx", "dbf", "prj"]) {
+      assert.ok(fs.existsSync(path.join(HOME.maps, "shapefiles", `Gulch_Hollow_outline.${ext}`)), ext);
+      assert.ok(!fs.existsSync(path.join(HOME.maps, "shapefiles", `outline.${ext}`)), ext);
+    }
+  });
+
+  test("names that are taken and unknown maps are refused", async () => {
+    const up = await directUpload(wm, { kind: "map", name: "second.gif", body: GIF });
+    assert.equal(up.finish.status, 200);
+    assert.equal((await rename(wm, "scan:second.gif", "0001-M01_Gulch_Hollow")).status, 409);
+    assert.ok(fs.existsSync(path.join(HOME.maps, "cavemaps", "second.gif")));
+    assert.equal((await rename(wm, "scan:nope.gif", "x")).status, 404);
+    assert.equal((await rename(wm, "scan:second.gif", "second")).status, 400);
+  });
+});
+
 describe("videos are never uploaded", () => {
   const MP4 = Buffer.concat([Buffer.from("00000020667479706d703432", "hex"), Buffer.alloc(64, 1)]);
   test("a video by name or type is refused before anything is sent, with the YouTube message", async () => {

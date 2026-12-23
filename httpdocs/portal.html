@@ -707,6 +707,7 @@
     <button id="add-cave-map-btn" class="btn-success" style="margin-top: 5px;">
       Add Selected Map
     </button>
+    <button type="button" id="rename-cave-map-btn" style="margin-top: 5px;" hidden title="Webmasters: rename the selected map file">✏ Rename</button>
   </div>
   
   <div class="control-block">
@@ -10778,6 +10779,24 @@ window.addEventListener('error', function(e) {
     const clearAllBtn = document.getElementById('clear-all-cave-maps');
     const downloadAllBtn = document.getElementById('download-all-active-maps');
     
+    const renameMapBtn = document.getElementById('rename-cave-map-btn');
+    if (renameMapBtn) {
+      renameMapBtn.hidden = !FCSRole.isWebmaster();
+      renameMapBtn.addEventListener('click', async () => {
+        const id = document.getElementById('cave-maps-select').value;
+        const m = availableCaveMaps.find((x) => x.id === id);
+        if (!m) { alert('Pick a map in the list first.'); return; }
+        if (activeCaveMaps.has(id)) { alert('Take it off the map first (the × beside it under Active Cave Map Overlays), then rename it.'); return; }
+        const key = id.replace('_', ':');
+        const done = await renameMapFile(key, m.name, m.type === 'shapefile' ? 'every part of the shapefile is renamed' : 'GeoTIFF');
+        if (!done) return;
+        await loadAvailableCaveMaps();
+        const sel = document.getElementById('cave-maps-select');
+        const newId = done.key.replace(':', '_');
+        if ([...sel.options].some((o) => o.value === newId)) sel.value = newId;
+        if (window.MapPairing) window.MapPairing.load();
+      });
+    }
     if (addMapBtn) {
       addMapBtn.addEventListener('click', addSelectedCaveMap);
     }
@@ -10806,6 +10825,22 @@ window.addEventListener('error', function(e) {
       if (r.top < 0 || r.bottom > window.innerHeight) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     return true;
+  }
+
+  // Webmasters: rename a map file (POST /api/cave-maps/rename). Asks for the
+  // new name; resolves the server's reply, or null if cancelled or refused.
+  async function renameMapFile(key, current, kindNote) {
+    const typed = prompt(`New name for ${current}${kindNote ? ` (${kindNote})` : ''}:\nLetters, numbers, - and _ (spaces become _). The file type stays the same.`, current);
+    if (typed === null || !typed.trim() || typed.trim() === current) return null;
+    try {
+      const res = await fetch('/api/cave-maps/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, name: typed.trim() }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `The server said ${res.status}`);
+      return data;
+    } catch (err) {
+      alert(`Couldn't rename it: ${err.message}`);
+      return null;
+    }
   }
 
   async function addSelectedCaveMap() {
@@ -11600,6 +11635,23 @@ window.addEventListener('error', function(e) {
 
     if (window.MapPairing) window.MapPairing.selectFile(map.filename);
 
+    // --- Webmasters: rename the file ---
+    let renameBtn = null;
+    if (FCSRole.isWebmaster()) {
+      renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.style.cssText = 'padding: 10px 20px; font-size: 16px; margin-left: 8px;';
+      renameBtn.textContent = '✏ Rename';
+      renameBtn.title = 'Rename this map file (its cave pairing comes with it)';
+      renameBtn.addEventListener('click', async () => {
+        const done = await renameMapFile(`scan:${map.filename}`, map.filename.replace(/\.[^.]+$/, ''));
+        if (!done) return;
+        await loadCaveMapsCollection();
+        const dd = document.getElementById('cave-maps-dropdown');
+        if (dd && [...dd.options].some((o) => o.value === done.filename)) { dd.value = done.filename; showCaveMapPreview(done.filename); }
+      });
+    }
+
     // --- Open in the Map Georeferencer (unless a webmaster has hidden it) ---
     let georefBtn = null;
     const georefTool = document.querySelector('[data-map-tool="georeferencer"]');
@@ -11637,6 +11689,7 @@ window.addEventListener('error', function(e) {
     buttonContainer.style.marginTop = '15px';
     buttonContainer.appendChild(downloadBtn);
     if (georefBtn) buttonContainer.appendChild(georefBtn);
+    if (renameBtn) buttonContainer.appendChild(renameBtn);
 
     // --- Create info block ---
     const infoDiv = document.createElement('div');
