@@ -5684,6 +5684,18 @@ describe("security review fixes", () => {
     assert.ok(directive("connect-src").includes("https://tigerweb.geo.census.gov"));
   });
 
+  test("the georeferencer's label reader works from this site alone", async () => {
+    const csp = (await request(app).get("/portal")).headers["content-security-policy"];
+    const directive = (name) => (csp.split(";").find((d) => d.trim().startsWith(name + " ")) || "").trim().split(/\s+/).slice(1);
+    // compiling WebAssembly is allowed; eval() is not
+    assert.ok(directive("script-src").includes("'wasm-unsafe-eval'"));
+    assert.ok(!directive("script-src").includes("'unsafe-eval'"));
+    assert.ok(!directive("connect-src").some((s) => /projectnaptha/.test(s)));
+    const data = await request(app).get("/js/vendor/tessdata-4.0.0_best_int/eng.traineddata.gz").buffer(true).parse((res, cb) => { const b = []; res.on("data", (c) => b.push(c)); res.on("end", () => cb(null, Buffer.concat(b))); });
+    assert.equal(data.status, 200);
+    assert.ok(data.body[0] === 0x1f && data.body[1] === 0x8b, "the language data is there, gzipped");
+  });
+
   test("a zip of maps is unpacked and sorted here too (no data server)", async () => {
     const zlib = require("zlib");
     const entries = [["scans/zip-local.pdf", Buffer.from("%PDF-1.4 x")], ["zip-local.gif", Buffer.from("GIF89a x")], ["zip-local-geo.tif", GEO_TIFF], ["zip-local.mov", Buffer.from("x")]];

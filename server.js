@@ -686,7 +686,10 @@ app.use(
         // a CDN: whole-CDN allowlists like unpkg.com let an attacker who
         // finds an injection point load any script ever published to npm,
         // and a compromised CDN could serve altered code to every visitor.
-        scriptSrc: ["'self'", "'unsafe-inline'"],
+        // 'wasm-unsafe-eval' lets the page (and its workers) compile
+        // WebAssembly - the Map Georeferencer's label reader (Tesseract) is
+        // WebAssembly. It doesn't allow eval() or new Function().
+        scriptSrc: ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         fontSrc: ["'self'", "data:"],
         // Only the services the site actually uses - not "any HTTPS site" - so
@@ -697,9 +700,9 @@ app.use(
         imgSrc: ["'self'", "data:", "blob:", ...MAP_TILE_HOSTS, ...FILE_SERVER_ORIGINS],
         // Data the page fetches: USGS elevation (3D view, Sink Scan), the US
         // Census road map (Sink Scan), place search (OpenStreetMap Nominatim,
-        // Map Georeferencer), OCR language data (Map Georeferencer), and the
+        // Map Georeferencer), and the
         // Esri/USGS map services' own metadata requests:
-        connectSrc: ["'self'", "blob:", ...MAP_TILE_HOSTS, "https://hydro.nationalmap.gov", "https://overpass-api.de", "https://fwspublicservices.wim.usgs.gov", "https://tigerweb.geo.census.gov", "https://nominatim.openstreetmap.org", "https://tessdata.projectnaptha.com", ...FILE_SERVER_ORIGINS],
+        connectSrc: ["'self'", "blob:", ...MAP_TILE_HOSTS, "https://hydro.nationalmap.gov", "https://overpass-api.de", "https://fwspublicservices.wim.usgs.gov", "https://tigerweb.geo.census.gov", "https://nominatim.openstreetmap.org", ...FILE_SERVER_ORIGINS],
         // Scanned cave maps that are PDFs open in a frame; with a file
         // server they come from there
         frameSrc: ["'self'", ...FILE_SERVER_ORIGINS],
