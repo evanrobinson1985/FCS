@@ -397,8 +397,10 @@
           <div style="color:var(--faint);font-size:11px;margin-bottom:4px">Used by the “Send to file server” buttons below. A map sent from a member's account shows to everyone once a webmaster or admin approves it on Pending Submissions.</div>
           <label class="fld" for="uplName">Name</label>
           <input id="uplName" type="text" maxlength="120" placeholder="e.g. Warren Cave" autocomplete="off"/>
-          <label class="fld" for="uplCave" style="margin-top:6px">Cave ID <span style="color:var(--faint)">(optional, links it to the cave's profile)</span></label>
-          <input id="uplCave" type="text" maxlength="20" placeholder="e.g. FCI004" autocomplete="off"/>
+          <label class="fld" for="uplCave" style="margin-top:6px">Cave <span style="color:var(--faint)">(optional, links it to the cave's profile)</span></label>
+          <input id="uplCave" type="search" list="uplCaveList" maxlength="240" placeholder="Type a cave's ID or name, then pick it" autocomplete="off"/>
+          <datalist id="uplCaveList"></datalist>
+          <div id="uplCaveNote" style="font-size:12px;margin-top:3px;color:var(--faint)"></div>
         </div>
         <div class="g-sec">
           <h3>Export</h3>
@@ -3950,9 +3952,47 @@ function uploadBaseName(){
   const typed=$('uplName').value.trim() || (maps[0] && maps[0].name) || 'georeferenced-map';
   return typed.replace(/\.[a-z0-9]{2,4}$/i,'').replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^[._]+|_+$/g,'').slice(0,100) || 'georeferenced-map';
 }
+// The cave picker: every cave's ID and name, searchable by either. The
+// list comes from the site (just ids, names and counties).
+let caveChoices=null;
+async function loadCaveChoices(){
+  if(caveChoices) return caveChoices;
+  try{
+    const res=await fetch('/api/caves/names');
+    caveChoices=res.ok ? await res.json() : [];
+  }catch(e){ caveChoices=[]; }
+  const dl=$('uplCaveList');
+  dl.textContent='';
+  for(const c of caveChoices){
+    const o=document.createElement('option');
+    o.value=`${c.id} — ${c.name}${c.county?` (${c.county})`:''}`;
+    dl.appendChild(o);
+  }
+  return caveChoices;
+}
+// The ID of the cave picked or typed: "FAL0033 — Goat Sink (Alachua)",
+// or just "FAL0033". '' if none; null if it isn't a cave on the site.
+function pickedCaveId(){
+  const v=$('uplCave').value.trim();
+  if(!v) return '';
+  const id=v.split(/\s+[—-]\s+/)[0].trim().toUpperCase();
+  if(!caveChoices || !caveChoices.length) return id; // list unavailable: the site checks it
+  const hit=caveChoices.find(c=>c.id.toUpperCase()===id);
+  return hit ? hit.id : null;
+}
+$('uplCave').addEventListener('focus', loadCaveChoices);
+$('uplCave').addEventListener('input', ()=>{
+  const id=pickedCaveId(), note=$('uplCaveNote');
+  if(id===null){ note.textContent='Keep typing, then pick a cave from the list.'; note.style.color='var(--faint)'; }
+  else if(id){ const c=caveChoices&&caveChoices.find(x=>x.id===id); note.textContent=c?`✓ ${c.id} — ${c.name}`:''; note.style.color='#2e7d32'; }
+  else note.textContent='';
+});
+
 async function uploadToSite(blob, fileName, holder){
   const bar=FCSUpload.progress(holder, fileName);
-  const caveId=$('uplCave').value.trim();
+  await loadCaveChoices();
+  const caveId=pickedCaveId();
+  if(caveId===null){ bar.fail('Pick the cave from the list (or clear the Cave box).'); return; }
   const file=new File([blob], fileName, {type:blob.type||'application/octet-stream'});
   try{
     let result=await FCSUpload.send(file, { kind:'map', caveId, onProgress:(f,phase)=>bar.update(f,phase) });

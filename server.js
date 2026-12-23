@@ -4689,6 +4689,24 @@ const perAccount = (windowMs, max, message) => rateLimit({
 const databaseDownloadLimiter = perAccount(60 * 60 * 1000, 60, "Too many downloads of the cave database. Please try again in an hour.");
 const exportLimiter = perAccount(24 * 60 * 60 * 1000, 50, "That's the most exports one account can make in a day. Please try again tomorrow.");
 
+// Just each cave's id, name and county - for picking a cave from a list
+// (the Map Georeferencer). No locations, so it isn't a database download.
+app.get("/api/caves/names", authenticateToken, (req, res) => {
+  const user = loadUsers().find((u) => u.username === req.user.username);
+  const allowed = getAllowedStatesForUser(user);
+  const fl = statesConfig.find((st) => st.code === "FL");
+  const out = [];
+  for (const cave of caveDatabase) {
+    if (!cave || !isSafeRecordId(cave.id)) continue;
+    const where = resolveCaveStateAndCounty(cave);
+    if (allowed !== null && !allowed.includes(where.state)) continue;
+    const county = fl && where.state === "FL" ? (fl.counties.find((c) => c.code === where.county) || {}).name : "";
+    out.push({ id: cave.id, name: String(cave.name || "").slice(0, 200), county: county || "" });
+  }
+  out.sort((a, b) => a.id.localeCompare(b.id));
+  res.set("Cache-Control", "no-store").json(out);
+});
+
 app.get("/api/cave-database", authenticateToken, databaseDownloadLimiter, (req, res) => {
   const users = loadUsers();
   const user = users.find((u) => u.username === req.user.username);

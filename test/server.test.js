@@ -2817,6 +2817,15 @@ describe("website management: site status, banner, and maintenance mode", () => 
       assert.match(page.text, /startGeoreference/);
     });
 
+    test("/api/caves/names lists each cave's id, name and county for members, with no locations", async () => {
+      assert.equal((await request(app).get("/api/caves/names")).status, 401);
+      const token = await login("member1", MEMBER_PASSWORD);
+      const res = await request(app).get("/api/caves/names").set("Authorization", `Bearer ${token}`);
+      assert.equal(res.status, 200);
+      assert.ok(res.body.length > 0);
+      assert.deepEqual(Object.keys(res.body[0]).sort(), ["county", "id", "name"]);
+    });
+
     test("/api/session needs a valid login and reports who it is", async () => {
       assert.equal((await request(app).get("/api/session")).status, 401);
       assert.equal((await request(app).get("/api/session").set("Authorization", "Bearer nonsense")).status, 403);
