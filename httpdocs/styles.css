@@ -1552,5 +1552,11 @@ html[data-theme="dark"] .editing-submission-banner { background: #3a2a06; color:
 
 /* Pair Maps with Caves (js/map-pairing.js) */
 .pair-chip { padding: 3px 9px !important; margin: 2px 2px; font-size: 12px !important; background: #e0f2fe !important; color: #075985 !important; border: 1px solid #7dd3fc !important; border-radius: 12px !important; }
-html[data-theme="dark"] #map-pairing-panel { background: #1c2833 !important; border-color: #2c3e50 !important; }
+/* Cave Maps tab: Upload and Pair sections that open and close */
+.cave-maps-fold { margin: 0 0 14px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa; }
+.cave-maps-fold > summary { cursor: pointer; padding: 12px 14px; font-weight: 600; font-size: 1.05em; list-style: revert; }
+.cave-maps-fold[open] > summary { border-bottom: 1px solid #e5e7eb; }
+.cave-maps-fold-body { padding: 12px 14px; }
+html[data-theme="dark"] .cave-maps-fold { background: #1c2833; border-color: #2c3e50; }
+html[data-theme="dark"] .cave-maps-fold[open] > summary { border-bottom-color: #2c3e50; }
 html[data-theme="dark"] .pair-chip { background: #0c4a6e !important; color: #e0f2fe !important; }

@@ -28,7 +28,7 @@
 <!-- External CSS Libraries -->
 <link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
 <link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
- <link rel="stylesheet" href="styles.css?v=24">
+ <link rel="stylesheet" href="styles.css?v=25">
 <!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
@@ -572,28 +572,6 @@
   <h3>Cave Maps Collection</h3>
   <p>Browse and download cave maps from the collection.</p>
 
-  <!-- "Upload Cave Maps": filled in after login for everyone signed in
-       (the server sends it - views/panels/cave-map-upload.html; see loadPanels()) -->
-  <div class="cave-maps-admin" id="cave-map-upload-panel" style="margin-bottom: 20px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa;" data-map-tool="cave-map-upload"></div>
-
-  <!-- Pair maps with caves (js/map-pairing.js) -->
-  <div id="map-pairing-panel" style="margin-bottom: 20px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa;">
-    <h4 style="margin: 0 0 6px;">Pair Maps with Caves</h4>
-    <p style="margin: 0 0 8px; color: #555; font-size: 0.9em;">Match each map file to its cave in the database so it shows on that cave's profile. Paired maps drop off this list. A cave can have several maps (older and newer ones). Pairings from members count once a webmaster or admin approves them.</p>
-    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px;">
-      <input type="search" id="pair-map-search" placeholder="Filter maps by file name…" style="flex: 1 1 200px; padding: 8px;" autocomplete="off">
-      <select id="pair-map" style="flex: 3 1 320px; padding: 8px; max-width: 100%;"><option value="">Loading…</option></select>
-    </div>
-    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-      <input type="text" id="pair-cave" list="pair-cave-list" placeholder="Cave: type its ID or name…" style="flex: 1 1 260px; padding: 8px;" autocomplete="off">
-      <datalist id="pair-cave-list"></datalist>
-      <button type="button" id="pair-btn" style="padding: 8px 16px;">Pair</button>
-    </div>
-    <div id="pair-suggest" style="margin-top: 6px; font-size: 0.9em;"></div>
-    <div id="pair-msg" role="status" style="margin-top: 6px; font-weight: 600;"></div>
-    <div id="pair-count" style="margin-top: 4px; color: #555; font-size: 0.85em;"></div>
-  </div>
-  
   <div class="cave-maps-search-controls" style="margin-bottom: 20px;">
     <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
       <input type="text" id="cave-maps-search" placeholder="Search cave maps..." style="flex: 1; padding: 8px;">
@@ -626,6 +604,35 @@
       <p>Select a cave map from the dropdown above to view and download.</p>
     </div>
   </div>
+
+  <!-- Upload and pairing: below the map viewer, each in a section that
+       opens and closes. "Upload Cave Maps" is filled in after login for
+       everyone signed in (the server sends it -
+       views/panels/cave-map-upload.html; see loadPanels()). -->
+  <details class="cave-maps-fold" id="cave-map-upload-fold" data-map-tool="cave-map-upload">
+    <summary>Upload Cave Maps</summary>
+    <div class="cave-maps-admin cave-maps-fold-body" id="cave-map-upload-panel"></div>
+  </details>
+
+  <!-- Pair maps with caves (js/map-pairing.js) -->
+  <details class="cave-maps-fold" id="map-pairing-fold">
+    <summary>Pair Maps with Caves</summary>
+    <div id="map-pairing-panel" class="cave-maps-fold-body">
+    <p style="margin: 0 0 8px; color: #555; font-size: 0.9em;">Match each map file to its cave in the database so it shows on that cave's profile. Paired maps drop off this list. A cave can have several maps (older and newer ones). Pairings from members count once a webmaster or admin approves them.</p>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px;">
+      <input type="search" id="pair-map-search" placeholder="Filter maps by file name…" style="flex: 1 1 200px; padding: 8px;" autocomplete="off">
+      <select id="pair-map" style="flex: 3 1 320px; padding: 8px; max-width: 100%;"><option value="">Loading…</option></select>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+      <input type="text" id="pair-cave" list="pair-cave-list" placeholder="Cave: type its ID or name…" style="flex: 1 1 260px; padding: 8px;" autocomplete="off">
+      <datalist id="pair-cave-list"></datalist>
+      <button type="button" id="pair-btn" style="padding: 8px 16px;">Pair</button>
+    </div>
+    <div id="pair-suggest" style="margin-top: 6px; font-size: 0.9em;"></div>
+    <div id="pair-msg" role="status" style="margin-top: 6px; font-weight: 600;"></div>
+    <div id="pair-count" style="margin-top: 4px; color: #555; font-size: 0.85em;"></div>
+    </div>
+  </details>
 </div>
 
 <!-- Site Updates Tab Content: timeline of every change to the site,
@@ -1479,7 +1486,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=41"></script>
+<script src="js/tips.js?v=42"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>

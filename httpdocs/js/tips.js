@@ -251,8 +251,8 @@
       text: 'Not sure what a marker colour means? The legend under the map explains each one.' },
     { id: 'map-georef', tab: 'map-tab', requires: ['tool:georeferencer'], target: '[data-map-tool="georeferencer"]', title: 'Map Georeferencer',
       text: 'Have a scanned or PDF cave map? The Map Georeferencer lines it up with the real world, so it can be added as an overlay.' },
-    { id: 'map-upload', tab: 'cave-maps-section', requires: ['tool:cave-map-upload', 'files'], target: '#cave-map-upload-panel', title: 'Uploading cave maps',
-      text: 'Upload cave maps here: pick many files at once, or one .zip full of them. Scanned maps (PDF, GIF and other pictures) go on this Cave Maps page; GeoTIFFs and shapefiles go on the Interactive Map. A zip is unpacked for you and each file sorted the same way. Add a cave ID to link the files to that cave\'s profile. Every file is virus-scanned, and maps from members show to other members once a webmaster or admin approves them.' },
+    { id: 'map-upload', tab: 'cave-maps-section', requires: ['tool:cave-map-upload', 'files'], target: '#cave-map-upload-fold > summary', title: 'Uploading cave maps',
+      text: 'Open Upload Cave Maps (below the map viewer) to upload: pick many files at once, or one .zip full of them. Scanned maps (PDF, GIF and other pictures) go on this Cave Maps page; GeoTIFFs and shapefiles go on the Interactive Map. A zip is unpacked for you and each file sorted the same way. Add a cave ID to link the files to that cave\'s profile. Every file is virus-scanned, and maps from members show to other members once a webmaster or admin approves them.' },
     { id: 'map-review', tab: 'pending-submissions', staff: true, needsTarget: true, target: '#map-reviews-heading', title: 'Cave maps to approve',
       text: 'Cave maps members upload wait here. Download one to check it, then Approve (it\'s linked to the cave they named and everyone can see it) or Reject (its files are deleted).' },
 
