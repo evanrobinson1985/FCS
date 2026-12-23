@@ -7820,7 +7820,26 @@ const normCaveName = (s) => String(s || "").toLowerCase().replace(/&/g, " and ")
   .replace(/[^a-z0-9]+/g, " ").replace(/^the /, "").trim();
 const GENERIC_CAVE_WORDS = /\b(cave|caves|cavern|caverns|sink|sinks|sinkhole|spring|springs|hole|pit|the|no)\b/g;
 const looseCaveName = (s) => normCaveName(s).replace(GENERIC_CAVE_WORDS, " ").replace(/\s+/g, " ").trim();
-const normCounty = (s) => String(s || "").toLowerCase().replace(/\bcounty\b/g, "").replace(/[^a-z]+/g, "");
+const COUNTY_TYPOS = { sumpter: "sumter", suywannee: "suwannee", layfayette: "lafayette", miamidade: "dade" };
+const normCounty = (s) => {
+  const k = String(s || "").toLowerCase().replace(/\bcounty\b/g, "").replace(/[^a-z]+/g, "");
+  return COUNTY_TYPOS[k] || k;
+};
+// The report's county, as written: "Levy -ACSA" (a survey area after the
+// dash), "Leon/Wakulla -WKP" or "Alachua/Columbia" (on a line), "Pasco???"
+function reportCounties(s) {
+  const plain = String(s || "").replace(/\s+-\s*[A-Z]{2,6}\b.*$/, "").replace(/-\s*[A-Z]{3,6}$/, "").replace(/\?/g, "");
+  return plain.split(/[\/,&]|-(?=\s*[A-Z][a-z])/).map(normCounty).filter(Boolean);
+}
+// A cave's county name, whether the record holds the two-letter code
+// ("AL") or the name ("Alachua"); older records only have it in the id
+function caveCountyLabel(cave) {
+  const code = resolveCaveStateAndCounty(cave).county;
+  const fl = statesConfig.find((st) => st.code === "FL");
+  const hit = fl && code ? fl.counties.find((c) => c.code === code) : null;
+  return hit ? hit.name : String(cave.county || "");
+}
+const caveCountyName = (cave) => normCounty(caveCountyLabel(cave));
 // A narrative's words, for spotting the same one twice: no tags, no
 // "Source:" line, no case, spacing or punctuation
 function narrativeWords(html) {
@@ -7896,12 +7915,12 @@ function caveNameMatcher() {
   const caves = caveDatabase.filter((c) => c && isSafeRecordId(c.id) && c.name);
   const names = (c) => [c.name, ...(Array.isArray(c.alsoKnownAs) ? c.alsoKnownAs : [])].filter((x) => typeof x === "string");
   return (entry) => {
-    const county = normCounty(entry.county);
+    const counties = new Set(reportCounties(entry.county));
     const tried = [entry.name, ...(Array.isArray(entry.aka) ? entry.aka : [])].filter((x) => typeof x === "string" && x.trim()).slice(0, 20);
     for (const norm of [normCaveName, looseCaveName]) {
       for (const want of tried.map(norm).filter(Boolean)) {
         const hits = caves.filter((c) => names(c).some((n) => norm(n) === want));
-        const here = hits.filter((c) => normCounty(c.county) === county);
+        const here = hits.filter((c) => counties.has(caveCountyName(c)));
         if (here.length) return { caves: here, sameCounty: true };
         if (hits.length && norm === normCaveName) return { caves: hits, sameCounty: false };
       }
@@ -7964,7 +7983,7 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
       result.choose.push({
         ref, preview: text.slice(0, 120),
         reason: otherCounty ? `No cave of this name in ${String(entry.county || "its").slice(0, 60)} County; ${candidates.length === 1 ? "one is" : "these are"} in another county` : byName ? "More than one cave has this name" : "This number has more than one record",
-        candidates: candidates.slice(0, 20).map((c) => ({ id: c.id, name: c.name || "", county: c.county || "" })),
+        candidates: candidates.slice(0, 20).map((c) => ({ id: c.id, name: c.name || "", county: caveCountyLabel(c) ? `${caveCountyLabel(c)} County` : "" })),
       });
       continue;
     }

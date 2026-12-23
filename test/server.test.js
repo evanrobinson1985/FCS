@@ -2119,6 +2119,9 @@ describe("narrative import", () => {
       { id: "ZRA0003", name: "Twin Cave", county: "Alachua" },
       { id: "ZRA0004", name: "Twin Cave", county: "Alachua" },
       { id: "ZRM0001", name: "Lonely Cave", county: "Marion" },
+      // the site keeps a county as its two-letter code
+      { id: "FAL9901", name: "Coded County Cave", county: "AL", state: "FL" },
+      { id: "FWU9901", name: "Two County Sink", county: "WU", state: "FL" },
     ];
     caves.push(...mine);
     const dir = process.env.NARRATIVE_DIR;
@@ -2136,11 +2139,13 @@ describe("narrative import", () => {
         { ref: "File 0006: Lonely Cave", name: "Lonely Cave", county: "Alachua", aka: [], text: "Only in another county." },
         { ref: "File 0007: Nowhere Cave", name: "Nowhere Cave", county: "Alachua", aka: [], text: "No such cave." },
         { ref: "File 0008: Barbies Cave", name: "Barbies Cave", county: "Alachua", aka: [], text: "A different narrative for the same cave is still added." },
+        { ref: "File 0009: Coded County Cave", name: "Coded County Cave", county: "Alachua -ACSA", aka: [], text: "Matched through the county code." },
+        { ref: "File 0010: Two County Sink", name: "Two County Sink", county: "Leon/Wakulla -WKP", aka: [], text: "On the county line." },
       ];
       const source = "Caves Report 2004";
       const pv = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source, preview: true })).body;
       assert.deepEqual(pv.already.map((x) => x.id), ["ZRA0001"], "the same words are already on the site");
-      assert.deepEqual(pv.matched.map((x) => x.id).sort(), ["ZRA0001", "ZRA0002", "ZRA0002"]);
+      assert.deepEqual(pv.matched.map((x) => x.id).sort(), ["FAL9901", "FWU9901", "ZRA0001", "ZRA0002", "ZRA0002"]);
       const twin = pv.choose.find((x) => /Twin/.test(x.ref));
       assert.deepEqual(twin.candidates.map((c) => c.id), ["ZRA0003", "ZRA0004"]);
       const lonely = pv.choose.find((x) => /Lonely/.test(x.ref));
@@ -2148,16 +2153,16 @@ describe("narrative import", () => {
       assert.deepEqual(pv.unmatched.map((x) => x.ref), ["File 0007: Nowhere Cave"]);
 
       const run = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source })).body;
-      assert.equal(run.matched.length, 3);
+      assert.equal(run.matched.length, 5);
       const barbie = JSON.parse(fs.readFileSync(path.join(dir, "ZRA0001.json"), "utf8"));
       assert.equal(barbie.length, 2, "the hand-added one plus the different one; the duplicate isn't added");
       // again: nothing new
       const again = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source })).body;
       assert.equal(again.matched.length, 0);
-      assert.equal(again.already.length, 4);
+      assert.equal(again.already.length, 6);
     } finally {
       for (const c of mine) { const i = caves.indexOf(c); if (i !== -1) caves.splice(i, 1); }
-      for (const id of ["ZRA0001", "ZRA0002"]) fs.rmSync(path.join(dir, `${id}.json`), { force: true });
+      for (const id of ["ZRA0001", "ZRA0002", "FAL9901", "FWU9901"]) fs.rmSync(path.join(dir, `${id}.json`), { force: true });
     }
   });
 

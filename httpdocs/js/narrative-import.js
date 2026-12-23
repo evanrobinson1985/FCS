@@ -123,14 +123,38 @@
       const d = list(title, r.choose, () => '', true);
       const ul = d.querySelector('ul');
       ul.textContent = '';
+      // Every pick starts on "Skip this one"; "Apply all matches" sets each
+      // entry that has a single matching cave to it in one go
+      if (r.preview) {
+        const single = r.choose.filter((x) => x.candidates.length === 1).length;
+        const bar = el('div', null, 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0;');
+        const applyAll = el('button', `Apply all matches (${single})`);
+        applyAll.type = 'button';
+        applyAll.className = 'btn-success';
+        applyAll.title = 'Set every entry that has one matching cave to that cave. These are caves of the same name in another county: a common name (Alligator Hole, Bat Cave) can be a different cave, so look down the list before importing.';
+        const skipAll = el('button', 'Skip all');
+        skipAll.type = 'button';
+        const note = el('span', '', 'font-size:0.9em;color:#555;');
+        applyAll.onclick = () => {
+          d.querySelectorAll('.narrative-import-choice').forEach((sel) => { if (sel.dataset.single === '1') sel.value = sel.dataset.match; });
+          const many = r.choose.length - single;
+          note.textContent = many ? `${many} with more than one matching cave are still on Skip: pick those yourself.` : '';
+          updateGo();
+        };
+        skipAll.onclick = () => { d.querySelectorAll('.narrative-import-choice').forEach((sel) => { sel.value = ''; }); note.textContent = ''; updateGo(); };
+        bar.append(applyAll, skipAll, note);
+        d.insertBefore(bar, ul);
+      }
       r.choose.forEach((x) => {
         const li = el('li', `${x.ref}${x.reason ? ` (${x.reason})` : ''}: ${x.preview}… → `);
         const sel = document.createElement('select');
         sel.className = 'narrative-import-choice';
         sel.dataset.ref = x.ref;
-        if (/another county/.test(x.reason || '')) sel.appendChild(new Option('Skip this one', ''));
-        x.candidates.forEach((c) => sel.appendChild(new Option(`${c.id}${c.name ? ' (' + c.name + ')' : ''}${c.county ? ', ' + c.county + ' County' : ''}`, c.id)));
-        if (!/another county/.test(x.reason || '')) sel.appendChild(new Option('Skip this one', ''));
+        sel.appendChild(new Option('Skip this one', ''));
+        x.candidates.forEach((c) => sel.appendChild(new Option(`${c.id}${c.name ? ' (' + c.name + ')' : ''}${c.county ? ', ' + c.county : ''}`, c.id)));
+        sel.value = '';
+        if (x.candidates.length === 1) { sel.dataset.single = '1'; sel.dataset.match = x.candidates[0].id; }
+        sel.addEventListener('change', updateGo);
         li.appendChild(sel);
         ul.appendChild(li);
       });
@@ -138,8 +162,20 @@
     }
     if (r.unmatched.length) out.appendChild(list('No matching cave on the site, skipped', r.unmatched, (x) => `${x.ref}${x.county ? ` (${x.county} County)` : ''}: ${x.preview}…`, true));
     if (r.empty.length) out.appendChild(list('Empty entries, skipped', r.empty, (x) => x, false));
+    lastResult = r;
+    updateGo();
+  }
+
+  // The Import button counts the narratives that will really be added: the
+  // matched ones plus each pick that isn't on Skip
+  let lastResult = null;
+  function updateGo() {
+    const r = lastResult;
     const go = document.getElementById('narrative-import-go');
-    const n = r.matched.length + r.choose.length;
+    if (!r || !go) return;
+    const filled = r.filled || [];
+    const picked = [...document.querySelectorAll('.narrative-import-choice')].filter((sel) => sel.value).length;
+    const n = r.matched.length + picked;
     go.hidden = !(r.preview && (n || filled.length));
     go.textContent = n ? `Import ${n} narrative(s)${filled.length ? ' and fill survey fields' : ''}` : 'Fill survey fields';
   }
