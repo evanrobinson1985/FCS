@@ -532,6 +532,16 @@
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       panel.querySelectorAll('.cp-nav a').forEach((x) => x.classList.toggle('on', x === a));
     }));
+    // Photos: a photo in a narrative's text needs the login added to its
+    // address, and one that won't load (deleted or missing) is taken away
+    // instead of showing as a broken image
+    // (this runs in the same step as the page was drawn, before any image
+    // has had a chance to fail, so no failure is missed)
+    panel.querySelectorAll('[data-cp-narr] img, .cp-photos img').forEach((im) => {
+      im.addEventListener('error', () => { (im.closest('.cp-photos a') || im).remove(); }, { once: true });
+      const src = im.getAttribute('src') || '';
+      if (src.includes('/cave-pictures/') && !/[?&]token=/.test(src)) im.setAttribute('src', auth(src));
+    });
     // only show "Read more" where the text is actually cut off
     panel.querySelectorAll('[data-cp-narr]').forEach((box) => {
       const btn = panel.querySelector(`[data-cp="expand"][data-i="${box.dataset.cpNarr}"]`);

@@ -826,6 +826,33 @@ describe("webmasters rename photos", () => {
   });
 });
 
+describe("deleted and missing photos don't show on the cave profile", () => {
+  test("a photo whose file is gone, or that was deleted, is left out of the text and the photo strip", async () => {
+    const r = await directUpload(wm, { kind: "photo", name: "keep.png", type: "image/png", body: PNG });
+    const keep = path.basename(r.finish.body.imageUrl);
+    const r2 = await directUpload(wm, { kind: "photo", name: "gone.png", type: "image/png", body: PNG });
+    const gone = path.basename(r2.finish.body.imageUrl);
+    fs.mkdirSync(process.env.NARRATIVE_DIR, { recursive: true });
+    const nf = path.join(process.env.NARRATIVE_DIR, "FAL001.json");
+    const before = fs.existsSync(nf) ? fs.readFileSync(nf, "utf8") : null;
+    fs.writeFileSync(nf, JSON.stringify([{ user: "caver1", timestamp: "t1",
+      html: `<p>Hi</p><img src="/cave-pictures/${keep}"><img src="/cave-pictures/lost_long_ago.png"><img src="/cave-pictures/${gone}">`,
+      images: [{ url: `/cave-pictures/${keep}` }, { url: "/cave-pictures/lost_long_ago.png" }, { url: `/cave-pictures/${gone}` }] }]));
+    // deleting one takes it out of the text too
+    const del = await request(app).delete("/delete-narrative-image").set(wm).send({ caveId: "FAL001", narrativeTimestamp: "t1", narrativeUser: "caver1", imageIndex: 2, imageUrl: `/cave-pictures/${gone}` });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    const saved = JSON.parse(fs.readFileSync(nf, "utf8"))[0];
+    assert.ok(!saved.html.includes(gone), "gone from the text");
+    assert.ok(saved.html.includes(keep), "the other photos stay");
+    const prof = (await request(app).get("/api/caves/FAL001/profile").set(member)).body;
+    const n = prof.narratives[0];
+    assert.deepEqual(n.images.map((im) => im.url), [`/cave-pictures/${keep}`], "only the photo that exists");
+    assert.ok(!/<img/i.test(n.html), "no photos left in the text: one is missing, the other is in the strip");
+    assert.match(n.html, /Hi/);
+    if (before === null) fs.unlinkSync(nf); else fs.writeFileSync(nf, before);
+  });
+});
+
 describe("videos are never uploaded", () => {
   const MP4 = Buffer.concat([Buffer.from("00000020667479706d703432", "hex"), Buffer.alloc(64, 1)]);
   test("a video by name or type is refused before anything is sent, with the YouTube message", async () => {

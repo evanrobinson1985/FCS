@@ -9025,8 +9025,16 @@ app.delete("/delete-narrative-image", authenticateToken, requireNotReadOnly, exp
         // Continue with removing from narrative even if file deletion fails
       }
 
-      // Remove the image from the narrative's images array
+      // Remove the image from the narrative's images array, and from its
+      // text, where the editor also puts a copy
       narrative.images.splice(imageIndex, 1);
+      if (typeof narrative.html === "string") {
+        const name = path.basename(String(imageUrl).split("/cave-pictures/").pop().split(/[?#]/)[0]);
+        if (name && !narrative.images.some((im) => im && typeof im.url === "string" && im.url.includes(`/cave-pictures/${name}`))) {
+          const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          narrative.html = narrative.html.replace(new RegExp(`<img\\b[^>]*/cave-pictures/${esc}(?![A-Za-z0-9._-])[^>]*>`, "gi"), "");
+        }
+      }
 
       // Update the last modified timestamp
       narrative.lastModified = new Date().toISOString();
@@ -9179,16 +9187,28 @@ app.get("/api/caves/:id/profile", authenticateToken, async (req, res) => {
   if (!cave) return res.status(404).json({ error: `No cave with ID ${id}.` });
   const manager = req.user.role === "admin" || req.user.role === "webmaster";
 
+  // Photos whose file is gone (deleted, or lost) aren't shown at all. If
+  // the photo store can't be read just now, everything listed is shown.
+  let storedPhotos = null;
+  try { storedPhotos = new Set((await fileStore.list("pictures")).map((f) => f.name)); } catch { storedPhotos = null; }
+  const photoExists = (name) => !!name && (!storedPhotos || storedPhotos.has(name));
   const narratives = readNarrativeFile(path.join(NARRATIVE_DIR, `${id}.json`))
     .filter((n) => n && !n.isDeleted)
-    .map((n) => ({
-      user: n.user || "",
-      timestamp: n.timestamp || null,
-      lastModified: n.lastModified || null,
-      html: typeof n.html === "string" ? sanitizeHtml(n.html, NARRATIVE_SANITIZE_OPTIONS) : "",
-      images: Array.isArray(n.images) ? n.images.filter((im) => im && typeof im.url === "string" && narrativeImageFilename(im.url))
-        .map((im) => ({ url: `/cave-pictures/${narrativeImageFilename(im.url)}`, caption: String(im.caption || im.alt || "").slice(0, 300) })) : [],
-    }))
+    .map((n) => {
+      const images = Array.isArray(n.images) ? n.images.filter((im) => im && typeof im.url === "string" && photoExists(narrativeImageFilename(im.url)))
+        .map((im) => ({ url: `/cave-pictures/${narrativeImageFilename(im.url)}`, caption: String(im.caption || im.alt || "").slice(0, 300) })) : [];
+      const shown = new Set(images.map((im) => im.url));
+      // a photo in the text is dropped when its file is gone or it's
+      // already in the photo strip below the text
+      const html = (typeof n.html === "string" ? sanitizeHtml(n.html, NARRATIVE_SANITIZE_OPTIONS) : "")
+        .replace(/<img\b[^>]*>/gi, (tag) => {
+          const m = tag.match(/src="([^"]*)"/i);
+          if (!m || !m[1].includes("/cave-pictures/")) return tag;
+          const name = narrativeImageFilename(m[1].replace(/&amp;/g, "&"));
+          return !photoExists(name) || shown.has(`/cave-pictures/${name}`) ? "" : tag;
+        });
+      return { user: n.user || "", timestamp: n.timestamp || null, lastModified: n.lastModified || null, html, images };
+    })
     .sort((a, b) => String(b.lastModified || b.timestamp || "").localeCompare(String(a.lastModified || a.timestamp || "")));
 
   let submissions = null;
