@@ -11,7 +11,60 @@
   const START = /^\s*([A-Za-z]{2,4})[ \t]*-?[ \t]*(\d{1,6})[ \t]*[-–—:][ \t]*/;
   let pending = null; // { entries, source } of the last preview
 
+  // The survey's cave report ("Caves Rept"): one record per cave, each
+  // starting "File:<tab>0001", with Name, County, Alt. Names, Brief,
+  // Notes and References. Its file numbers aren't the site's cave ids, so
+  // these are matched by name and county instead. Only the written parts
+  // (Brief, Notes, References) become the narrative: the location fields
+  // (coordinates, range-township-section, point location) are left out.
+  const RECORD = /^File:[ \t]*(\S*)/;
+  function parseRecords(text) {
+    const entries = [];
+    let cur = null, section = null;
+    const field = (line, label) => {
+      const m = new RegExp(`^${label}[ \\t]*:?[ \\t]*(.*)$`).exec(line);
+      return m ? m[1].trim() : null;
+    };
+    const finish = () => {
+      if (!cur) return;
+      const parts = [];
+      if (cur.brief && !/^no description\.?$/i.test(cur.brief)) parts.push(`Brief: ${cur.brief}`);
+      if (cur.notes.length) parts.push(...cur.notes);
+      if (cur.refs.length) parts.push('References:', ...cur.refs);
+      if (cur.name) entries.push({ ref: `File ${cur.file || '?'}: ${cur.name}`, name: cur.name, county: cur.county, aka: cur.aka, survey: cur.survey, text: parts.join('\n') });
+      cur = null;
+    };
+    for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+      const line = raw.replace(/\s+$/, '');
+      const rec = RECORD.exec(line);
+      if (rec) { finish(); cur = { file: rec[1], name: '', county: '', aka: [], brief: '', notes: [], refs: [], survey: {} }; section = null; continue; }
+      if (!cur) continue;
+      if (section === null) {
+        let v;
+        if ((v = field(line, 'Name')) !== null && !cur.name) cur.name = v;
+        else if ((v = field(line, 'County')) !== null && !cur.county) cur.county = v;
+        else if ((v = field(line, 'Brief')) !== null && !cur.brief) cur.brief = v;
+        else if ((v = field(line, 'Alt\\. Names')) !== null) cur.aka = v.split(/[;,]/).map((x) => x.replace(/["\[\]]/g, '').trim()).filter((x) => x.length > 2);
+        else if (/^Notes:\s*$/.test(line)) section = 'notes';
+        else {
+          // survey fields, filled into the cave's record where it has none
+          for (const [label, key] of [['Field Indic', 'fieldIndic'], ['Host Rock', 'hostRock'], ['Owner', 'owner'], ['Length', 'length'], ['Relief', 'relief'], ['Elevation', 'elevation']]) {
+            if ((v = field(line, label)) !== null && cur.survey[key] === undefined) { if (v) cur.survey[key] = v.slice(0, 200); break; }
+          }
+        }
+        continue;
+      }
+      if (/^References:\s*$/.test(line)) { section = 'refs'; continue; }
+      if (!line.trim()) continue;
+      (section === 'notes' ? cur.notes : cur.refs).push(line.trim());
+    }
+    finish();
+    return entries;
+  }
+  const isRecordFile = (text) => (text.match(/^File:[ \t]*\S+/gm) || []).length >= 3;
+
   function parse(text) {
+    if (isRecordFile(text)) return parseRecords(text);
     const entries = [];
     let cur = null;
     for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
@@ -57,33 +110,38 @@
     const head = r.preview
       ? `Preview: ${r.matched.length + r.choose.length} narrative(s) can be added${r.choose.length ? ` (${r.choose.length} need you to pick the cave below)` : ''}. Nothing has been saved yet.`
       : `Done: ${r.matched.length} narrative(s) added.`;
-    out.appendChild(el('p', head, 'font-weight:600;margin:6px 0;'));
+    const filled = r.filled || [];
+    const fillNote = filled.length ? ` ${r.preview ? 'Survey fields will be filled in for' : 'Survey fields filled in for'} ${filled.length} cave(s), only where they were empty.` : '';
+    out.appendChild(el('p', head + fillNote, 'font-weight:600;margin:6px 0;'));
     const name = (x) => `${x.ref} → ${x.id}${x.name ? ' (' + x.name + ')' : ''}`;
     if (r.matched.length) out.appendChild(list(r.preview ? 'Will be added' : 'Added', r.matched, name, false));
-    if (r.already.length) out.appendChild(list('Already imported, skipped', r.already, name, false));
+    if (filled.length) out.appendChild(list(r.preview ? 'Survey fields to fill in (only empty ones)' : 'Survey fields filled in', filled,
+      (x) => `${x.ref} → ${x.id}: ${Object.entries(x.fields).map(([k, v]) => `${k} ${v}`).join(', ')}`, false));
+    if (r.already.length) out.appendChild(list('Already on the site (the cave has this narrative), skipped', r.already, name, false));
     if (r.choose.length) {
-      const title = r.preview ? 'Pick which cave (this number has more than one record)' : 'Not imported: no cave picked';
+      const title = r.preview ? 'Pick which cave' : 'Not imported: no cave picked';
       const d = list(title, r.choose, () => '', true);
       const ul = d.querySelector('ul');
       ul.textContent = '';
       r.choose.forEach((x) => {
-        const li = el('li', `${x.ref}: ${x.preview}… → `);
+        const li = el('li', `${x.ref}${x.reason ? ` (${x.reason})` : ''}: ${x.preview}… → `);
         const sel = document.createElement('select');
         sel.className = 'narrative-import-choice';
         sel.dataset.ref = x.ref;
-        x.candidates.forEach((c) => sel.appendChild(new Option(`${c.id}${c.name ? ' (' + c.name + ')' : ''}`, c.id)));
-        sel.appendChild(new Option('Skip this one', ''));
+        if (/another county/.test(x.reason || '')) sel.appendChild(new Option('Skip this one', ''));
+        x.candidates.forEach((c) => sel.appendChild(new Option(`${c.id}${c.name ? ' (' + c.name + ')' : ''}${c.county ? ', ' + c.county + ' County' : ''}`, c.id)));
+        if (!/another county/.test(x.reason || '')) sel.appendChild(new Option('Skip this one', ''));
         li.appendChild(sel);
         ul.appendChild(li);
       });
       out.appendChild(d);
     }
-    if (r.unmatched.length) out.appendChild(list('No cave on the site with this number, skipped', r.unmatched, (x) => `${x.ref}: ${x.preview}…`, true));
+    if (r.unmatched.length) out.appendChild(list('No matching cave on the site, skipped', r.unmatched, (x) => `${x.ref}${x.county ? ` (${x.county} County)` : ''}: ${x.preview}…`, true));
     if (r.empty.length) out.appendChild(list('Empty entries, skipped', r.empty, (x) => x, false));
     const go = document.getElementById('narrative-import-go');
     const n = r.matched.length + r.choose.length;
-    go.hidden = !(r.preview && n);
-    go.textContent = `Import ${n} narrative(s)`;
+    go.hidden = !(r.preview && (n || filled.length));
+    go.textContent = n ? `Import ${n} narrative(s)${filled.length ? ' and fill survey fields' : ''}` : 'Fill survey fields';
   }
 
   async function send(preview) {
@@ -109,7 +167,7 @@
       return;
     }
     const entries = parse(await readText(file));
-    if (!entries.length) { out.textContent = 'No entries found. Each cave\'s entry should start with its number, like "FJK 224 - ...".'; return; }
+    if (!entries.length) { out.textContent = 'No entries found. Each cave\'s entry should start with its number, like "FJK 224 - ...", or be a cave report record starting "File:".'; return; }
     pending = { entries, source };
     out.textContent = `Found ${entries.length} entries. Checking them against the caves on the site…`;
     try { show(await send(true)); } catch (e) { out.textContent = e.message; }

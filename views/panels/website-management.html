@@ -342,7 +342,12 @@
 
     <div class="control-section">
       <h4>Import Narratives</h4>
-      <p style="margin-bottom: 10px;">Adds narratives from an older file (such as the survey's Word "Narrative File") to each cave's Narratives section. Save the file as plain text first (in Word: File &gt; Save As &gt; "Plain Text (*.txt)"). Each cave's entry must start with its number, like <code>FJK 224 - ...</code>; lines that don't continue the entry above. "Check File" shows which caves each entry matches before anything is saved, and importing the same file again won't add anything twice.</p>
+      <p style="margin-bottom: 10px;">Adds narratives from an older file (such as the survey's Word "Narrative File") to each cave's Narratives section. Save the file as plain text first (in Word: File &gt; Save As &gt; "Plain Text (*.txt)"). Two kinds of file work:</p>
+      <ul style="margin: 0 0 10px 18px;">
+        <li><strong>A narrative file</strong>, where each cave's entry starts with its number, like <code>FJK 224 - ...</code> (lines that don't continue the entry above).</li>
+        <li><strong>The cave report</strong> ("Caves Rept"), with a record per cave starting <code>File:</code>. Its file numbers aren't the site's cave numbers, so each record is matched by its cave's <strong>name and county</strong> (and its other names). Only the Brief, Notes and References are added to the narrative. Its survey fields (field indication, host rock, owner, length, relief, elevation) fill the cave's Edit Cave Data fields <strong>only where they're empty</strong>; nothing already entered is changed. Coordinates aren't taken from it.</li>
+      </ul>
+      <p style="margin-bottom: 10px;">"Check File" shows which cave each entry matches before anything is saved. A narrative a cave already has (the same words, whoever added it) is skipped, so importing again adds nothing twice; a different narrative for the same cave is still added. Change the "source" box to name the file you're importing.</p>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
         <input type="file" id="narrative-import-file" accept=".txt,text/plain">
         <input type="text" id="narrative-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" value="Florida Cave Survey Narrative File (compiled 2004, last updated 2022)" title="Shown under each imported narrative">

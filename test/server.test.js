@@ -2111,6 +2111,114 @@ describe("narrative import", () => {
     }
   });
 
+  test("cave report records are matched by name and county, and a narrative a cave already has is skipped", async () => {
+    const caves = app.caveDatabaseForTests();
+    const mine = [
+      { id: "ZRA0001", name: "Barbie's Cave", county: "Alachua" },
+      { id: "ZRA0002", name: "Turtle Sink", county: "Alachua", alsoKnownAs: ["Newberry Turtle"] },
+      { id: "ZRA0003", name: "Twin Cave", county: "Alachua" },
+      { id: "ZRA0004", name: "Twin Cave", county: "Alachua" },
+      { id: "ZRM0001", name: "Lonely Cave", county: "Marion" },
+    ];
+    caves.push(...mine);
+    const dir = process.env.NARRATIVE_DIR;
+    try {
+      const token = await login("webmaster1", WEBMASTER_PASSWORD);
+      const auth = { Authorization: `Bearer ${token}` };
+      const long = "One-room cave with a deep lake that was checked by divers in the late 1950s and has no leads at all.";
+      // someone already added the same words by hand to Barbie's Cave
+      fs.writeFileSync(path.join(dir, "ZRA0001.json"), JSON.stringify([{ id: "ZRA0001", user: "member1", html: `<p>${long}</p>`, timestamp: "2020-01-01" }]));
+      const entries = [
+        { ref: "File 0002: Barbies Cave", name: "Barbies Cave", county: "Alachua", aka: [], text: long },
+        { ref: "File 0003: Newberry Turtle", name: "Newberry Turtle", county: "Alachua", aka: [], text: "Found by its other name." },
+        { ref: "File 0004: Turtle", name: "Turtle", county: "Alachua", aka: [], text: "Turtle without the word sink." },
+        { ref: "File 0005: Twin Cave", name: "Twin Cave", county: "Alachua", aka: [], text: "Two caves share the name." },
+        { ref: "File 0006: Lonely Cave", name: "Lonely Cave", county: "Alachua", aka: [], text: "Only in another county." },
+        { ref: "File 0007: Nowhere Cave", name: "Nowhere Cave", county: "Alachua", aka: [], text: "No such cave." },
+        { ref: "File 0008: Barbies Cave", name: "Barbies Cave", county: "Alachua", aka: [], text: "A different narrative for the same cave is still added." },
+      ];
+      const source = "Caves Report 2004";
+      const pv = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source, preview: true })).body;
+      assert.deepEqual(pv.already.map((x) => x.id), ["ZRA0001"], "the same words are already on the site");
+      assert.deepEqual(pv.matched.map((x) => x.id).sort(), ["ZRA0001", "ZRA0002", "ZRA0002"]);
+      const twin = pv.choose.find((x) => /Twin/.test(x.ref));
+      assert.deepEqual(twin.candidates.map((c) => c.id), ["ZRA0003", "ZRA0004"]);
+      const lonely = pv.choose.find((x) => /Lonely/.test(x.ref));
+      assert.match(lonely.reason, /another county/);
+      assert.deepEqual(pv.unmatched.map((x) => x.ref), ["File 0007: Nowhere Cave"]);
+
+      const run = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source })).body;
+      assert.equal(run.matched.length, 3);
+      const barbie = JSON.parse(fs.readFileSync(path.join(dir, "ZRA0001.json"), "utf8"));
+      assert.equal(barbie.length, 2, "the hand-added one plus the different one; the duplicate isn't added");
+      // again: nothing new
+      const again = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source })).body;
+      assert.equal(again.matched.length, 0);
+      assert.equal(again.already.length, 4);
+    } finally {
+      for (const c of mine) { const i = caves.indexOf(c); if (i !== -1) caves.splice(i, 1); }
+      for (const id of ["ZRA0001", "ZRA0002"]) fs.rmSync(path.join(dir, `${id}.json`), { force: true });
+    }
+  });
+
+  test("a report record fills the cave's empty survey fields, never one that has a value", async () => {
+    const dbFile = path.join(process.env.DATA_DIR, "cave-database.json");
+    const original = fs.readFileSync(dbFile, "utf8");
+    try {
+      const caves = JSON.parse(original);
+      caves.push(
+        { id: "ZRS0001", name: "Survey Fill Cave", county: "Columbia", fieldIndication: "B", entrances: [{ name: "Main Entrance", elevation: "" }] },
+        { id: "ZRS0002", name: "Other Fill Cave", county: "Columbia", geology: "", overallLength: "" },
+      );
+      fs.writeFileSync(dbFile, JSON.stringify(caves));
+      app.reloadCaveDatabaseForTests();
+      const auth = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+      const entries = [
+        { ref: "File 0101: Survey Fill Cave", name: "Survey Fill Cave", county: "Columbia", aka: [], text: "Notes for the survey fill cave.",
+          survey: { fieldIndic: "spring", hostRock: "Ocala ls.", owner: "P", length: "1,200-", relief: "20/-45", elevation: "58~" } },
+        { ref: "File 0102: Other Fill Cave", name: "Other Fill Cave", county: "Columbia", aka: [], text: "",
+          survey: { fieldIndic: "pit", hostRock: "Marianna ls.?", owner: "R", length: "na", relief: "35", elevation: "" } },
+      ];
+      const pv = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source: "Caves Report", preview: true })).body;
+      const f1 = pv.filled.find((x) => x.id === "ZRS0001").fields;
+      assert.deepEqual(f1, { "Geological Formation": "OC", Owner: "Private", "Overall Length (ft)": "1200", "Entrance Elevation (ft)": "58" }, "field indication kept (B); relief 20/-45 isn't a plain number");
+      assert.deepEqual(pv.filled.find((x) => x.id === "ZRS0002").fields, { "Vertical Extent (ft)": "35" }, "unclear values are skipped");
+      assert.equal(JSON.parse(fs.readFileSync(dbFile, "utf8")).find((c) => c.id === "ZRS0001").geology, undefined, "a preview saves nothing");
+
+      const run = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source: "Caves Report" })).body;
+      assert.equal(run.filled.length, 2);
+      const saved = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+      const c1 = saved.find((c) => c.id === "ZRS0001");
+      assert.equal(c1.fieldIndication, "B");
+      assert.equal(c1.geology, "OC");
+      assert.equal(c1.entrances[0].elevation, "58");
+      const c2 = saved.find((c) => c.id === "ZRS0002");
+      assert.equal(c2.vertical, "35");
+      assert.equal(c2.verticalExtent, "35");
+      assert.equal(c2.geology, "");
+      // again: everything's filled already
+      const again = (await request(app).post("/api/narratives/import").set(auth).send({ entries, source: "Caves Report" })).body;
+      assert.equal(again.filled.length, 0);
+    } finally {
+      fs.writeFileSync(dbFile, original);
+      app.reloadCaveDatabaseForTests();
+      fs.rmSync(path.join(process.env.NARRATIVE_DIR, "ZRS0001.json"), { force: true });
+    }
+  });
+
+  test("the browser reads a cave report record without its location fields", () => {
+    global.window = {}; global.document = {};
+    // eslint-disable-next-line no-eval
+    eval(fs.readFileSync(path.join(__dirname, "..", "httpdocs", "js", "narrative-import.js"), "utf8"));
+    const rec = (n, name) => `File:\t000${n}\nName:\t${name}\nCounty:\tAlachua\t\nBrief:\tA brief.\nKeywords:\tsink\nAlt. Names:\t"Other Name"; Second\n\n7.5' Quad \tNewberry\nLatitude:\t293930\nLongitude:\t0823650\nR - T - S:\t17E 09S 33\nPoint Loc.\t3700N 1000W\n\nNotes:\n\n(1964) A note.\n\nReferences:\n\nA reference.\n`;
+    const e = window.FCSNarrativeImport.parse(rec(1, "Alpha Cave") + rec(2, "Beta Sink") + rec(3, "Gamma Hole"));
+    delete global.window; delete global.document;
+    assert.equal(e.length, 3);
+    assert.deepEqual([e[0].name, e[0].county, e[0].aka], ["Alpha Cave", "Alachua", ["Other Name", "Second"]]);
+    assert.equal(e[0].text, "Brief: A brief.\n(1964) A note.\nReferences:\nA reference.");
+    assert.ok(!/293930|0823650|17E|3700N/.test(e.map((x) => x.text).join(" ")), "no location data");
+  });
+
   test("only a webmaster can import", async () => {
     const token = await login("member1", MEMBER_PASSWORD);
     const res = await request(app).post("/api/narratives/import").set("Authorization", `Bearer ${token}`)

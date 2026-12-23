@@ -3103,6 +3103,7 @@ app.caveBaseId = caveBaseId;
 // for the test suite - the live cave list, so a test can add caves with
 // specific (e.g. lettered) IDs for the narrative import to match against
 app.caveDatabaseForTests = () => caveDatabase;
+app.reloadCaveDatabaseForTests = () => reloadCaveDatabase();
 app.countDistinctCaves = countDistinctCaves;
 app.countTotalEntrances = countTotalEntrances;
 app.resolveCaveStateAndCounty = resolveCaveStateAndCounty;
@@ -7810,7 +7811,106 @@ function importedNarrativeHtml(text, source) {
   return body + (source ? `<p><em>Source: ${esc(source)}</em></p>` : "");
 }
 
-app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), requireNotReadOnly, largeJson, (req, res) => {
+// Records from the survey's cave report carry the survey's old file number,
+// not the site's id: those (with "name") are matched by name within their
+// county, trying the record's other names and each cave's "also known as"
+// names too. One that fits more than one cave, or only a cave of that name
+// in another county, waits for the webmaster to pick.
+const normCaveName = (s) => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/['’`]/g, "")
+  .replace(/[^a-z0-9]+/g, " ").replace(/^the /, "").trim();
+const GENERIC_CAVE_WORDS = /\b(cave|caves|cavern|caverns|sink|sinks|sinkhole|spring|springs|hole|pit|the|no)\b/g;
+const looseCaveName = (s) => normCaveName(s).replace(GENERIC_CAVE_WORDS, " ").replace(/\s+/g, " ").trim();
+const normCounty = (s) => String(s || "").toLowerCase().replace(/\bcounty\b/g, "").replace(/[^a-z]+/g, "");
+// A narrative's words, for spotting the same one twice: no tags, no
+// "Source:" line, no case, spacing or punctuation
+function narrativeWords(html) {
+  return String(html || "").replace(/<p><em>Source:[\s\S]*?<\/em><\/p>/gi, " ").replace(/<[^>]+>/g, " ")
+    .replace(/&[a-z#0-9]+;/gi, " ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+function isSameNarrative(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 80 && long.includes(short);
+}
+// The cave report's survey fields, in the site's terms (the Edit Cave Data
+// codes). Anything not clear-cut is left out rather than guessed.
+function reportSurveyFields(survey) {
+  if (!survey || typeof survey !== "object") return {};
+  const str = (k) => (typeof survey[k] === "string" ? survey[k].trim() : "");
+  const number = (v, max) => {
+    const m = /^~?\s*(\d[\d,]*)\s*[-+~]?$/.exec(v);
+    if (!m) return null;
+    const n = Number(m[1].replace(/,/g, ""));
+    return Number.isFinite(n) && n > 0 && n <= max ? String(n) : null;
+  };
+  const out = {};
+  const fi = str("fieldIndic").toLowerCase();
+  const fiCode = /spring/.test(fi) ? "X" : /^sink(hole)?$/.test(fi) ? "S" : /bluff/.test(fi) ? "B" : /quarry/.test(fi) ? "Q"
+    : /hillside/.test(fi) ? "H" : /flat ground/.test(fi) ? "F" : /^(pond|lake|pool)$/.test(fi) ? "P" : "";
+  if (fiCode) out.fieldIndication = fiCode;
+  const rock = str("hostRock").toLowerCase();
+  if (rock && !rock.includes("?") && rock.length < 60) {
+    const has = (w) => rock.includes(w);
+    const code = has("marianna") && has("crystal") ? "" : has("ocala") && has("crystal") ? "CR" : has("ocala") ? "OC"
+      : has("crystal river") ? "CR" : has("marianna") ? "MA" : has("hawthorn") ? "HA" : has("suwannee") ? "SU" : has("chattahoochee") ? "CH" : "";
+    if (code) out.geology = code;
+  }
+  const owner = { P: "Private", F: "Federal", S: "State", G: "Government" }[str("owner").toUpperCase()];
+  if (owner && str("owner").length === 1) out.ownerInfo = owner;
+  const len = number(str("length"), 1000000);
+  if (len) out.overallLength = len;
+  const relief = number(str("relief"), 1000);
+  if (relief) { out.vertical = relief; out.verticalExtent = relief; }
+  const elev = number(str("elevation"), 400);
+  if (elev) out.elevation = elev;
+  return out;
+}
+const SURVEY_FIELD_LABELS = { fieldIndication: "Field Indication", geology: "Geological Formation", ownerInfo: "Owner", overallLength: "Overall Length (ft)", vertical: "Vertical Extent (ft)", elevation: "Entrance Elevation (ft)" };
+const isBlankField = (v) => v === undefined || v === null || String(v).trim() === "";
+// Fills the cave's empty survey fields from a report record; returns what
+// it filled (label -> value), changing nothing that already has a value.
+function fillEmptySurveyFields(cave, survey) {
+  const filled = {};
+  const want = reportSurveyFields(survey);
+  for (const [k, v] of Object.entries(want)) {
+    if (k === "verticalExtent") continue; // goes with "vertical"
+    if (k === "elevation") {
+      const first = Array.isArray(cave.entrances) && cave.entrances[0] && typeof cave.entrances[0] === "object" ? cave.entrances[0] : null;
+      if (!isBlankField(cave.elevation) || (first && !isBlankField(first.elevation))) continue;
+      cave.elevation = v;
+      if (first) first.elevation = v;
+    } else if (k === "vertical") {
+      if (!isBlankField(cave.vertical) || !isBlankField(cave.verticalExtent)) continue;
+      cave.vertical = v; cave.verticalExtent = v;
+    } else {
+      if (!isBlankField(cave[k])) continue;
+      cave[k] = v;
+    }
+    filled[SURVEY_FIELD_LABELS[k]] = v;
+  }
+  return filled;
+}
+
+function caveNameMatcher() {
+  const caves = caveDatabase.filter((c) => c && isSafeRecordId(c.id) && c.name);
+  const names = (c) => [c.name, ...(Array.isArray(c.alsoKnownAs) ? c.alsoKnownAs : [])].filter((x) => typeof x === "string");
+  return (entry) => {
+    const county = normCounty(entry.county);
+    const tried = [entry.name, ...(Array.isArray(entry.aka) ? entry.aka : [])].filter((x) => typeof x === "string" && x.trim()).slice(0, 20);
+    for (const norm of [normCaveName, looseCaveName]) {
+      for (const want of tried.map(norm).filter(Boolean)) {
+        const hits = caves.filter((c) => names(c).some((n) => norm(n) === want));
+        const here = hits.filter((c) => normCounty(c.county) === county);
+        if (here.length) return { caves: here, sameCounty: true };
+        if (hits.length && norm === normCaveName) return { caves: hits, sameCounty: false };
+      }
+    }
+    return { caves: [], sameCounty: false };
+  };
+}
+
+app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), requireNotReadOnly, largeJson, async (req, res) => {
   const { entries, preview } = req.body || {};
   const source = typeof req.body.source === "string" ? req.body.source.trim().slice(0, 200) : "";
   if (!Array.isArray(entries) || !entries.length || entries.length > 5000) {
@@ -7826,22 +7926,51 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
     byKey.get(key).push(cave);
   }
 
-  const result = { matched: [], already: [], unmatched: [], choose: [], empty: [] };
+  const matchByName = caveNameMatcher();
+  const result = { matched: [], already: [], unmatched: [], choose: [], empty: [], filled: [] };
+  // survey fields go into a copy of the database, saved once at the end
+  const caveCopies = new Map(); // id -> copy of the record
+  const fillFrom = (ref, cave, survey) => {
+    if (!survey) return;
+    const copy = caveCopies.get(cave.id) || JSON.parse(JSON.stringify(cave));
+    const filled = fillEmptySurveyFields(copy, survey);
+    if (!Object.keys(filled).length) return;
+    caveCopies.set(cave.id, copy);
+    result.filled.push({ ref, id: cave.id, name: cave.name || "", fields: filled });
+  };
   const toWrite = new Map(); // cave id -> narratives list
   const timestamp = new Date().toISOString();
   for (const entry of entries) {
-    const ref = entry && typeof entry.ref === "string" ? entry.ref.trim().slice(0, 40) : "";
+    const ref = entry && typeof entry.ref === "string" ? entry.ref.trim().slice(0, 120) : "";
     const text = entry && typeof entry.text === "string" ? entry.text.trim().slice(0, 50000) : "";
-    if (!text) { result.empty.push(ref); continue; }
-    const candidates = byKey.get(caveRefKey(ref)) || [];
-    if (!candidates.length) { result.unmatched.push({ ref, preview: text.slice(0, 120) }); continue; }
-    let cave = candidates.length === 1 ? candidates[0] : null;
+    const byName = !!entry && typeof entry.name === "string" && !!entry.name.trim();
+    // (a report record with no narrative can still fill survey fields)
+    if (!text && !(byName && entry.survey)) { result.empty.push(ref); continue; }
+    let candidates, otherCounty = false;
+    if (byName) {
+      const m = matchByName({ name: entry.name.slice(0, 200), county: typeof entry.county === "string" ? entry.county.slice(0, 60) : "", aka: entry.aka });
+      candidates = m.caves;
+      otherCounty = candidates.length > 0 && !m.sameCounty;
+    } else {
+      candidates = byKey.get(caveRefKey(ref)) || [];
+    }
+    if (!candidates.length) {
+      result.unmatched.push({ ref, preview: text.slice(0, 120), ...(byName ? { county: String(entry.county || "").slice(0, 60) } : {}) });
+      continue;
+    }
+    let cave = candidates.length === 1 && !otherCounty ? candidates[0] : null;
     if (typeof entry.id === "string") cave = candidates.find((c) => c.id === entry.id) || null;
     if (!cave) {
-      result.choose.push({ ref, preview: text.slice(0, 120), candidates: candidates.map((c) => ({ id: c.id, name: c.name || "" })) });
+      result.choose.push({
+        ref, preview: text.slice(0, 120),
+        reason: otherCounty ? `No cave of this name in ${String(entry.county || "its").slice(0, 60)} County; ${candidates.length === 1 ? "one is" : "these are"} in another county` : byName ? "More than one cave has this name" : "This number has more than one record",
+        candidates: candidates.slice(0, 20).map((c) => ({ id: c.id, name: c.name || "", county: c.county || "" })),
+      });
       continue;
     }
 
+    if (byName) fillFrom(ref, cave, entry.survey);
+    if (!text) { result.empty.push(ref); continue; }
     const importKey = crypto.createHash("sha256").update(source + "\n" + text).digest("hex").slice(0, 32);
     let list = toWrite.get(cave.id);
     if (!list) {
@@ -7853,7 +7982,13 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
       } catch { list = []; }
       toWrite.set(cave.id, list);
     }
-    if (list.some((n) => n && n.importKey === importKey)) { result.already.push({ ref, id: cave.id, name: cave.name || "" }); continue; }
+    // already there: imported before, or the same words in any narrative
+    // the cave has (another person's different narrative is still added)
+    const words = narrativeWords(importedNarrativeHtml(text, ""));
+    if (list.some((n) => n && (n.importKey === importKey || isSameNarrative(narrativeWords(n.html), words)))) {
+      result.already.push({ ref, id: cave.id, name: cave.name || "" });
+      continue;
+    }
     list.push({
       id: cave.id,
       name: String(cave.name || "").slice(0, 200),
@@ -7879,7 +8014,18 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
         return res.status(500).json({ error: `Could not save the narratives for ${id}. Those before it were saved; importing again finishes the rest.` });
       }
     }
-    console.log(`Narrative import by ${req.user.username}: ${result.matched.length} added, ${result.already.length} already in, ${result.unmatched.length} unmatched`);
+    if (caveCopies.size) {
+      // only empty fields were filled; the database is backed up first and
+      // this can be undone from Backups & Recovery like any other change
+      const caves = caveDatabase.map((c) => (c && caveCopies.has(c.id) ? caveCopies.get(c.id) : c));
+      try {
+        await persistCaveDatabase(caves, { what: `Filled empty survey fields of ${caveCopies.size} cave${caveCopies.size === 1 ? "" : "s"} from ${source}`, by: req.user.username });
+      } catch (err) {
+        console.error("Narrative import: could not save the survey fields:", err);
+        return res.status(500).json({ error: "The narratives were saved, but the survey fields couldn't be. Importing again fills them." });
+      }
+    }
+    console.log(`Narrative import by ${req.user.username}: ${result.matched.length} added, ${result.already.length} already in, ${result.unmatched.length} unmatched, ${result.filled.length} cave(s) given survey fields`);
   }
   res.json({ preview: !!preview, source, ...result });
 });
