@@ -800,6 +800,32 @@ describe("webmasters rename map files", () => {
   });
 });
 
+describe("webmasters rename photos", () => {
+  test("the file and every narrative's link to it are renamed", async () => {
+    const r = await directUpload(wm, { kind: "photo", name: "IMG_0001.png", type: "image/png", body: PNG });
+    assert.equal(r.finish.status, 200);
+    const old = path.basename(r.finish.body.imageUrl);
+    fs.mkdirSync(process.env.NARRATIVE_DIR, { recursive: true });
+    const nf = path.join(process.env.NARRATIVE_DIR, "REN001.json");
+    fs.writeFileSync(nf, JSON.stringify([{ user: "caver1", timestamp: 1, html: `<p>x</p><img src="/cave-pictures/${old}">`, images: [{ url: `/cave-pictures/${old}`, alt: "a" }] }]));
+    const res = await request(app).post("/api/cave-pictures/rename").set(wm).send({ file: old, name: "Gulch Hollow entrance" });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.file, "Gulch_Hollow_entrance.png");
+    assert.ok(fs.existsSync(path.join(HOME.pictures, "Gulch_Hollow_entrance.png")));
+    assert.ok(!fs.existsSync(path.join(HOME.pictures, old)));
+    const n = JSON.parse(fs.readFileSync(nf, "utf8"))[0];
+    assert.equal(n.images[0].url, "/cave-pictures/Gulch_Hollow_entrance.png");
+    assert.ok(n.html.includes("/cave-pictures/Gulch_Hollow_entrance.png") && !n.html.includes(old));
+    // a taken name, a missing photo
+    const r2 = await directUpload(wm, { kind: "photo", name: "IMG_0002.png", type: "image/png", body: PNG });
+    const second = path.basename(r2.finish.body.imageUrl);
+    assert.equal((await request(app).post("/api/cave-pictures/rename").set(wm).send({ file: second, name: "Gulch_Hollow_entrance" })).status, 409);
+    assert.equal((await request(app).post("/api/cave-pictures/rename").set(wm).send({ file: "nope.png", name: "x" })).status, 404);
+    assert.equal((await request(app).post("/api/cave-pictures/rename").set(wm).send({ file: "../users.json", name: "x" })).status, 400);
+    fs.unlinkSync(nf);
+  });
+});
+
 describe("videos are never uploaded", () => {
   const MP4 = Buffer.concat([Buffer.from("00000020667479706d703432", "hex"), Buffer.alloc(64, 1)]);
   test("a video by name or type is refused before anything is sent, with the YouTube message", async () => {

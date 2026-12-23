@@ -12120,6 +12120,31 @@ async function loadNarrativeEditor() {
 
             buttonsContainer.appendChild(downloadBtn);
 
+            // Webmasters: rename the photo's file
+            if (FCSRole.isWebmaster() && /\/cave-pictures\//.test(img.url)) {
+              const renameBtn = document.createElement('button');
+              renameBtn.innerHTML = '✏️';
+              renameBtn.title = 'Rename this photo';
+              renameBtn.style.cssText = downloadBtn.style.cssText;
+              renameBtn.style.background = 'rgba(37, 99, 235, 0.9)';
+              renameBtn.onclick = async (e) => {
+                e.stopPropagation();
+                const file = decodeURIComponent(img.url.split('?')[0].replace(/^.*\/cave-pictures\//, ''));
+                const current = file.replace(/\.[^.]+$/, '');
+                const typed = prompt(`New name for ${file}:\nLetters, numbers, - and _ (spaces become _). The file type stays the same.`, current);
+                if (typed === null || !typed.trim() || typed.trim() === current) return;
+                try {
+                  const res = await fetch('/api/cave-pictures/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file, name: typed.trim() }) });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) throw new Error(data.error || `The server said ${res.status}`);
+                  loadNarrativeEditor();
+                } catch (err) {
+                  alert(`Couldn't rename it: ${err.message}`);
+                }
+              };
+              buttonsContainer.appendChild(renameBtn);
+            }
+
             // Delete button for the author, and for webmasters and admins
             const currentUser = localStorage.getItem('username') || 'Anonymous';
             if (narrative.user === currentUser || ['webmaster', 'admin'].includes(FCSRole.get())) {

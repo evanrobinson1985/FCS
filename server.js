@@ -791,7 +791,7 @@ try { const raw = JSON.parse(fs.readFileSync(STAFF_LOG_FILE, "utf8")); if (Array
 // Routine requests that aren't changes worth a line (or are logged elsewhere)
 const STAFF_LOG_SKIP = new Set(["/api/logout", "/api/civic/notices/ack", "/api/reauth", "/api/site-updates/seen", "/api/stats-preferences", "/api/map-preferences", "/api/tips-preferences", "/api/exports", "/api/feedback", "/api/cave-jump/scores", "/api/security-alerts/reviewed", "/api/toggle-2fa", "/api/change-password", "/api/change-username"]);
 // The request fields worth recording - names, ids and choices, never secrets
-const STAFF_LOG_FIELDS = ["username", "name", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "paypalAccount", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
+const STAFF_LOG_FIELDS = ["username", "name", "file", "newRole", "status", "id", "caveId", "isTreasurer", "enabled", "action", "key", "type", "newUsername", "reason", "rejectionReason", "maintenanceMode", "readOnlyMode", "bannerEnabled", "largeFilesDisabled", "donateHidden", "paypalAccount", "hiddenTabs", "hiddenMapTools", "amount", "paidOn", "firstName", "lastName"];
 app.use((req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
   res.on("finish", () => { try {
@@ -7475,6 +7475,54 @@ app.post("/api/photo-reviews/:file", authenticateToken, requireRole("admin", "we
   savePhotoReviews(rest);
   console.log(`Photo ${file} from ${entry.uploader} ${decision === "approve" ? "approved" : "rejected and deleted"} by ${req.user.username}`);
   res.json({ ok: true, decision });
+});
+
+// ---- Renaming a photo (webmasters) ----
+// Renames the stored file and every narrative's link to it (pictures,
+// the text, and edit history), plus its uploader and review records.
+function renamePhotoInNarratives(from, to) {
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`/cave-pictures/${esc(from)}(?![A-Za-z0-9._-])`, "g");
+  let names = [];
+  try { names = fs.readdirSync(NARRATIVE_DIR).filter((f) => f.endsWith(".json")); } catch { return 0; }
+  let changed = 0;
+  for (const f of names) {
+    const full = path.join(NARRATIVE_DIR, f);
+    let text;
+    try { text = fs.readFileSync(full, "utf8"); } catch { continue; }
+    if (!re.test(text)) continue;
+    re.lastIndex = 0;
+    writeFileAtomicSync(full, text.replace(re, `/cave-pictures/${to}`));
+    changed++;
+  }
+  return changed;
+}
+
+app.post("/api/cave-pictures/rename", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json(), async (req, res) => {
+  const { file, name } = req.body || {};
+  if (typeof file !== "string" || typeof name !== "string") return res.status(400).json({ error: "Give the photo and its new name." });
+  const from = path.basename(file.split("?")[0]);
+  if (!from || from !== file.split("?")[0].replace(/^.*\/cave-pictures\//, "")) return res.status(400).json({ error: "Bad photo name." });
+  const ext = path.extname(from);
+  const base = mapFiles.safeName(name.trim().replace(/\.[A-Za-z0-9]{2,5}$/, "")).replace(/[._-]+$/, "").slice(0, 150);
+  if (!base || base === "_") return res.status(400).json({ error: "Type a new name (letters, numbers, - and _)." });
+  const to = base + ext;
+  if (to === from) return res.status(400).json({ error: "That's its name already." });
+  try {
+    if (!(await fileStore.stat("pictures", from))) return res.status(404).json({ error: "That photo isn't on the site any more." });
+    await fileStore.rename("pictures", from, to);
+  } catch (err) {
+    if (err.code === "EEXIST") return res.status(409).json({ error: `There's already a photo named ${to}. Pick another name.` });
+    if (err.code === "ENOENT") return res.status(404).json({ error: "That photo isn't on the site any more." });
+    return fileStoreError(res, err, "Couldn't rename the photo.");
+  }
+  const narratives = renamePhotoInNarratives(from, to);
+  const owners = loadImageOwners();
+  if (owners[from] !== undefined) { owners[to] = owners[from]; delete owners[from]; saveImageOwners(owners); }
+  const reviews = loadPhotoReviews();
+  if (reviews[from]) { const rest = { ...reviews, [to]: reviews[from] }; delete rest[from]; savePhotoReviews(rest); }
+  console.log(`Photo ${from} renamed to ${to} by ${req.user.username} (${narratives} narrative file(s) updated)`);
+  res.json({ ok: true, file: to, url: `/cave-pictures/${to}`, message: `Renamed to ${to}.` });
 });
 
 // ---- Members' cave maps wait for a reviewer ------------------------------
