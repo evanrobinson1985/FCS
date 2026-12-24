@@ -145,6 +145,7 @@ function createFileServer(options = {}) {
   const findsPerIp = new Map(); // ip -> { hour, count }
   const clientIp = (req) => String(req.headers["cf-connecting-ip"] || req.socket.remoteAddress || "").replace(/^::ffff:/, "").slice(0, 60);
   function noteAttack(req, url, category, sample, extra = {}) {
+    req.fcsAttack = true;
     const ip = clientIp(req);
     const hour = Math.floor(Date.now() / 3600000);
     const r = findsPerIp.get(ip);
@@ -208,6 +209,19 @@ function createFileServer(options = {}) {
     res.end(text);
   }
 
+  // A request logged as an attack, opened like a page in a browser, gets
+  // the website's "you didn't say the magic word" screen, the same as an
+  // attack on the website. Anything else (a script, the website's own
+  // calls, an image that didn't load) gets the plain refusal.
+  function refuse(req, res, status, body, headers = {}) {
+    const asPage = (req.method === "GET" || req.method === "HEAD") && /text\/html/.test(String(req.headers.accept || ""));
+    if (req.fcsAttack && asPage) {
+      req.resume();
+      return send(res, 302, "", { Location: `${siteOrigin}/security-lockout?mode=attack&from=files` });
+    }
+    return send(res, status, body, headers);
+  }
+
   function corsHeaders(req) {
     if (req.headers.origin !== siteOrigin) return {};
     return {
@@ -230,7 +244,7 @@ function createFileServer(options = {}) {
       if (!(signing.isArea(area) && signing.cleanPath(rel) && signing.linkWasSigned(secret, area, rel, url.searchParams.get("e"), download, url.searchParams.get("s")))) {
         noteAttack(req, url, "forged", url.searchParams.get("s") ? "a download link with a made-up or altered signature" : "a download link without a signature");
       }
-      return send(res, 403, "This link has expired or isn't valid. Open the file from the website again.", cors);
+      return refuse(req, res, 403, "This link has expired or isn't valid. Open the file from the website again.", cors);
     }
     const full = resolve(area, rel);
     let st;
@@ -623,7 +637,7 @@ function createFileServer(options = {}) {
       else if (seenNonces.has(nonce)) noteAttack(req, url, "forged", "a copy of an earlier request from the website, sent again", { urgent: true });
       else log(`refused a website request: the clocks differ by ${Math.round(Date.now() / 1000 - t)} s`);
       req.resume();
-      return send(res, 403, { error: "Not allowed." });
+      return refuse(req, res, 403, { error: "Not allowed." });
     }
     const area = url.searchParams.get("area");
     const op = url.pathname;
@@ -742,7 +756,7 @@ function createFileServer(options = {}) {
       const found = attackDetect.scanRequestLine({ originalUrl: req.url, path: url.pathname, userAgent: req.headers["user-agent"] });
       if (found.length) {
         found.slice(0, 3).forEach((f) => noteAttack(req, url, f.category, `${f.field ? f.field + ": " : ""}${f.sample}`));
-        if (found.some((f) => BLOCK.has(f.category))) { req.resume(); return send(res, 403, "Not allowed"); }
+        if (found.some((f) => BLOCK.has(f.category))) { req.resume(); return refuse(req, res, 403, "Not allowed"); }
       }
     }
     try {
@@ -762,7 +776,7 @@ function createFileServer(options = {}) {
       }
       if (url.pathname.startsWith("/api/")) return await handleApi(req, res, url);
       if (url.pathname === "/up") return await handleDirectUpload(req, res, url);
-      return send(res, 404, "Not found");
+      return refuse(req, res, 404, "Not found");
     } catch (err) {
       log("error:", err.message);
       if (!res.headersSent) send(res, 500, { error: "Something went wrong on the file server." });

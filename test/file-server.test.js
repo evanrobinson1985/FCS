@@ -457,6 +457,21 @@ describe("attacks on the file server show in the website's Security Alerts", () 
       assert.equal((await get(guess, { "cf-connecting-ip": "203.0.113.157" })).status, 403, guess);
     }
 
+    // opened like a page in a browser, an attack gets the magic word screen;
+    // a script, or a genuine expired link, gets the plain refusal
+    const page = { accept: "text/html,application/xhtml+xml", "cf-connecting-ip": "203.0.113.158" };
+    for (const p of ["/api/.env", "/.git/config", "/api/list?area=maps", "/f/maps/geotiff/x.tif?e=9999999999&s=made-up"]) {
+      const r = await fetch(base + p, { headers: page, redirect: "manual" });
+      assert.equal(r.status, 302, p);
+      assert.match(r.headers.get("location"), /\/security-lockout\?mode=attack&from=files$/, p);
+    }
+    assert.equal((await fetch(base + "/api/.env", { headers: { "cf-connecting-ip": "203.0.113.158" }, redirect: "manual" })).status, 403);
+    assert.equal((await fetch(expired, { headers: { accept: "text/html", "cf-connecting-ip": "203.0.113.152" }, redirect: "manual" })).status, 403, "an expired link isn't an attack");
+    assert.equal((await fetch(base + "/nothing-here", { headers: { accept: "text/html" }, redirect: "manual" })).status, 404, "a plain missing page isn't one either");
+    const lock = await request(app).get("/security-lockout?mode=attack&from=files").set("Accept", "text/html").set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36");
+    assert.equal(lock.status, 200);
+    assert.match(lock.text, /MAGIC WORD/);
+
     await app.locals.checkFileServerVirusFinds();
     const groups = (await request(app).get("/api/security-alerts").set(wm)).body.groups;
     const g = (ip) => groups.find((x) => x.ip === ip);

@@ -1213,6 +1213,8 @@ function sendLockoutPage(req, res, mode, status = 200, count = mode, who = "") {
 app.get("/security-lockout", (req, res) => {
   const mode = req.query.mode === "attack" ? "attack" : "password";
   const issued = takeLockoutIssued(req, mode);
+  // sent here by the home file server for an attack on it
+  if (!issued && mode === "attack" && req.query.from === "files") return sendLockoutPage(req, res, "attack", 200, "attack", "file server");
   // not sent here by the site: someone curious, or a bot following the link
   sendLockoutPage(req, res, mode, 200, issued ? mode : "curious", issued ? issued.who : "");
 });
