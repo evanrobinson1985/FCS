@@ -109,11 +109,13 @@
   .drop{border:2px dashed var(--secondary);border-radius:8px;padding:30px;text-align:center;color:var(--dim);transition:.15s;background:var(--panel)}
   .drop.hot{border-color:var(--primary);background:var(--accent);color:var(--primary)}
   .drop b{color:var(--primary)}
-  .thumbs{flex:1;overflow:auto;padding:18px 26px;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;align-content:start}
+  .thumbs{flex:1;min-height:0;overflow:auto;padding:18px 26px;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));grid-auto-rows:max-content;gap:14px;align-content:start}
+  .thumb{flex:none}
   .thumb{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel);cursor:pointer;position:relative;transition:.12s;box-shadow:var(--shadow)}
   .thumb:hover{border-color:var(--secondary)}
   .thumb.sel{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary)}
-  .thumb .cv{width:100%;display:block;background:#fff}
+  .thumb .cv{width:100%;display:block;background:#fff;min-height:120px}
+  .s1-bar .pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .thumb .tag{position:absolute;top:6px;left:6px;font-size:11px;font-weight:600;color:#fff;background:rgba(42,77,105,.9);padding:2px 8px;border-radius:4px}
   .thumb .chk{position:absolute;top:6px;right:6px;width:20px;height:20px;border-radius:50%;border:1.5px solid #fff;background:rgba(42,77,105,.35);display:flex;align-items:center;justify-content:center;font-size:12px;color:rgba(255,255,255,.5);box-shadow:0 1px 3px rgba(0,0,0,.25)}
   .thumb.sel .chk{background:var(--success);border-color:#fff;color:#fff}
@@ -285,6 +287,12 @@
       <div class="thumbs" id="thumbs"></div>
       <div class="s1-bar">
         <span class="hint" id="s1count">No pages loaded</span>
+        <div class="pager" id="pager" hidden>
+          <button class="btn ghost small" id="pgPrev" title="The 10 pages before these">◀ Prev</button>
+          <span class="hint" id="pgInfo"></span>
+          <button class="btn ghost small" id="pgNext" title="The next 10 pages">Next ▶</button>
+          <label class="hint" style="display:flex;align-items:center;gap:5px">Go to page <input id="pgGo" type="number" min="1" style="width:70px;padding:4px 6px"></label>
+        </div>
         <div class="spacer"></div>
         <button class="btn ghost small" id="selAll" disabled>Select all</button>
         <button class="btn primary" id="toCalib" disabled>Set scale →</button>
@@ -692,7 +700,17 @@ $('backToSite').addEventListener('click', ()=>{
   setTimeout(()=>{ location.href='/portal'; }, 250);
 });
 
-function resetPages(){ pages=[]; maps=[]; $('thumbs').innerHTML=''; projectHandle=null; }
+// "2, 7, 12-14" → [2,7,12,13,14], within 1..max, in order, no repeats
+function parsePageList(text, max){
+  const out=new Set();
+  for(const part of String(text).replace(/\s*[-–]\s*/g,'-').split(/[,;\s]+/)){
+    const m=part.match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/); if(!m) continue;
+    let a=+m[1], b=m[2]?+m[2]:a; if(a>b) [a,b]=[b,a];
+    for(let n=Math.max(1,a); n<=Math.min(max,b); n++) out.add(n);
+  }
+  return [...out].sort((x,y)=>x-y);
+}
+function resetPages(){ pages=[]; maps=[]; pageView=0; thumbJob++; $('thumbs').innerHTML=''; projectHandle=null; }
 // ---- add pages/images to an ALREADY-georeferenced project, without disturbing existing maps ----
 async function addMoreMaps(files){
   $('headHint').textContent='Loading '+files.length+' more file(s)…';
@@ -709,7 +727,16 @@ async function addMoreMaps(files){
       try{
         const buf=await f.arrayBuffer();
         const doc=await pdfjsLib.getDocument({data:buf,isEvalSupported:false}).promise;   // separate document — never touches the shared pdfDoc
-        for(let n=1;n<=doc.numPages;n++){
+        // each page added is opened at full size, so a long PDF asks which ones
+        let want=[1];
+        if(doc.numPages>1){
+          const typed=prompt(`${f.name} has ${doc.numPages} pages. Which ones should be added?\nFor example: 3   or   1-4   or   2, 7, 12-14`, doc.numPages<=10?`1-${doc.numPages}`:'1');
+          if(typed===null) continue;
+          want=parsePageList(typed, doc.numPages);
+          if(!want.length){ $('headHint').textContent='No pages of '+f.name+' were picked.'; continue; }
+          if(want.length>20 && !confirm(`That's ${want.length} pages, each opened at full size. That many can make the browser run out of memory. Continue anyway?`)) continue;
+        }
+        for(const n of want){
           const page=await doc.getPage(n);
           const vp0=page.getViewport({scale:1});
           const scale=Math.min(4, 2600/Math.max(vp0.width,vp0.height));
@@ -717,6 +744,7 @@ async function addMoreMaps(files){
           const cv=document.createElement('canvas'); cv.width=vp.width; cv.height=vp.height;
           await page.render({canvasContext:cv.getContext('2d'), viewport:vp}).promise;
           const img=new Image(); await new Promise(res=>{ img.onload=res; img.src=cv.toDataURL('image/png'); });
+          page.cleanup();
           pushMap('Page '+n+(doc.numPages>1?' – '+f.name.replace(/\.[^.]+$/,''):''), img);
         }
       }catch(err){ $('headHint').textContent='Could not read '+f.name+': '+err.message; }
@@ -744,17 +772,45 @@ $('addMoreInput').addEventListener('change',e=>{
   const files=[...e.target.files]; e.target.value='';
   if(files.length) addMoreMaps(files).catch(err=>{ $('headHint').textContent='Add more maps failed: '+err.message; });
 });
+// The page picker shows PAGE_SIZE pages at a time: a PDF of a few hundred
+// pages would otherwise draw hundreds of previews at once and run the
+// browser out of memory. Previews are drawn one after another, only for the
+// pages on screen; picks are kept while paging through.
+const PAGE_SIZE=10;
+let pageView=0, thumbJob=0;
 function addPage(rec){
-  const idx=pages.length+1;
-  const el=document.createElement('div');
-  el.className='thumb';
-  el.innerHTML=`<div class="tag">${rec.kind==='pdf'?'p.'+rec.num:'#'+idx}</div><div class="chk">✓</div><canvas class="cv"></canvas>`;
-  rec.el=el; rec.sel=false;
-  el.addEventListener('click',()=>togglePage(rec));
-  $('thumbs').appendChild(el);
+  rec.idx=pages.length+1; rec.sel=false; rec.el=null;
   pages.push(rec);
-  renderThumbInto(rec, el.querySelector('canvas'));
 }
+function pageViewCount(){ return Math.max(1, Math.ceil(pages.length/PAGE_SIZE)); }
+async function showPageView(v){
+  pageView=Math.max(0, Math.min(pageViewCount()-1, v));
+  const job=++thumbJob;
+  const box=$('thumbs'); box.innerHTML=''; box.scrollTop=0;
+  pages.forEach(p=>{ p.el=null; });
+  const shown=pages.slice(pageView*PAGE_SIZE, pageView*PAGE_SIZE+PAGE_SIZE);
+  for(const rec of shown){
+    const el=document.createElement('div');
+    el.className='thumb'+(rec.sel?' sel':'');
+    el.innerHTML=`<div class="tag">${rec.kind==='pdf'?'p.'+rec.num:'#'+rec.idx}</div><div class="chk">✓</div><canvas class="cv"></canvas>`;
+    rec.el=el;
+    el.addEventListener('click',()=>togglePage(rec));
+    box.appendChild(el);
+  }
+  updateS1();
+  for(const rec of shown){
+    if(job!==thumbJob) return;          // moved to other pages: stop drawing these
+    try{ await renderThumbInto(rec, rec.el.querySelector('canvas')); }catch(_){ /* a page that won't draw keeps a blank preview */ }
+  }
+}
+$('pgPrev').addEventListener('click',()=>showPageView(pageView-1));
+$('pgNext').addEventListener('click',()=>showPageView(pageView+1));
+$('pgGo').addEventListener('change',()=>{
+  const n=parseInt($('pgGo').value,10); $('pgGo').value='';
+  if(!(n>=1)) return;
+  const at=pages.findIndex(p=>(p.kind==='pdf'?p.num:p.idx)===n);
+  if(at>=0) showPageView(Math.floor(at/PAGE_SIZE));
+});
 
 async function loadPdf(file){
   $('headHint').textContent='Loading '+file.name+' …';
@@ -763,7 +819,7 @@ async function loadPdf(file){
   resetPages();
   $('headHint').textContent=file.name+' · '+pdfDoc.numPages+' pages';
   for(let n=1;n<=pdfDoc.numPages;n++) addPage({kind:'pdf', num:n});
-  $('selAll').disabled=false; updateS1();
+  $('selAll').disabled=false; showPageView(0);
 }
 
 async function loadImages(files){
@@ -776,7 +832,7 @@ async function loadImages(files){
   }
   $('selAll').disabled = ok===0;
   $('headHint').textContent = ok? `${ok} image(s) loaded` : 'No images could be read.';
-  updateS1();
+  showPageView(0);
 }
 
 async function fileToImage(file){
@@ -807,28 +863,43 @@ async function renderThumbInto(rec, cv){
     const vp=page.getViewport({scale:180/vp0.width});
     cv.width=vp.width; cv.height=vp.height;
     await page.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
+    page.cleanup();
   } else {
     const img=rec.imgEl, scale=180/img.naturalWidth;
     cv.width=180; cv.height=Math.max(1,Math.round(img.naturalHeight*scale));
     cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
   }
 }
-function togglePage(rec){ rec.sel=!rec.sel; rec.el.classList.toggle('sel',rec.sel); updateS1(); }
+function togglePage(rec){ rec.sel=!rec.sel; if(rec.el) rec.el.classList.toggle('sel',rec.sel); updateS1(); }
+// With more pages than fit on screen, this picks the pages on screen only
 $('selAll').addEventListener('click',()=>{
-  const anyOff=pages.some(p=>!p.sel);
-  pages.forEach(p=>{p.sel=anyOff; p.el.classList.toggle('sel',anyOff);});
+  const shown=pages.length>PAGE_SIZE ? pages.slice(pageView*PAGE_SIZE, pageView*PAGE_SIZE+PAGE_SIZE) : pages;
+  const anyOff=shown.some(p=>!p.sel);
+  shown.forEach(p=>{p.sel=anyOff; if(p.el) p.el.classList.toggle('sel',anyOff);});
   updateS1();
 });
 function updateS1(){
-  const c=pages.filter(p=>p.sel).length;
-  $('s1count').textContent = pages.length? `${c} of ${pages.length} pages selected` : 'No pages loaded';
+  const chosen=pages.filter(p=>p.sel), c=chosen.length;
+  const label=p=>p.kind==='pdf'?p.num:p.idx;
+  const list=c && c<=12 ? ` (p. ${chosen.map(label).join(', ')})` : '';
+  $('s1count').textContent = pages.length? `${c} of ${pages.length} pages selected${list}` : 'No pages loaded';
   $('toCalib').disabled = c===0;
+  const many=pages.length>PAGE_SIZE;
+  $('pager').hidden=!many;
+  if(many){
+    const a=pageView*PAGE_SIZE+1, b=Math.min(pages.length, a+PAGE_SIZE-1);
+    $('pgInfo').textContent=`Pages ${a}–${b} of ${pages.length}`;
+    $('pgPrev').disabled=pageView===0; $('pgNext').disabled=pageView>=pageViewCount()-1;
+    $('pgGo').max=String(pages.length);
+  }
+  $('selAll').textContent = many ? 'Select these '+Math.min(PAGE_SIZE, pages.length-pageView*PAGE_SIZE) : 'Select all';
 }
 
 // ================= STAGE 2 : scale calibration =================
 $('toCalib').addEventListener('click', startCalibration);
 async function startCalibration(){
   const chosen=pages.filter(p=>p.sel);
+  if(chosen.length>20 && !confirm(`You picked ${chosen.length} pages. Each one is opened at full size, so that many can make the browser run out of memory. Continue anyway?`)) return;
   $('toCalib').disabled=true;
   $('headHint').textContent='Rendering pages…';
   maps=[];
