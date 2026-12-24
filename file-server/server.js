@@ -599,6 +599,10 @@ function createFileServer(options = {}) {
     }
   }
 
+  // The management part's real addresses (method and path)
+  const API_ACTIONS = new Set(["GET /api/health", "POST /api/request-update", "GET /api/usage", "GET /api/security-finds",
+    "GET /api/virus-finds", "GET /api/upload-result", "GET /api/list", "GET /api/stat", "PUT /api/file", "POST /api/rename", "DELETE /api/file"]);
+
   async function handleApi(req, res, url) {
     if (!checkApiSignature(req, url)) {
       // Only the website can sign these. (A right signature outside the
@@ -607,7 +611,15 @@ function createFileServer(options = {}) {
       const nonce = String(req.headers["x-fcs-nonce"] || "");
       const rightSig = Number.isInteger(t) && signing.safeEqual(String(req.headers["x-fcs-signature"] || ""),
         signing.apiSignature(secret, req.method, url.pathname + url.search, String(t), nonce, String(req.headers["x-fcs-body-sha256"] || "")));
-      if (!rightSig) noteAttack(req, url, "forged", "a request to the management part (upload/list/delete) not signed by the website", { urgent: true });
+      // A request that tries to sign itself, or that goes to one of the
+      // real management addresses, is someone trying to pass for the
+      // website. A bare guess at an address that isn't there (/api/.env,
+      // /api/config.json), or at the generic /api/health, is a scanner
+      // trying its list on every site: logged, but not urgent.
+      const triedToSign = ["x-fcs-signature", "x-fcs-time", "x-fcs-nonce"].some((h) => req.headers[h] !== undefined);
+      const realAction = API_ACTIONS.has(`${req.method} ${url.pathname}`) && url.pathname !== "/api/health";
+      if (!rightSig && (triedToSign || realAction)) noteAttack(req, url, "forged", "a request to the management part (upload/list/delete) not signed by the website", { urgent: true });
+      else if (!rightSig) noteAttack(req, url, "probe", "a guess at an address in the management part that isn't there (a scanner, nothing was run)");
       else if (seenNonces.has(nonce)) noteAttack(req, url, "forged", "a copy of an earlier request from the website, sent again", { urgent: true });
       else log(`refused a website request: the clocks differ by ${Math.round(Date.now() / 1000 - t)} s`);
       req.resume();

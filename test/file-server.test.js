@@ -451,6 +451,11 @@ describe("attacks on the file server show in the website's Security Alerts", () 
     assert.equal((await get("/.env", { "cf-connecting-ip": "203.0.113.154", "user-agent": "sqlmap/1.7" })).status, 404);
     // an upload with a made-up permission
     assert.equal((await fetch(base + "/up?offset=0", { method: "PUT", headers: { "X-FCS-Upload": "abc.def", "cf-connecting-ip": "203.0.113.155" }, body: "x" })).status, 403);
+    // unsigned: a real management address, and a scanner's guesses at ones that aren't there
+    assert.equal((await fetch(base + "/api/file?area=maps&path=geotiff/x.tif", { method: "DELETE", headers: { "cf-connecting-ip": "203.0.113.156" } })).status, 403);
+    for (const guess of ["/api/.env", "/api/config.json", "/api/.git/config", "/api/health"]) {
+      assert.equal((await get(guess, { "cf-connecting-ip": "203.0.113.157" })).status, 403, guess);
+    }
 
     await app.locals.checkFileServerVirusFinds();
     const groups = (await request(app).get("/api/security-alerts").set(wm)).body.groups;
@@ -464,6 +469,11 @@ describe("attacks on the file server show in the website's Security Alerts", () 
     assert.ok(g("203.0.113.153").categories.xss);
     assert.ok(g("203.0.113.154").categories.probe && g("203.0.113.154").categories.tool);
     assert.ok(g("203.0.113.155").categories.forged);
+    assert.ok(g("203.0.113.156").categories.forged, "an unsigned delete is still a forgery");
+    assert.equal(g("203.0.113.156").events[0].urgent, true);
+    const scan = g("203.0.113.157");
+    assert.ok(scan.categories.probe && !scan.categories.forged, "guesses at missing addresses are a scan, not a forgery");
+    assert.ok(scan.events.every((e) => !e.urgent && e.severity !== "high"), JSON.stringify(scan.events.map((e) => [e.url, e.severity])));
     await app.locals.checkFileServerVirusFinds();
     const again = (await request(app).get("/api/security-alerts").set(wm)).body.groups.find((x) => x.ip === "203.0.113.150");
     assert.equal(again.count, 1, "nothing is listed twice");
