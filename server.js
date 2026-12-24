@@ -9523,6 +9523,48 @@ app.post("/api/cave-maps/rename", authenticateToken, requireRole("webmaster"), r
   res.json({ ok: true, key: newKey, filename: newFile, name: newBase, message: `Renamed to ${map.kind === "shapefile" ? newBase : newFile}.` });
 });
 
+// A webmaster deletes a map from the site: every file it's made of (all of
+// a shapefile's parts), and everything that points at it - its cave
+// pairing, a pairing waiting for approval, its approval record.
+app.post("/api/cave-maps/delete", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json(), async (req, res) => {
+  const { key } = req.body || {};
+  if (typeof key !== "string" || !key) return res.status(400).json({ error: "Pick the map to delete." });
+  let all, shpFiles;
+  try {
+    all = await listAllMapFilesIncludingPending();
+    shpFiles = key.startsWith("shapefile:") ? await fileStore.list("maps", "shapefiles") : [];
+  } catch (error) {
+    return fileStoreError(res, error, "Could not read the map files.");
+  }
+  const map = all.find((m) => m.key === key);
+  if (!map) return res.status(404).json({ error: "That map isn't on the site any more." });
+  const folder = map.kind === "geotiff" ? "geotiff" : map.kind === "scan" ? "cavemaps" : "shapefiles";
+  const files = map.kind === "shapefile"
+    ? shpFiles.filter((f) => f.name.slice(0, f.name.length - path.extname(f.name).length) === map.name).map((f) => `shapefiles/${f.name}`)
+    : [`${folder}/${map.filename}`];
+  if (!files.length) return res.status(404).json({ error: "That map isn't on the site any more." });
+  let removed = 0;
+  try {
+    for (const rel of files) {
+      await fileStore.remove("maps", rel);
+      removed++;
+    }
+  } catch (err) {
+    fileStore.invalidate("maps");
+    return fileStoreError(res, err, removed ? `Deleted ${removed} of the map's ${files.length} files, then couldn't delete the rest. Try again.` : "Couldn't delete the map.");
+  }
+  fileStore.invalidate("maps");
+  const links = loadMapLinks();
+  if (links.links[key] || links.dismissed[key]) { delete links.links[key]; delete links.dismissed[key]; saveMapLinks(links); }
+  const reviews = loadMapReviews();
+  if (reviews[key]) { const rest = { ...reviews }; delete rest[key]; saveMapReviews(rest); }
+  const proposals = loadMapLinkProposals();
+  if (proposals.some((p) => p.key === key)) saveMapLinkProposals(proposals.filter((p) => p.key !== key));
+  const label = map.kind === "shapefile" ? map.name : map.filename;
+  console.log(`Map ${key} (${files.length} file${files.length === 1 ? "" : "s"}) deleted by ${req.user.username}`);
+  res.json({ ok: true, key, removed: files.length, message: `Deleted ${label}.` });
+});
+
 // ---- Pairing maps with caves (Cave Maps page) ----
 // Anyone signed in can pair a map file with a cave from the database. A
 // webmaster's or admin's pairing counts straight away; a member's waits on

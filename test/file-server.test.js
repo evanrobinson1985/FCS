@@ -800,6 +800,49 @@ describe("webmasters rename map files", () => {
   });
 });
 
+describe("webmasters delete map files", () => {
+  const del = (auth, key) => request(app).post("/api/cave-maps/delete").set(auth).send({ key });
+
+  test("a GeoTIFF is deleted from the file server, with its cave pairing", async () => {
+    const up = await directUpload(wm, { kind: "map", name: "to_delete_geo.tif", body: TIFF });
+    assert.equal(up.finish.status, 200, JSON.stringify(up.finish.body));
+    const key = "geotiff:to_delete_geo.tif";
+    await request(app).post("/api/map-pairing").set(wm).send({ key, caveId: "FAL001" });
+    assert.ok(fs.existsSync(path.join(HOME.maps, "geotiff", "to_delete_geo.tif")));
+    const r = await del(wm, key);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "geotiff", "to_delete_geo.tif")));
+    const profile = (await request(app).get("/api/caves/FAL001/profile").set(wm)).body;
+    assert.ok(!profile.maps.some((m) => m.key === key), "the pairing is gone too");
+    assert.equal((await del(wm, key)).status, 404, "and it's gone");
+  });
+
+  test("every part of a shapefile goes, other shapefiles stay", async () => {
+    for (const base of ["gone_outline", "kept_outline"]) for (const ext of ["shp", "shx", "dbf", "prj"]) {
+      const r = await directUpload(wm, { kind: "map", name: `${base}.${ext}`, body: Buffer.from(ext) });
+      assert.equal(r.finish.status, 200);
+    }
+    const r = await del(wm, "shapefile:gone_outline");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.removed, 4);
+    for (const ext of ["shp", "shx", "dbf", "prj"]) {
+      assert.ok(!fs.existsSync(path.join(HOME.maps, "shapefiles", `gone_outline.${ext}`)), ext);
+      assert.ok(fs.existsSync(path.join(HOME.maps, "shapefiles", `kept_outline.${ext}`)), ext);
+    }
+  });
+
+  test("a scanned map can be deleted; unknown maps and signed-out requests are refused", async () => {
+    const up = await directUpload(wm, { kind: "map", name: "scan_to_delete.gif", body: GIF });
+    assert.equal(up.finish.status, 200);
+    assert.equal((await request(app).post("/api/cave-maps/delete").send({ key: "scan:scan_to_delete.gif" })).status, 401);
+    assert.ok(fs.existsSync(path.join(HOME.maps, "cavemaps", "scan_to_delete.gif")));
+    assert.equal((await del(wm, "scan:scan_to_delete.gif")).status, 200);
+    assert.ok(!fs.existsSync(path.join(HOME.maps, "cavemaps", "scan_to_delete.gif")));
+    assert.equal((await del(wm, "scan:never_there.gif")).status, 404);
+    assert.equal((await del(wm, "")).status, 400);
+  });
+});
+
 describe("webmasters rename photos", () => {
   test("the file and every narrative's link to it are renamed", async () => {
     const r = await directUpload(wm, { kind: "photo", name: "IMG_0001.png", type: "image/png", body: PNG });

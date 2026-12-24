@@ -715,6 +715,7 @@
       Add Selected Map
     </button>
     <button type="button" id="rename-cave-map-btn" style="margin-top: 5px;" hidden title="Webmasters: rename the selected map file">✏ Rename</button>
+    <button type="button" id="delete-cave-map-btn" class="btn-danger" style="margin-top: 5px;" hidden title="Webmasters: delete the selected map file from the server">🗑 Delete</button>
   </div>
   
   <div class="control-block">
@@ -10804,6 +10805,20 @@ window.addEventListener('error', function(e) {
         if (window.MapPairing) window.MapPairing.load();
       });
     }
+    const deleteMapBtn = document.getElementById('delete-cave-map-btn');
+    if (deleteMapBtn) {
+      deleteMapBtn.hidden = !FCSRole.isWebmaster();
+      deleteMapBtn.addEventListener('click', async () => {
+        const id = document.getElementById('cave-maps-select').value;
+        const m = availableCaveMaps.find((x) => x.id === id);
+        if (!m) { alert('Pick a map in the list first.'); return; }
+        if (activeCaveMaps.has(id)) { alert('Take it off the map first (the × beside it under Active Cave Map Overlays), then delete it.'); return; }
+        const done = await deleteMapFile(id.replace('_', ':'), m.name, m.type === 'shapefile' ? 'shapefile — every part of it' : 'GeoTIFF');
+        if (!done) return;
+        await loadAvailableCaveMaps();
+        if (window.MapPairing) window.MapPairing.load();
+      });
+    }
     if (addMapBtn) {
       addMapBtn.addEventListener('click', addSelectedCaveMap);
     }
@@ -10846,6 +10861,21 @@ window.addEventListener('error', function(e) {
       return data;
     } catch (err) {
       alert(`Couldn't rename it: ${err.message}`);
+      return null;
+    }
+  }
+
+  // Webmasters: delete a map file for good (POST /api/cave-maps/delete),
+  // after a confirm. Resolves the server's reply, or null.
+  async function deleteMapFile(key, label, kindNote) {
+    if (!confirm(`Delete ${label}${kindNote ? ` (${kindNote})` : ''} from the server?\n\nThis can't be undone. Its pairing with a cave is removed too.`)) return null;
+    try {
+      const res = await fetch('/api/cave-maps/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `The server said ${res.status}`);
+      return data;
+    } catch (err) {
+      alert(`Couldn't delete it: ${err.message}`);
       return null;
     }
   }
@@ -11659,6 +11689,28 @@ window.addEventListener('error', function(e) {
       });
     }
 
+    let deleteBtn = null;
+    if (FCSRole.isWebmaster()) {
+      deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'btn-danger';
+      deleteBtn.style.cssText = 'padding: 10px 20px; font-size: 16px; margin-left: 8px;';
+      deleteBtn.textContent = '🗑 Delete';
+      deleteBtn.title = 'Delete this map file from the server';
+      deleteBtn.addEventListener('click', async () => {
+        const done = await deleteMapFile(`scan:${map.filename}`, map.filename);
+        if (!done) return;
+        await loadCaveMapsCollection();
+        const dd = document.getElementById('cave-maps-dropdown');
+        if (dd) dd.value = '';
+        const pv = document.getElementById('cave-map-preview');
+        if (pv) pv.style.display = 'none';
+        const nm = document.getElementById('no-map-selected');
+        if (nm) nm.style.display = 'block';
+        if (window.MapPairing) window.MapPairing.load();
+      });
+    }
+
     // --- Open in the Map Georeferencer (unless a webmaster has hidden it) ---
     let georefBtn = null;
     const georefTool = document.querySelector('[data-map-tool="georeferencer"]');
@@ -11697,6 +11749,7 @@ window.addEventListener('error', function(e) {
     buttonContainer.appendChild(downloadBtn);
     if (georefBtn) buttonContainer.appendChild(georefBtn);
     if (renameBtn) buttonContainer.appendChild(renameBtn);
+    if (deleteBtn) buttonContainer.appendChild(deleteBtn);
 
     // --- Create info block ---
     const infoDiv = document.createElement('div');
