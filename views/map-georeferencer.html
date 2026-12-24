@@ -288,9 +288,9 @@
       <div class="s1-bar">
         <span class="hint" id="s1count">No pages loaded</span>
         <div class="pager" id="pager" hidden>
-          <button class="btn ghost small" id="pgPrev" title="The 10 pages before these">◀ Prev</button>
+          <button class="btn ghost small" id="pgPrev" title="The pages before these">◀ Prev</button>
           <span class="hint" id="pgInfo"></span>
-          <button class="btn ghost small" id="pgNext" title="The next 10 pages">Next ▶</button>
+          <button class="btn ghost small" id="pgNext" title="The next pages">Next ▶</button>
           <label class="hint" style="display:flex;align-items:center;gap:5px">Go to page <input id="pgGo" type="number" min="1" style="width:70px;padding:4px 6px"></label>
         </div>
         <div class="spacer"></div>
@@ -776,7 +776,7 @@ $('addMoreInput').addEventListener('change',e=>{
 // pages would otherwise draw hundreds of previews at once and run the
 // browser out of memory. Previews are drawn one after another, only for the
 // pages on screen; picks are kept while paging through.
-const PAGE_SIZE=10;
+const PAGE_SIZE=25;
 let pageView=0, thumbJob=0;
 function addPage(rec){
   rec.idx=pages.length+1; rec.sel=false; rec.el=null;
