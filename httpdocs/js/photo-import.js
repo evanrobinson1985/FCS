@@ -195,9 +195,10 @@
       const r = rows.get(g.key) || {};
       if (r.cave) matched.push([g, r]); else if (r.choose) choose.push([g, r]); else loose.push([g, r]);
     }
+    const preset = choose.filter(([, r]) => r.pick).length;
     const already = matched.reduce((n, [, r]) => n + (r.already ? r.already.length : 0), 0);
     const toAdd = matched.reduce((n, [g, r]) => n + g.files.length - (r.already ? r.already.length : 0), 0);
-    out.appendChild(el('p', `${photos.size} photos found. ${toAdd} will be added to ${matched.length} cave${matched.length === 1 ? '' : 's'}${already ? `; ${already} were added before and are skipped` : ''}. ${choose.length + loose.length} group${choose.length + loose.length === 1 ? '' : 's'} need a cave picked (or are skipped).${copies.length ? ` ${copies.length} exact cop${copies.length === 1 ? 'y' : 'ies'} of other photos left out.` : ''}${skipped.length ? ` ${skipped.length} other file${skipped.length === 1 ? '' : 's'} (not photos) left out.` : ''}`, 'font-weight:600;'));
+    out.appendChild(el('p', `${photos.size} photos found. ${toAdd} will be added to ${matched.length} cave${matched.length === 1 ? '' : 's'}${already ? `; ${already} were added before and are skipped` : ''}. ${choose.length + loose.length} group${choose.length + loose.length === 1 ? '' : 's'} need${choose.length + loose.length === 1 ? 's' : ''} a check${preset ? ` (${preset} already filled in with the closest match)` : ''}; anything left on "Skip" isn't added.${copies.length ? ` ${copies.length} exact cop${copies.length === 1 ? 'y' : 'ies'} of other photos left out.` : ''}${skipped.length ? ` ${skipped.length} other file${skipped.length === 1 ? '' : 's'} (not photos) left out.` : ''}`, 'font-weight:600;'));
 
     if (matched.length) {
       const d = el('details'); d.appendChild(el('summary', `Matched (${matched.length})`, 'cursor:pointer;font-weight:600;'));
@@ -213,7 +214,7 @@
     }
 
     if (choose.length || loose.length) {
-      out.appendChild(el('p', 'Pick a cave for these, or leave them on "skip". Start typing a name or ID to search.', 'margin:10px 0 4px;'));
+      out.appendChild(el('p', 'Check these. The closest match is filled in where one is clear; change it, search for another cave (type a name or ID), or set it to "Skip these".', 'margin:10px 0 4px;'));
       const t = el('table', undefined, 'border-collapse:collapse;font-size:13px;');
       const addRow = (g, r, control) => {
         const tr = el('tr');
@@ -226,17 +227,22 @@
         tr.appendChild(td);
         t.appendChild(tr);
       };
+      const search = (ph) => { const inp = el('input', undefined, 'width:280px;max-width:100%;padding:4px;'); inp.type = 'search'; inp.placeholder = ph; inp.setAttribute('list', 'photo-import-caves'); inp.className = 'pick-inp'; return inp; };
       for (const [g, r] of choose) {
-        const sel = el('select'); sel.className = 'photo-import-pick'; sel.dataset.key = g.key;
+        const box = el('div'); box.className = 'photo-import-pick'; box.dataset.key = g.key;
+        const sel = el('select', undefined, 'max-width:100%;'); sel.className = 'pick-sel';
         sel.appendChild(new Option('Skip these', ''));
         r.choose.forEach((c) => sel.appendChild(new Option(`${c.id} — ${c.name}${c.county ? ` (${c.county})` : ''}`, c.id)));
-        addRow(g, r, sel);
+        if (r.pick) sel.value = r.pick;
+        const inp = search('…or search for another cave');
+        inp.style.marginTop = '3px';
+        box.append(sel, el('br'), inp);
+        addRow(g, r, box);
       }
       for (const [g, r] of loose) {
-        const inp = el('input', undefined, 'width:280px;padding:4px;');
-        inp.type = 'search'; inp.placeholder = 'Skip (or type a cave)'; inp.setAttribute('list', 'photo-import-caves');
-        inp.className = 'photo-import-pick'; inp.dataset.key = g.key;
-        addRow(g, r, inp);
+        const box = el('div'); box.className = 'photo-import-pick'; box.dataset.key = g.key;
+        box.appendChild(search('Skip (or type a cave)'));
+        addRow(g, r, box);
       }
       out.appendChild(t);
     }
@@ -253,8 +259,9 @@
     for (const c of document.querySelectorAll('.photo-import-pick')) {
       const g = state.groups.find((x) => x.key === c.dataset.key);
       if (!g) continue;
-      const id = c.tagName === 'SELECT' ? c.value : pickedId(c.value);
-      if (id === null) bad.push(c.value);
+      const inp = c.querySelector('.pick-inp'), sel = c.querySelector('.pick-sel');
+      let id = inp && inp.value.trim() ? pickedId(inp.value) : (sel ? sel.value : '');
+      if (id === null) { bad.push(inp.value); id = ''; }
       g.caveId = id || undefined;
     }
     if (bad.length) { alert(`Pick the cave from the list for: ${bad.slice(0, 5).join(', ')}`); return; }

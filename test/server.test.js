@@ -2105,6 +2105,30 @@ describe("photo import", () => {
       assert.match(list[0].html, /Photos from Test photo files/);
       assert.equal(list[0].images.length, 2);
 
+      // names spelled differently on the site: found through the narrative
+      // imported from the same report entry, or preselected by close spelling
+      caves.push({ id: "ZPI0004", name: "7 Chimneys", county: "Marion" }, { id: "ZPI0005", name: "Seven Chimney Cave", county: "Levy" }, { id: "ZPI0006", name: "Unrelated Hole", county: "Levy" });
+      mine.push(...caves.slice(-3));
+      const report = "Seven chimneys running up through the roof, with a long crawl to a lower room and a pool.";
+      fs.writeFileSync(path.join(dir, "ZPI0004.json"), JSON.stringify([{ id: "ZPI0004", user: "webmaster1", html: `<p>${report}</p><p><em>Source: Caves report</em></p>`, timestamp: "2020-01-01" }]));
+      const fuzzy = (await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups: [
+        { key: "0067", files: ["0067-R01-P01.jpg"], name: "Seven Chimneys Cave", county: "Marion", aka: [], text: report },
+        { key: "0068", files: ["0068-R01-P01.jpg"], name: "Seven Chimneys Cave", county: "Levy", aka: [] },
+        { key: "0069", files: ["0069-R01-P01.jpg"], name: "Completely Different", county: "Levy", aka: [] },
+      ] })).body.groups;
+      assert.equal(fuzzy[0].cave.id, "ZPI0004", "the cave the report's narrative went to");
+      assert.equal(fuzzy[1].pick, "ZPI0005", "closest spelling in its county, filled in");
+      assert.equal(fuzzy[1].choose[0].id, "ZPI0005");
+      assert.equal(fuzzy[2].pick, undefined, "nothing close: left for the webmaster");
+      // the same name in another county is offered, never filled in
+      const elsewhere = (await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups: [
+        { key: "0070", files: ["0070-R01-P01.jpg"], name: "Unrelated Hole", county: "Pasco", aka: [] },
+        { key: "0071", files: ["0071-R01-P01.jpg"], name: "Unrelated Hole Cave System", county: "Levy", aka: [] },
+      ] })).body.groups;
+      assert.equal(elsewhere[0].choose[0].id, "ZPI0006");
+      assert.equal(elsewhere[0].pick, undefined);
+      assert.equal(elsewhere[1].pick, "ZPI0006", "a name cut short in the database still fills in");
+
       // only real uploaded photos, only webmasters
       r = await request(app).post("/api/narratives/photo-import/attach").set(auth).send({ caveId: "ZPI0003", source, photos: [{ url: "https://evil.example/x.jpg", name: "x.jpg" }] });
       assert.equal(r.status, 400);

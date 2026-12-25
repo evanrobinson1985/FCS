@@ -8100,12 +8100,48 @@ function importedPhotoNames(list, source) {
   return out;
 }
 
+// Which cave already has each narrative (by its words): the narrative
+// import put each report entry on a cave - matched, or picked by the
+// webmaster - so a photo's report entry finds the same cave through it.
+function narrativeWordsIndex() {
+  const index = new Map(); // words -> Set of cave ids
+  let files = [];
+  try { files = fs.readdirSync(NARRATIVE_DIR); } catch { return index; }
+  for (const f of files) {
+    const id = f.endsWith(".json") ? f.slice(0, -5) : "";
+    if (!isSafeRecordId(id)) continue;
+    for (const n of loadNarrativeList(id)) {
+      if (!n || typeof n.html !== "string") continue;
+      const w = narrativeWords(n.html);
+      if (w.length < 40) continue;
+      if (!index.has(w)) index.set(w, new Set());
+      index.get(w).add(id);
+    }
+  }
+  return index;
+}
+// How alike two cave names are, 0-1, ignoring "cave", "sink", "the" and the
+// like (letter pairs in common), so "Seven Chimneys Cave" finds "7 Chimney Cave"
+// only when the numbers are words too - close spellings, not meanings.
+function caveNameLikeness(a, b) {
+  const pairs = (t) => { const x = looseCaveName(t).replace(/\s+/g, " "); const out = []; for (let i = 0; i < x.length - 1; i++) out.push(x.slice(i, i + 2)); return out; };
+  const pa = pairs(a), pb = pairs(b);
+  if (!pa.length || !pb.length) return normCaveName(a) === normCaveName(b) ? 1 : 0;
+  const counts = new Map();
+  for (const x of pb) counts.set(x, (counts.get(x) || 0) + 1);
+  let same = 0;
+  for (const x of pa) { const c = counts.get(x) || 0; if (c) { same++; counts.set(x, c - 1); } }
+  return (2 * same) / (pa.length + pb.length);
+}
+
 app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole("webmaster"), largeJson, (req, res) => {
   const { groups } = req.body || {};
   const source = typeof req.body.source === "string" ? req.body.source.trim().slice(0, 200) : "";
   if (!source) return res.status(400).json({ error: "Say where these photos came from." });
   if (!Array.isArray(groups) || !groups.length || groups.length > 3000) return res.status(400).json({ error: "No photos to import." });
   const matchByName = caveNameMatcher();
+  const byWords = narrativeWordsIndex();
+  const named = caveDatabase.filter((c) => c && isSafeRecordId(c.id) && c.name);
   const out = [];
   for (const g of groups) {
     const key = g && typeof g.key === "string" ? g.key.slice(0, 200) : "";
@@ -8113,9 +8149,13 @@ app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole(
     if (!key || !files.length) continue;
     const row = { key, files: files.length };
     let candidates = [], otherCounty = false;
+    const reportWords = typeof g.text === "string" && g.text.trim() ? narrativeWords(importedNarrativeHtml(g.text.slice(0, 50000), "")) : "";
+    const viaNarrative = reportWords ? [...(byWords.get(reportWords) || [])].map((id) => caveDatabase.find((c) => c && c.id === id)).filter(Boolean) : [];
     if (typeof g.caveId === "string" && g.caveId) {
       const cave = caveDatabase.find((c) => c && c.id === g.caveId);
       if (cave) candidates = [cave];
+    } else if (viaNarrative.length === 1) {
+      candidates = viaNarrative;
     } else if (typeof g.name === "string" && g.name.trim()) {
       const m = matchByName({ name: g.name.slice(0, 200), county: typeof g.county === "string" ? g.county.slice(0, 60) : "", aka: g.aka });
       candidates = m.caves;
@@ -8131,9 +8171,34 @@ app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole(
       row.cave = label(cave);
       row.already = files.filter((f) => done.has(f));
       row.into = fromReport ? "report" : list.some((n) => n && n.photoImport === source) ? "photos" : "new";
-    } else if (candidates.length) {
-      row.choose = candidates.slice(0, 20).map(label);
-      row.reason = otherCounty ? `No cave of this name in ${String(g.county || "its").slice(0, 60)} County` : "More than one cave has this name";
+    } else if (typeof g.name === "string" && g.name.trim()) {
+      // close spellings, best first; the county's own caves ahead of others
+      const counties = new Set(reportCounties(g.county));
+      const tried = [g.name, ...(Array.isArray(g.aka) ? g.aka : [])].filter((x) => typeof x === "string" && x.trim()).slice(0, 10);
+      const scored = named.map((c) => {
+        const names = [c.name, ...(Array.isArray(c.alsoKnownAs) ? c.alsoKnownAs : [])].filter((x) => typeof x === "string");
+        let best = 0, prefix = false;
+        for (const t of tried) for (const n of names) {
+          best = Math.max(best, caveNameLikeness(t, n));
+          // a name cut short in the database ("Seven Wells Comple")
+          const a = normCaveName(n), b = normCaveName(t);
+          if (a.length >= 10 && b.length > a.length && b.startsWith(a)) prefix = true;
+        }
+        return { c, score: prefix ? Math.max(best, 0.9) : best, prefix, here: counties.has(caveCountyName(c)) };
+      }).filter((x) => x.score >= 0.6 && (x.here || x.score >= 0.85));
+      scored.sort((a, b) => (b.here - a.here) || (b.prefix - a.prefix) || (b.score - a.score));
+      const exact = new Set(candidates.map((c) => c.id));
+      const list = [...candidates, ...viaNarrative, ...scored.map((x) => x.c)].filter((c, i, all) => all.findIndex((o) => o.id === c.id) === i).slice(0, 10);
+      if (list.length) {
+        row.choose = list.map(label);
+        const top = scored[0], next = scored[1];
+        // filled in only when it's clearly the one, and never a cave in
+        // another county (the same name often belongs to several springs)
+        if (!candidates.length && top && top.here && top.score >= 0.85 && !(next && next.here && next.prefix === top.prefix && next.score > top.score - 0.1)) row.pick = top.c.id;
+        row.reason = candidates.length > 1 ? "More than one cave has this name"
+          : candidates.length === 1 && otherCounty ? `Only a cave of this name in another county`
+          : exact.size ? "" : row.pick ? "Closest name in its county - check it" : "No cave by this exact name; closest names";
+      }
     }
     out.push(row);
   }
