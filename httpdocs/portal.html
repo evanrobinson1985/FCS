@@ -711,6 +711,10 @@
 <div class="cave-maps-controls control-bar-horizontal" data-map-tool="cave-map-overlays">
   <div class="control-block">
     <label for="cave-maps-select">Add Cave Map Overlay:</label>
+    <input type="search" id="cave-maps-overlay-search" placeholder="🔍 Search overlays…" autocomplete="off" style="width: 200px; padding: 4px 6px; margin-bottom: 4px; box-sizing: border-box;">
+    <select id="cave-maps-overlay-type" title="Show only one kind of overlay" style="width: 200px; margin-bottom: 4px;">
+      <option value="">All types</option>
+    </select>
     <select id="cave-maps-select" style="width: 200px;">
       <option value="">-- Select a cave map to add --</option>
     </select>
@@ -10794,6 +10798,12 @@ window.addEventListener('error', function(e) {
     const clearAllBtn = document.getElementById('clear-all-cave-maps');
     const downloadAllBtn = document.getElementById('download-all-active-maps');
     
+    // Overlay search (as you type) and type filter
+    const overlaySearch = document.getElementById('cave-maps-overlay-search');
+    if (overlaySearch) overlaySearch.addEventListener('input', populateCaveMapDropdown);
+    const overlayType = document.getElementById('cave-maps-overlay-type');
+    if (overlayType) overlayType.addEventListener('change', populateCaveMapDropdown);
+
     const renameMapBtn = document.getElementById('rename-cave-map-btn');
     if (renameMapBtn) {
       renameMapBtn.hidden = !FCSRole.isWebmaster();
@@ -11360,10 +11370,32 @@ window.addEventListener('error', function(e) {
     }
   }
 
-  // Populate the cave map dropdown
+  // The overlay type filter: the kinds in the list (GeoTIFF, Shapefile),
+  // with how many of each; the one picked stays picked if still there
+  const OVERLAY_TYPE_NAMES = { geotiff: 'GeoTIFF', shapefile: 'Shapefile' };
+  function fillOverlayTypes() {
+    const sel = document.getElementById('cave-maps-overlay-type');
+    if (!sel) return;
+    const was = sel.value;
+    const counts = {};
+    availableCaveMaps.forEach((m) => { counts[m.type] = (counts[m.type] || 0) + 1; });
+    sel.innerHTML = `<option value="">All types (${availableCaveMaps.length})</option>`;
+    Object.keys(counts).sort().forEach((t) => {
+      const o = document.createElement('option');
+      o.value = t; o.textContent = `${OVERLAY_TYPE_NAMES[t] || t.toUpperCase()} (${counts[t]})`;
+      sel.appendChild(o);
+    });
+    sel.value = counts[was] ? was : '';
+  }
+
+  // Populate the cave map dropdown (keeping the overlay search and type)
   function populateCaveMapDropdown() {
     const select = document.getElementById('cave-maps-select');
     if (!select) return;
+    fillOverlayTypes();
+    const was = select.value;
+    const term = ((document.getElementById('cave-maps-overlay-search') || {}).value || '').toLowerCase().trim();
+    const type = (document.getElementById('cave-maps-overlay-type') || {}).value || '';
     
     select.innerHTML = '<option value="">-- Select a cave map --</option>';
     
@@ -11375,14 +11407,27 @@ window.addEventListener('error', function(e) {
       select.appendChild(option);
       return;
     }
+
+    const shown = availableCaveMaps.filter((m) =>
+      (!type || m.type === type) &&
+      (!term || String(m.name || '').toLowerCase().includes(term) || String(m.filename || '').toLowerCase().includes(term)));
+    if (!shown.length) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'No overlays match';
+      option.disabled = true;
+      select.appendChild(option);
+      return;
+    }
     
-    availableCaveMaps.forEach(map => {
+    shown.forEach(map => {
       const option = document.createElement('option');
       option.value = map.id;
       const sizeStr = formatFileSize(map.size || 0);
       option.textContent = `${map.name} (${map.type.toUpperCase()}) - ${sizeStr}${map.pendingReview ? ' - waiting for approval' : ''}`;
       select.appendChild(option);
     });
+    if (was && shown.some((m) => m.id === was)) select.value = was;
   }
 
   // Format file size
