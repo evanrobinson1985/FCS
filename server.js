@@ -5067,7 +5067,7 @@ try {
 // or cave index) parse their own, larger bodies - and only after the login and
 // role checks, so nobody can make the server read and parse megabytes of JSON
 // without being signed in.
-const LARGE_JSON_PATHS = new Set(["/api/save-cave-database", "/save-narrative", "/api/narratives/import", "/api/caves/import-missing"]);
+const LARGE_JSON_PATHS = new Set(["/api/save-cave-database", "/save-narrative", "/api/narratives/import", "/api/caves/import-missing", "/api/narratives/photo-import/preview", "/api/narratives/photo-import/attach"]);
 const smallJson = express.json({ limit: "100kb" });
 const largeJson = express.json({ limit: "10mb" });
 app.use((req, res, next) => (LARGE_JSON_PATHS.has(req.path) ? next() : smallJson(req, res, next)));
@@ -8070,6 +8070,119 @@ app.post("/api/narratives/import", authenticateToken, requireRole("webmaster"), 
     console.log(`Narrative import by ${req.user.username}: ${result.matched.length} added, ${result.already.length} already in, ${result.unmatched.length} unmatched, ${result.filled.length} cave(s) given survey fields`);
   }
   res.json({ preview: !!preview, source, ...result });
+});
+
+// ---- Importing a batch of photos into cave narratives -----------------------
+// Website Management > Import Photos (httpdocs/js/photo-import.js). The
+// photos come from a collection named by the survey's file numbers
+// ("0341-R01-P03.jpg"); the cave report says which cave each file number
+// is (name and county), and that's matched to the database like the
+// narrative import does. The browser uploads each photo to the data server
+// itself, then this adds the uploaded photos to the cave's narrative: the
+// one imported from that same report entry when there is one, otherwise a
+// narrative of its own ("Photos from <source>"). A photo already added
+// (same file name from the same source) is never added twice.
+const PHOTO_IMPORT_NAME = /^[^/\\]{1,200}$/;
+function loadNarrativeList(caveId) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(NARRATIVE_DIR, `${caveId}.json`), "utf8"));
+    return Array.isArray(data) ? data : data && data.user ? [data] : [];
+  } catch {
+    return [];
+  }
+}
+// File names from this source already in the cave's narratives
+function importedPhotoNames(list, source) {
+  const out = new Set();
+  for (const n of list) for (const im of (n && Array.isArray(n.images) ? n.images : [])) {
+    if (im && im.importedFrom === source && typeof im.importName === "string") out.add(im.importName);
+  }
+  return out;
+}
+
+app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole("webmaster"), largeJson, (req, res) => {
+  const { groups } = req.body || {};
+  const source = typeof req.body.source === "string" ? req.body.source.trim().slice(0, 200) : "";
+  if (!source) return res.status(400).json({ error: "Say where these photos came from." });
+  if (!Array.isArray(groups) || !groups.length || groups.length > 3000) return res.status(400).json({ error: "No photos to import." });
+  const matchByName = caveNameMatcher();
+  const out = [];
+  for (const g of groups) {
+    const key = g && typeof g.key === "string" ? g.key.slice(0, 200) : "";
+    const files = Array.isArray(g && g.files) ? g.files.filter((f) => typeof f === "string" && PHOTO_IMPORT_NAME.test(f)).slice(0, 2000) : [];
+    if (!key || !files.length) continue;
+    const row = { key, files: files.length };
+    let candidates = [], otherCounty = false;
+    if (typeof g.caveId === "string" && g.caveId) {
+      const cave = caveDatabase.find((c) => c && c.id === g.caveId);
+      if (cave) candidates = [cave];
+    } else if (typeof g.name === "string" && g.name.trim()) {
+      const m = matchByName({ name: g.name.slice(0, 200), county: typeof g.county === "string" ? g.county.slice(0, 60) : "", aka: g.aka });
+      candidates = m.caves;
+      otherCounty = candidates.length > 0 && !m.sameCounty;
+    }
+    const label = (c) => ({ id: c.id, name: String(c.name || ""), county: caveCountyLabel(c) ? `${caveCountyLabel(c)} County` : "" });
+    if (candidates.length === 1 && !otherCounty) {
+      const cave = candidates[0];
+      const list = loadNarrativeList(cave.id);
+      const done = importedPhotoNames(list, source);
+      const words = typeof g.text === "string" && g.text.trim() ? narrativeWords(importedNarrativeHtml(g.text.slice(0, 50000), "")) : null;
+      const fromReport = words ? list.find((n) => n && typeof n.html === "string" && isSameNarrative(narrativeWords(n.html), words)) : null;
+      row.cave = label(cave);
+      row.already = files.filter((f) => done.has(f));
+      row.into = fromReport ? "report" : list.some((n) => n && n.photoImport === source) ? "photos" : "new";
+    } else if (candidates.length) {
+      row.choose = candidates.slice(0, 20).map(label);
+      row.reason = otherCounty ? `No cave of this name in ${String(g.county || "its").slice(0, 60)} County` : "More than one cave has this name";
+    }
+    out.push(row);
+  }
+  res.set("Cache-Control", "no-store").json({ source, groups: out });
+});
+
+app.post("/api/narratives/photo-import/attach", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json({ limit: "1mb" }), (req, res) => {
+  const { caveId, photos } = req.body || {};
+  const source = typeof req.body.source === "string" ? req.body.source.trim().slice(0, 200) : "";
+  const text = typeof req.body.text === "string" ? req.body.text.slice(0, 50000) : "";
+  if (!source) return res.status(400).json({ error: "Say where these photos came from." });
+  if (!isSafeRecordId(caveId)) return res.status(400).json({ error: "Pick a cave." });
+  const cave = caveDatabase.find((c) => c && c.id === caveId);
+  if (!cave) return res.status(404).json({ error: "That cave isn't in the database." });
+  const clean = (Array.isArray(photos) ? photos : []).slice(0, 500).filter((p) => p && typeof p.url === "string" && /^\/cave-pictures\/[A-Za-z0-9._-]{1,200}$/.test(p.url) && typeof p.name === "string" && PHOTO_IMPORT_NAME.test(p.name));
+  if (!clean.length) return res.status(400).json({ error: "No photos to add." });
+  const list = loadNarrativeList(caveId);
+  const done = importedPhotoNames(list, source);
+  const fresh = clean.filter((p) => !done.has(p.name));
+  if (!fresh.length) return res.json({ ok: true, added: 0, skipped: clean.length });
+  // the narrative imported from the same report entry, else this source's photo narrative, else a new one
+  const words = text.trim() ? narrativeWords(importedNarrativeHtml(text, "")) : null;
+  let target = words ? list.find((n) => n && typeof n.html === "string" && isSameNarrative(narrativeWords(n.html), words)) : null;
+  if (!target) target = list.find((n) => n && n.photoImport === source) || null;
+  if (!target) {
+    target = {
+      id: cave.id,
+      name: String(cave.name || "").slice(0, 200),
+      html: sanitizeHtml(importedNarrativeHtml(`Photos from ${source}.`, ""), NARRATIVE_SANITIZE_OPTIONS),
+      user: req.user.username,
+      images: [],
+      timestamp: new Date().toISOString(),
+      importedFrom: source,
+      photoImport: source,
+    };
+    list.push(target);
+  }
+  if (!Array.isArray(target.images)) target.images = [];
+  for (const p of fresh) {
+    target.images.push({ url: p.url, alt: p.name.replace(/\.[^.]+$/, "").slice(0, 200), importName: p.name, importedFrom: source });
+  }
+  try {
+    writeFileAtomicSync(path.join(NARRATIVE_DIR, `${caveId}.json`), JSON.stringify(list, null, 2));
+  } catch (err) {
+    console.error(`Photo import: could not save ${caveId}:`, err.message);
+    return res.status(500).json({ error: `Could not save the narrative for ${caveId}.` });
+  }
+  console.log(`Photo import by ${req.user.username}: ${fresh.length} photo(s) added to ${caveId}`);
+  res.json({ ok: true, added: fresh.length, skipped: clean.length - fresh.length });
 });
 
 // ---- Adding caves from an old index ----------------------------------------

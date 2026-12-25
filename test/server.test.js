@@ -2052,6 +2052,71 @@ describe("X-Forwarded-Proto parsing (HTTPS-redirect middleware)", () => {
   });
 });
 
+describe("photo import", () => {
+  test("adds numbered photos to the narrative from the same report entry, picks by hand, and never twice", async () => {
+    const caves = app.caveDatabaseForTests();
+    const mine = [
+      { id: "ZPI0001", name: "Photo Bat Cave", county: "Alachua" },
+      { id: "ZPI0002", name: "Photo Twin Sink", county: "Alachua" },
+      { id: "ZPI0003", name: "Photo Twin Sink", county: "Alachua" },
+    ];
+    caves.push(...mine);
+    const dir = process.env.NARRATIVE_DIR;
+    const source = "Test photo files";
+    const text = "A cave with bats in it, visited many times by the survey over the years.";
+    try {
+      const auth = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+      // the narrative imported earlier from the report entry for this cave
+      fs.writeFileSync(path.join(dir, "ZPI0001.json"), JSON.stringify([{ id: "ZPI0001", user: "webmaster1", html: `<p>${text}</p><p><em>Source: Caves report</em></p>`, images: [], timestamp: "2020-01-01" }]));
+      const groups = [
+        { key: "0003", files: ["0003-R01-P01.jpg", "0003-R01-P02.jpg"], name: "Photo Bat Cave", county: "Alachua", aka: [], text },
+        { key: "0004", files: ["0004-R01-P01.jpg"], name: "Photo Twin Sink", county: "Alachua", aka: [] },
+        { key: "WSF-R01-P01.jpg", files: ["WSF-R01-P01.jpg"] },
+      ];
+      const pv = await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups });
+      assert.equal(pv.status, 200);
+      // a real report's entries are long: a batch of them is well over the site's usual 100 KB
+      const big = Array.from({ length: 100 }, (_, i) => ({ key: String(5000 + i), files: [`${5000 + i}-R01-P01.jpg`], name: `Nowhere ${i}`, county: "Alachua", text: "x ".repeat(2000) }));
+      assert.equal((await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups: big })).status, 200);
+      const rows = Object.fromEntries(pv.body.groups.map((g) => [g.key, g]));
+      assert.equal(rows["0003"].cave.id, "ZPI0001");
+      assert.equal(rows["0003"].into, "report");
+      assert.deepEqual(rows["0004"].choose.map((c) => c.id), ["ZPI0002", "ZPI0003"]);
+      assert.equal(rows["WSF-R01-P01.jpg"].cave, undefined);
+
+      const photos = [{ url: "/cave-pictures/a1.jpg", name: "0003-R01-P01.jpg" }, { url: "/cave-pictures/a2.jpg", name: "0003-R01-P02.jpg" }];
+      let r = await request(app).post("/api/narratives/photo-import/attach").set(auth).send({ caveId: "ZPI0001", source, text, photos });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.added, 2);
+      let list = JSON.parse(fs.readFileSync(path.join(dir, "ZPI0001.json"), "utf8"));
+      assert.equal(list.length, 1, "added to the report's narrative, not a new one");
+      assert.deepEqual(list[0].images.map((i) => i.url), ["/cave-pictures/a1.jpg", "/cave-pictures/a2.jpg"]);
+
+      r = await request(app).post("/api/narratives/photo-import/attach").set(auth).send({ caveId: "ZPI0001", source, text, photos });
+      assert.equal(r.body.added, 0, "the same photos again add nothing");
+      assert.deepEqual((await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups })).body.groups[0].already, ["0003-R01-P01.jpg", "0003-R01-P02.jpg"]);
+
+      // picked by hand, no report entry: a narrative of its own, reused next time
+      r = await request(app).post("/api/narratives/photo-import/attach").set(auth).send({ caveId: "ZPI0003", source, photos: [{ url: "/cave-pictures/b1.jpg", name: "WSF-R01-P01.jpg" }] });
+      assert.equal(r.body.added, 1);
+      await request(app).post("/api/narratives/photo-import/attach").set(auth).send({ caveId: "ZPI0003", source, photos: [{ url: "/cave-pictures/b2.jpg", name: "0004-R01-P01.jpg" }] });
+      list = JSON.parse(fs.readFileSync(path.join(dir, "ZPI0003.json"), "utf8"));
+      assert.equal(list.length, 1);
+      assert.match(list[0].html, /Photos from Test photo files/);
+      assert.equal(list[0].images.length, 2);
+
+      // only real uploaded photos, only webmasters
+      r = await request(app).post("/api/narratives/photo-import/attach").set(auth).send({ caveId: "ZPI0003", source, photos: [{ url: "https://evil.example/x.jpg", name: "x.jpg" }] });
+      assert.equal(r.status, 400);
+      const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+      assert.equal((await request(app).post("/api/narratives/photo-import/attach").set(member).send({ caveId: "ZPI0003", source, photos })).status, 403);
+    } finally {
+      for (const c of mine) { const i = caves.indexOf(c); if (i !== -1) caves.splice(i, 1); }
+      for (const c of mine) fs.rmSync(path.join(dir, `${c.id}.json`), { force: true });
+    }
+  });
+});
+
 describe("path traversal protection", () => {
   test("does not escape the narrative-image directory via a traversal filename", async () => {
     const token = await login("webmaster1", WEBMASTER_PASSWORD);

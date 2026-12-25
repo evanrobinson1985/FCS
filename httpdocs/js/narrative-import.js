@@ -31,7 +31,7 @@
       if (cur.brief && !/^no description\.?$/i.test(cur.brief)) parts.push(`Brief: ${cur.brief}`);
       if (cur.notes.length) parts.push(...cur.notes);
       if (cur.refs.length) parts.push('References:', ...cur.refs);
-      if (cur.name) entries.push({ ref: `File ${cur.file || '?'}: ${cur.name}`, name: cur.name, county: cur.county, aka: cur.aka, survey: cur.survey, text: parts.join('\n') });
+      if (cur.name) entries.push({ ref: `File ${cur.file || '?'}: ${cur.name}`, file: cur.file || '', name: cur.name, county: cur.county, aka: cur.aka, survey: cur.survey, text: parts.join('\n') });
       cur = null;
     };
     for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
@@ -228,5 +228,5 @@
     } finally { go.disabled = false; }
   };
 
-  window.FCSNarrativeImport = { parse };
+  window.FCSNarrativeImport = { parse, parseRecords, isRecordFile };
 })();

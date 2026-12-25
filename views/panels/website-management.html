@@ -357,6 +357,21 @@
       <div id="narrative-import-result" style="margin-top: 8px;"></div>
     </div>
 
+    <div class="control-section" id="photo-import-section">
+      <h4>Import Photos</h4>
+      <p style="margin-bottom: 6px;">Adds a collection of photos to the caves' narratives in one go. Photos named by the survey's file number, like <code>0341-R01-P03.jpg</code>, are matched to their cave through the <strong>cave report</strong> (the same plain-text "Caves Rept" file Import Narratives reads): file 0341 is the report's "Wakulla Spring Cave System", Wakulla County, matched by name and county. Each cave's photos go into its narrative from that report entry, or into a new narrative if it has none.</p>
+      <p style="margin-bottom: 10px;">"Check Photos" shows where each group goes before anything is uploaded. Photos without a number, or whose number isn't in the report, can be given a cave by hand or skipped. More than one report file can be chosen (for file numbers the main report doesn't have). Exact copies of the same picture are added only once per cave. Each photo is uploaded and virus-scanned like any narrative photo. Photos already added from the same source are skipped, so if it stops partway, run it again. Keep the page open while it runs.</p>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <label>Photos (zip or images): <input type="file" id="photo-import-files" accept=".zip,application/zip,image/*" multiple></label>
+        <label>Cave report (.txt, one or more): <input type="file" id="photo-import-report" accept=".txt,text/plain" multiple></label>
+        <input type="text" id="photo-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" value="Florida Cave Survey photo files (FCR-Foto Files)" title="Where the photos came from; recorded with each one">
+        <button type="button" class="btn-success" onclick="previewPhotoImport()">Check Photos</button>
+        <button type="button" class="btn-primary" id="photo-import-go" onclick="runPhotoImport()" hidden>Import</button>
+      </div>
+      <datalist id="photo-import-caves"></datalist>
+      <div id="photo-import-result" style="margin-top: 8px;"></div>
+    </div>
+
     <div class="control-section">
       <h4>Storage Path Diagnostics</h4>
       <p style="margin-bottom: 10px;">Shows exactly where the running server is reading/writing its data on disk right now - useful if something uploaded through Plesk's File Manager (narratives, cave maps, etc.) isn't showing up on the site, since that usually means a mismatch between where files were placed and where this app is actually looking. Shows folder paths and file names only, never file contents.</p>
