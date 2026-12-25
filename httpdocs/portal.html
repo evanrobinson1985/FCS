@@ -2854,7 +2854,9 @@
       // Clear existing caves layer
       cavesLayer.clearLayers();
 
-      // Update heatmap if it exists
+      // Update heatmap if it exists (a problem there mustn't stop the
+      // markers below from coming back)
+      try {
       if (map && heatmapLayer) {
         // Remove old heatmap layer if it's on the map
         if (map.hasLayer(heatmapLayer)) {
@@ -2881,6 +2883,7 @@
           updateHeatmapOpacity();
         }
       }
+      } catch (err) { console.error('Updating the heatmap failed:', err); }
 
       // Apply current filters and add markers to the map
       applyMapFilters();
@@ -2921,9 +2924,9 @@
       if (typeFilter !== 'all') {
         // Filter by cave type
         if (typeFilter === 'land') {
-          filteredCaves = filteredCaves.filter(cave => cave.type && cave.type.includes('Land'));
+          filteredCaves = filteredCaves.filter(cave => String(cave.type || '').includes('Land'));
         } else if (typeFilter === 'underwater') {
-          filteredCaves = filteredCaves.filter(cave => cave.type && cave.type.includes('Underwater'));
+          filteredCaves = filteredCaves.filter(cave => String(cave.type || '').includes('Underwater'));
         }
       }
       
@@ -2940,10 +2943,11 @@
         filteredCaves = filteredCaves.filter(cave => !cave.mapType || cave.mapType === 'U');
       }
 
-      // Add filtered caves to the map
-      filteredCaves.forEach(cave => {
+      // Add filtered caves to the map. One cave whose marker can't be built
+      // (an odd value in its record) is skipped, not the rest of the map.
+      const addCaveMarker = (cave) => {
         // Determine marker color based on cave type and entry status
-        let markerColor = cave.type && cave.type.includes('Underwater') ? 
+        let markerColor = String(cave.type || '').includes('Underwater') ? 
           mapIcons.underwaterCave.color : mapIcons.landCave.color;
           
         if (cave.entryStatus === 'C') {
@@ -3187,6 +3191,9 @@
         // Add marker to the caves layer
         marker.caveId = cave.id; // (found by focusOnCave)
         cavesLayer.addLayer(marker);
+      };
+      filteredCaves.forEach((cave) => {
+        try { addCaveMarker(cave); } catch (err) { console.error(`Couldn't put cave ${cave && cave.id} on the map:`, err); }
       });
       
       // If no caves match the filter, show a message - but only when there
@@ -3241,40 +3248,55 @@
     
     // Focus on a specific cave on the map
     function focusOnCave(caveId, lat, lng) {
-      // Reset active submission ID
-      activeSubmissionId = null;
-      
-      // Reset filters
-      document.getElementById('map-filter-county').value = 'all';
-      document.getElementById('map-filter-type').value = 'all';
-      document.getElementById('map-filter-status').value = 'all';
-      document.getElementById('map-filter-map-status').value = 'all';
-      
-      // Clear and reload map markers
-      loadCavesToMap();
-      
-      // Zoom to the specific cave, with its marker in the middle of the
-      // map (the map was hidden until now, so it measures itself first)
+      // The map is made when its tab first opens; make sure it exists
+      if (!map && typeof initializeMap === 'function') { try { initializeMap(); } catch (err) { console.error(err); } }
+      if (!map) return;
+
+      // Zoom to the cave first, with its marker in the middle of the map
+      // (the map was hidden until now, so it measures itself first), so
+      // nothing below can stop that from happening
       map.invalidateSize();
       map.setView([lat, lng], 16, { animate: false });
-      
-      // Find and open the popup for this cave - without moving the map to
-      // fit it, so the cave stays centred even if the card runs off the edge
-      cavesLayer.eachLayer(function(layer) {
-        if (layer.caveId !== caveId || !layer.getPopup()) return;
-        const popup = layer.getPopup();
-        const autoPan = popup.options.autoPan;
-        popup.options.autoPan = false;
-        layer.openPopup();
-        popup.options.autoPan = autoPan;
+
+      // Show every cave again: no filter may hide this one
+      activeSubmissionId = null;
+      ['map-filter-county', 'map-filter-type', 'map-filter-status', 'map-filter-map-status'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = 'all';
       });
-      // (and again once the map tab has finished showing), with the map
-      // itself scrolled into view - it's below the map tools on the page
+      try { loadCavesToMap(); } catch (err) { console.error('Reloading the map markers failed:', err); }
+
+      // Open this cave's card without moving the map to fit it, so the cave
+      // stays centred even if the card runs off the edge. If its marker
+      // isn't there, a card with its name opens at the spot instead.
+      const openCard = () => {
+        let found = false;
+        if (cavesLayer) cavesLayer.eachLayer(function(layer) {
+          if (layer.caveId !== caveId || !layer.getPopup()) return;
+          found = true;
+          if (layer.isPopupOpen && layer.isPopupOpen()) return;
+          const popup = layer.getPopup();
+          const autoPan = popup.options.autoPan;
+          popup.options.autoPan = false;
+          layer.openPopup();
+          popup.options.autoPan = autoPan;
+        });
+        if (!found) {
+          const cave = caveDataStore.find((c) => c.id === caveId) || {};
+          L.popup({ autoPan: false }).setLatLng([lat, lng])
+            .setContent(`<strong>${escapeStatsHtml(cave.name || caveId)}</strong><br>${escapeStatsHtml(caveId)}`).openOn(map);
+        }
+      };
+      openCard();
+      // and again once the map tab has finished showing (its own setup runs
+      // a moment after the tab opens), with the map scrolled into view -
+      // it's below the map tools on the page
       setTimeout(() => {
         map.invalidateSize();
-        map.panTo([lat, lng], { animate: false });
+        map.setView([lat, lng], Math.max(map.getZoom(), 16), { animate: false });
+        openCard();
         map.getContainer().scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 150);
+      }, 350);
     }
     
     // Show all caves from a specific submission on the map
@@ -4200,8 +4222,8 @@ function updateStatistics() {
   document.getElementById('total-entrances').textContent = countTotalEntrances(caveDataStore);
 
   // Count by type
-  const landCaves = distinctCaves.filter(cave => cave.type && cave.type.includes('Land')).length;
-  const underwaterCaves = distinctCaves.filter(cave => cave.type && cave.type.includes('Underwater')).length;
+  const landCaves = distinctCaves.filter(cave => String(cave.type || '').includes('Land')).length;
+  const underwaterCaves = distinctCaves.filter(cave => String(cave.type || '').includes('Underwater')).length;
   document.getElementById('land-caves').textContent = landCaves;
   document.getElementById('underwater-caves').textContent = underwaterCaves;
 
@@ -7728,7 +7750,7 @@ window.addEventListener('error', function(e) {
         const key = `${roundedLat},${roundedLng}`;
         
         // Underwater caves get higher base intensity
-        const baseIntensity = cave.type && cave.type.includes('Underwater') ? 0.8 : 0.5;
+        const baseIntensity = String(cave.type || '').includes('Underwater') ? 0.8 : 0.5;
         
         if (locationMap.has(key)) {
           // Increase intensity for overlapping points
@@ -8206,7 +8228,7 @@ window.addEventListener('error', function(e) {
       // Add markers for all matching caves
       matchingCaves.forEach(cave => {
         // Determine marker color based on cave type and entry status
-        let markerColor = cave.type && cave.type.includes('Underwater') ? 
+        let markerColor = String(cave.type || '').includes('Underwater') ? 
           mapIcons.underwaterCave.color : mapIcons.landCave.color;
           
         if (cave.entryStatus === 'C') {
