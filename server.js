@@ -8202,6 +8202,11 @@ app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole(
           // a name cut short in the database ("Seven Wells Comple")
           const a = normCaveName(n), b = normCaveName(t);
           if (a.length >= 10 && b.length > a.length && b.startsWith(a)) prefix = true;
+          // one name is the other with a word added ("Brooksville Ridge Cave",
+          // "Brooksville Ridge Crystal Cave"): two or more real words in common
+          const wa = looseCaveName(n).split(" ").filter(Boolean), wb = looseCaveName(t).split(" ").filter(Boolean);
+          const [few, many] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+          if (few.length >= 2 && few.every((w) => many.includes(w))) prefix = true;
         }
         return { c, score: prefix ? Math.max(best, 0.9) : best, prefix, here: counties.has(caveCountyName(c)) };
       }).filter((x) => x.score >= 0.6 && (x.here || x.score >= 0.85));

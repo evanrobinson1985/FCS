@@ -163,6 +163,7 @@
     const source = $('photo-import-source').value.trim();
     if (!files.length) { out.appendChild(el('p', 'Choose the zip of photos first.', 'color:#b3261e;')); return; }
     if (!source) { out.appendChild(el('p', 'Say where the photos came from (the "source" box).', 'color:#b3261e;')); return; }
+    forgetPhotos();
     out.appendChild(el('p', 'Reading the photos…'));
     try {
       const { photos, skipped } = await collectPhotos(files);
@@ -186,10 +187,67 @@
     }
   };
 
+  // ---- Seeing the photos: thumbnails (loaded as they scroll into view) and
+  // a full-size viewer, so a photo with no cave can be matched by eye
+  const urls = new Map(); // photo name -> object URL
+  async function photoUrl(name) {
+    if (!urls.has(name)) {
+      const blob = await state.photos.get(name).get();
+      urls.set(name, URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: typeOf(name) })));
+    }
+    return urls.get(name);
+  }
+  function forgetPhotos() { for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); }
+  let seen = null;
+  function thumbs(files) {
+    const strip = el('div', undefined, 'display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;');
+    const shown = files.slice(0, 8);
+    shown.forEach((name, i) => {
+      const img = el('img', undefined, 'width:56px;height:56px;object-fit:cover;border:1px solid #ccc;border-radius:3px;background:#f1f5f9;cursor:zoom-in;');
+      img.alt = name; img.title = name; img.dataset.photo = name;
+      img.addEventListener('click', () => viewer(files, i));
+      strip.appendChild(img);
+      if (seen) seen.observe(img); else photoUrl(name).then((u) => { img.src = u; }).catch(() => {});
+    });
+    if (files.length > shown.length) {
+      const more = el('button', `+${files.length - shown.length}`, 'width:56px;height:56px;border:1px solid #ccc;border-radius:3px;background:#f8fafc;cursor:pointer;');
+      more.type = 'button';
+      more.addEventListener('click', () => viewer(files, shown.length));
+      strip.appendChild(more);
+    }
+    return strip;
+  }
+  function viewer(files, start) {
+    let i = start;
+    const wrap = el('div', undefined, 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;');
+    const img = el('img', undefined, 'max-width:100%;max-height:calc(100vh - 110px);object-fit:contain;background:#fff;');
+    const cap = el('div', '', 'color:#fff;margin:8px 0;font-size:14px;text-align:center;word-break:break-all;');
+    const bar = el('div', undefined, 'display:flex;gap:10px;');
+    const btn = (t, f) => { const b = el('button', t, 'padding:8px 16px;font-size:16px;border-radius:4px;border:none;cursor:pointer;'); b.type = 'button'; b.addEventListener('click', (e) => { e.stopPropagation(); f(); }); return b; };
+    const go = async (d) => { i = (i + d + files.length) % files.length; cap.textContent = `${files[i]} (${i + 1} of ${files.length})`; try { img.src = await photoUrl(files[i]); } catch (_) { img.removeAttribute('src'); cap.textContent += ' - could not be read'; } };
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', key); };
+    const key = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); };
+    if (files.length > 1) bar.append(btn('‹ Previous', () => go(-1)), btn('Next ›', () => go(1)));
+    bar.append(btn('Close', close));
+    wrap.append(img, cap, bar);
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    document.addEventListener('keydown', key);
+    document.body.appendChild(wrap);
+    go(0);
+  }
+
   function show() {
     const out = $('photo-import-result');
     out.innerHTML = '';
     const { groups, rows, photos, skipped, copies } = state;
+    if (seen) seen.disconnect();
+    seen = 'IntersectionObserver' in window ? new IntersectionObserver((list) => {
+      for (const e of list) {
+        if (!e.isIntersecting) continue;
+        seen.unobserve(e.target);
+        photoUrl(e.target.dataset.photo).then((u) => { e.target.src = u; }).catch(() => { e.target.alt = 'unreadable'; });
+      }
+    }, { rootMargin: '200px' }) : null;
     // groups whose photos all went in on an earlier run aren't listed
     const matched = [], choose = [], loose = [];
     let doneGroups = 0, donePhotos = 0;
@@ -222,14 +280,16 @@
     }
 
     if (choose.length || loose.length) {
-      out.appendChild(el('p', 'Check these. The closest match is filled in where one is clear; change it, search for another cave (type a name or ID), or set it to "Skip these".', 'margin:10px 0 4px;'));
+      out.appendChild(el('p', 'Check these. The closest match is filled in where one is clear; change it, search for another cave (type a name or ID), or set it to "Skip these". Tap a photo to see it full size.', 'margin:10px 0 4px;'));
       const t = el('table', undefined, 'border-collapse:collapse;font-size:13px;width:100%;');
       const addRow = (g, r, control) => {
         const tr = el('tr');
         const what = g.number ? `${g.number}${g.name ? ` – ${g.name}${g.county ? ` (${g.county})` : ''}` : ' – not in the report'}` : g.key;
         const name = el('td', undefined, 'padding:4px 6px;border-bottom:1px solid #ddd;overflow-wrap:break-word;word-break:break-word;');
         name.appendChild(el('div', what));
-        name.appendChild(el('div', `${left(g, r)} photo${left(g, r) === 1 ? '' : 's'}${r.already && r.already.length ? ' left' : ''}${g.number && g.files.length > 1 ? ` (${g.files.slice(0, 2).join(', ')}${g.files.length > 2 ? '…' : ''})` : ''}`, 'font-size:12px;color:#555;'));
+        name.appendChild(el('div', `${left(g, r)} photo${left(g, r) === 1 ? '' : 's'}${r.already && r.already.length ? ' left' : ''}`, 'font-size:12px;color:#555;'));
+        const done = new Set(r.already || []);
+        name.appendChild(thumbs(g.files.filter((f) => !done.has(f))));
         tr.appendChild(name);
 
         const td = el('td', undefined, 'padding:3px 6px;border-bottom:1px solid #ddd;width:45%;min-width:150px;');

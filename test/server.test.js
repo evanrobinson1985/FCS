@@ -2137,6 +2137,12 @@ describe("photo import", () => {
       assert.equal(elsewhere[0].choose[0].id, "ZPI0006");
       assert.equal(elsewhere[0].pick, undefined);
       assert.equal(elsewhere[1].pick, "ZPI0006", "a name cut short in the database still fills in");
+      caves.push({ id: "ZPI0007", name: "Brooksville Ridge Crystal Cave", county: "Citrus" }, { id: "ZPI0008", name: "Ridge Cave", county: "Citrus" });
+      mine.push(...caves.slice(-2));
+      const brooks = (await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups: [
+        { key: "1320", files: ["1320-R01-P01.jpg"], name: "Brooksville Ridge Cave", county: "Citrus", aka: [] },
+      ] })).body.groups[0];
+      assert.equal(brooks.pick, "ZPI0007", "the same name with a word added");
 
       // only real uploaded photos, only webmasters
       r = await request(app).post("/api/narratives/photo-import/attach").set(auth).send({ caveId: "ZPI0003", source, photos: [{ url: "https://evil.example/x.jpg", name: "x.jpg" }] });
