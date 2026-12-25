@@ -573,15 +573,18 @@
   <p>Browse and download cave maps from the collection.</p>
 
   <div class="cave-maps-search-controls" style="margin-bottom: 20px;">
-    <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
-      <input type="text" id="cave-maps-search" placeholder="Search cave maps..." style="flex: 1; padding: 8px;">
+    <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center; flex-wrap: wrap;">
+      <input type="text" id="cave-maps-search" placeholder="Search cave maps..." style="flex: 1 1 220px; min-width: 0; padding: 8px;">
+      <select id="cave-maps-type" title="Show only one kind of file" style="padding: 8px; flex: 0 1 200px; min-width: 0;">
+        <option value="">All file types</option>
+      </select>
       <button onclick="searchCaveMaps()">Search</button>
       <button onclick="clearCaveMapsSearch()">Clear</button>
     </div>
     
-    <div style="display: flex; gap: 10px; align-items: center;">
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
       <label for="cave-maps-dropdown">Select Cave Map:</label>
-      <select id="cave-maps-dropdown" style="flex: 1; padding: 8px;">
+      <select id="cave-maps-dropdown" style="flex: 1 1 220px; min-width: 0; padding: 8px;">
         <option value="">-- Select a cave map --</option>
       </select>
     </div>
@@ -9244,6 +9247,10 @@ window.addEventListener('error', function(e) {
       downloadBtn.addEventListener('click', downloadCaveMap);
     }
 
+    // The file type filter applies as soon as it's picked
+    const caveMapsType = document.getElementById('cave-maps-type');
+    if (caveMapsType) caveMapsType.addEventListener('change', searchCaveMaps);
+
     // Search enter key support
     const caveMapsSearch = document.getElementById('cave-maps-search');
     if (caveMapsSearch) {
@@ -11545,13 +11552,47 @@ window.addEventListener('error', function(e) {
     }
   }
 
-  // Populate cave maps dropdown
+  // A map's file type, as shown in the type filter: "PDF", "GIF", "JPG"…
+  // (.jpeg/.jfif count as JPG, .tif as TIFF)
+  function caveMapFileType(map) {
+    const ext = (String(map.filename || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '';
+    const e = ext.toLowerCase();
+    return e === 'jpeg' || e === 'jfif' ? 'JPG' : e === 'tif' ? 'TIFF' : (e ? e.toUpperCase() : 'Other');
+  }
+
+  // The type filter lists the types in the collection, with how many of
+  // each; the one picked stays picked if it's still there
+  function fillCaveMapTypes() {
+    const sel = document.getElementById('cave-maps-type');
+    if (!sel) return;
+    const was = sel.value;
+    const counts = {};
+    availableCaveMapsCollection.forEach((m) => { const t = caveMapFileType(m); counts[t] = (counts[t] || 0) + 1; });
+    sel.innerHTML = `<option value="">All file types (${availableCaveMapsCollection.length})</option>`;
+    Object.keys(counts).sort().forEach((t) => {
+      const o = document.createElement('option');
+      o.value = t; o.textContent = `${t} (${counts[t]})`;
+      sel.appendChild(o);
+    });
+    sel.value = counts[was] ? was : '';
+  }
+
+  // Populate cave maps dropdown (keeping the search and type filter)
   function populateCaveMapsDropdown() {
+    fillCaveMapTypes();
+    searchCaveMaps();
+  }
+
+  // Search cave maps: by name and file type
+  function searchCaveMaps() {
     const dropdown = document.getElementById('cave-maps-dropdown');
     if (!dropdown) return;
-    
+    const searchTerm = (document.getElementById('cave-maps-search').value || '').toLowerCase().trim();
+    const type = (document.getElementById('cave-maps-type') || {}).value || '';
+    const was = dropdown.value;
+
     dropdown.innerHTML = '<option value="">-- Select a cave map --</option>';
-    
+
     if (availableCaveMapsCollection.length === 0) {
       const option = document.createElement('option');
       option.value = '';
@@ -11560,47 +11601,36 @@ window.addEventListener('error', function(e) {
       dropdown.appendChild(option);
       return;
     }
-    
-    availableCaveMapsCollection.forEach(map => {
-      const option = document.createElement('option');
-      option.value = map.filename;
-      option.textContent = `${map.name} (${formatFileSize(map.size)})${map.pendingReview ? ' - waiting for approval' : ''}`;
-      dropdown.appendChild(option);
-    });
-  }
 
-  // Search cave maps
-  function searchCaveMaps() {
-    const searchTerm = document.getElementById('cave-maps-search').value.toLowerCase();
-    const dropdown = document.getElementById('cave-maps-dropdown');
-    
-    dropdown.innerHTML = '<option value="">-- Select a cave map --</option>';
-    
-    const filteredMaps = availableCaveMapsCollection.filter(map => 
-      map.name.toLowerCase().includes(searchTerm)
+    const filteredMaps = availableCaveMapsCollection.filter((map) =>
+      (!searchTerm || map.name.toLowerCase().includes(searchTerm) || String(map.filename || '').toLowerCase().includes(searchTerm)) &&
+      (!type || caveMapFileType(map) === type)
     );
-    
+
     if (filteredMaps.length === 0) {
       const option = document.createElement('option');
       option.value = '';
-      option.textContent = 'No maps found matching search term';
+      option.textContent = type && !searchTerm ? `No ${type} maps` : 'No maps found matching search term';
       option.disabled = true;
       dropdown.appendChild(option);
       return;
     }
-    
+
     filteredMaps.forEach(map => {
       const option = document.createElement('option');
       option.value = map.filename;
       option.textContent = `${map.name} (${formatFileSize(map.size)})${map.pendingReview ? ' - waiting for approval' : ''}`;
       dropdown.appendChild(option);
     });
+    if (was && filteredMaps.some((m) => m.filename === was)) dropdown.value = was;
   }
 
   // Clear cave maps search
   function clearCaveMapsSearch() {
     document.getElementById('cave-maps-search').value = '';
-    populateCaveMapsDropdown();
+    const type = document.getElementById('cave-maps-type');
+    if (type) type.value = '';
+    searchCaveMaps();
   }
 
   // Show cave map preview
