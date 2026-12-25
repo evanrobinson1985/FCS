@@ -364,7 +364,7 @@
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
         <label>Photos (zip or images): <input type="file" id="photo-import-files" accept=".zip,application/zip,image/*" multiple></label>
         <label>Cave report (.txt, one or more): <input type="file" id="photo-import-report" accept=".txt,text/plain" multiple></label>
-        <input type="text" id="photo-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" value="Florida Cave Survey photo files (FCR-Foto Files)" title="Where the photos came from; recorded with each one">
+        <input type="text" id="photo-import-source" maxlength="200" style="padding: 6px; width: 320px; max-width: 100%; box-sizing: border-box;" value="Florida Cave Survey photo files (FCR-Foto Files)" title="Where the photos came from; recorded with each one">
         <button type="button" class="btn-success" onclick="previewPhotoImport()">Check Photos</button>
         <button type="button" class="btn-primary" id="photo-import-go" onclick="runPhotoImport()" hidden>Import</button>
       </div>

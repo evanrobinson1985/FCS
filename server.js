@@ -8103,14 +8103,21 @@ function importedPhotoNames(list, source) {
 // Which cave already has each narrative (by its words): the narrative
 // import put each report entry on a cave - matched, or picked by the
 // webmaster - so a photo's report entry finds the same cave through it.
-function narrativeWordsIndex() {
+// Also which photos from this source are already in a narrative (any
+// cave's: a group picked by hand last time is done too).
+function narrativeWordsIndex(source) {
   const index = new Map(); // words -> Set of cave ids
+  const imported = new Map(); // photo file name -> cave id
+  index.imported = imported;
   let files = [];
   try { files = fs.readdirSync(NARRATIVE_DIR); } catch { return index; }
   for (const f of files) {
     const id = f.endsWith(".json") ? f.slice(0, -5) : "";
     if (!isSafeRecordId(id)) continue;
     for (const n of loadNarrativeList(id)) {
+      for (const im of (n && Array.isArray(n.images) ? n.images : [])) {
+        if (im && im.importedFrom === source && typeof im.importName === "string" && !imported.has(im.importName)) imported.set(im.importName, id);
+      }
       if (!n || typeof n.html !== "string") continue;
       const w = narrativeWords(n.html);
       if (w.length < 40) continue;
@@ -8140,7 +8147,8 @@ app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole(
   if (!source) return res.status(400).json({ error: "Say where these photos came from." });
   if (!Array.isArray(groups) || !groups.length || groups.length > 3000) return res.status(400).json({ error: "No photos to import." });
   const matchByName = caveNameMatcher();
-  const byWords = narrativeWordsIndex();
+  const byWords = narrativeWordsIndex(source);
+  const doneAt = byWords.imported;
   const named = caveDatabase.filter((c) => c && isSafeRecordId(c.id) && c.name);
   const out = [];
   for (const g of groups) {
@@ -8148,6 +8156,17 @@ app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole(
     const files = Array.isArray(g && g.files) ? g.files.filter((f) => typeof f === "string" && PHOTO_IMPORT_NAME.test(f)).slice(0, 2000) : [];
     if (!key || !files.length) continue;
     const row = { key, files: files.length };
+    // every photo already in from an earlier run: nothing left to do
+    const done = files.filter((f) => doneAt.has(f));
+    if (done.length) row.already = done;
+    if (done.length === files.length) {
+      const id = doneAt.get(files[0]);
+      const cave = caveDatabase.find((c) => c && c.id === id);
+      row.done = true;
+      if (cave) row.doneCave = { id: cave.id, name: String(cave.name || "") };
+      out.push(row);
+      continue;
+    }
     let candidates = [], otherCounty = false;
     const reportWords = typeof g.text === "string" && g.text.trim() ? narrativeWords(importedNarrativeHtml(g.text.slice(0, 50000), "")) : "";
     const viaNarrative = reportWords ? [...(byWords.get(reportWords) || [])].map((id) => caveDatabase.find((c) => c && c.id === id)).filter(Boolean) : [];
@@ -8169,7 +8188,7 @@ app.post("/api/narratives/photo-import/preview", authenticateToken, requireRole(
       const words = typeof g.text === "string" && g.text.trim() ? narrativeWords(importedNarrativeHtml(g.text.slice(0, 50000), "")) : null;
       const fromReport = words ? list.find((n) => n && typeof n.html === "string" && isSameNarrative(narrativeWords(n.html), words)) : null;
       row.cave = label(cave);
-      row.already = files.filter((f) => done.has(f));
+      row.already = files.filter((f) => done.has(f) || doneAt.has(f));
       row.into = fromReport ? "report" : list.some((n) => n && n.photoImport === source) ? "photos" : "new";
     } else if (typeof g.name === "string" && g.name.trim()) {
       // close spellings, best first; the county's own caves ahead of others

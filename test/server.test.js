@@ -2104,6 +2104,15 @@ describe("photo import", () => {
       assert.equal(list.length, 1);
       assert.match(list[0].html, /Photos from Test photo files/);
       assert.equal(list[0].images.length, 2);
+      // a second check: every group whose photos are all in is done, hand-picked ones too
+      const second = Object.fromEntries((await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups })).body.groups.map((g) => [g.key, g]));
+      assert.equal(second["0003"].done, true);
+      assert.equal(second["WSF-R01-P01.jpg"].done, true);
+      assert.equal(second["WSF-R01-P01.jpg"].doneCave.id, "ZPI0003");
+      assert.equal(second["0004"].done, true, "picked by hand last time");
+      const partial = (await request(app).post("/api/narratives/photo-import/preview").set(auth).send({ source, groups: [{ ...groups[0], files: [...groups[0].files, "0003-R02-P01.jpg"] }] })).body.groups[0];
+      assert.equal(partial.done, undefined);
+      assert.deepEqual(partial.already, ["0003-R01-P01.jpg", "0003-R01-P02.jpg"]);
 
       // names spelled differently on the site: found through the narrative
       // imported from the same report entry, or preselected by close spelling

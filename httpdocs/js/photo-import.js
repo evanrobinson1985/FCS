@@ -190,15 +190,23 @@
     const out = $('photo-import-result');
     out.innerHTML = '';
     const { groups, rows, photos, skipped, copies } = state;
+    // groups whose photos all went in on an earlier run aren't listed
     const matched = [], choose = [], loose = [];
+    let doneGroups = 0, donePhotos = 0;
+    const left = (g, r) => g.files.length - (r.already ? r.already.length : 0);
     for (const g of groups) {
       const r = rows.get(g.key) || {};
+      if (r.done || left(g, r) <= 0) { doneGroups++; donePhotos += g.files.length; continue; }
       if (r.cave) matched.push([g, r]); else if (r.choose) choose.push([g, r]); else loose.push([g, r]);
     }
+    const scrollBox = () => el('div', undefined, 'max-height:60vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid #ddd;border-radius:4px;margin:6px 0;');
     const preset = choose.filter(([, r]) => r.pick).length;
-    const already = matched.reduce((n, [, r]) => n + (r.already ? r.already.length : 0), 0);
-    const toAdd = matched.reduce((n, [g, r]) => n + g.files.length - (r.already ? r.already.length : 0), 0);
-    out.appendChild(el('p', `${photos.size} photos found. ${toAdd} will be added to ${matched.length} cave${matched.length === 1 ? '' : 's'}${already ? `; ${already} were added before and are skipped` : ''}. ${choose.length + loose.length} group${choose.length + loose.length === 1 ? '' : 's'} need${choose.length + loose.length === 1 ? 's' : ''} a check${preset ? ` (${preset} already filled in with the closest match)` : ''}; anything left on "Skip" isn't added.${copies.length ? ` ${copies.length} exact cop${copies.length === 1 ? 'y' : 'ies'} of other photos left out.` : ''}${skipped.length ? ` ${skipped.length} other file${skipped.length === 1 ? '' : 's'} (not photos) left out.` : ''}`, 'font-weight:600;'));
+    const toAdd = matched.reduce((n, [g, r]) => n + left(g, r), 0);
+    if (!matched.length && !choose.length && !loose.length) {
+      out.appendChild(el('p', `All ${photos.size} photos are already in their caves' narratives. Nothing is left to add.`, 'font-weight:600;color:#1e7a3c;'));
+      return;
+    }
+    out.appendChild(el('p', `${photos.size} photos found.${doneGroups ? ` ${donePhotos} were added on an earlier run (${doneGroups} group${doneGroups === 1 ? '' : 's'}) and aren't listed.` : ''}${toAdd ? ` ${toAdd} will be added to ${matched.length} cave${matched.length === 1 ? '' : 's'}.` : ''} ${choose.length + loose.length} group${choose.length + loose.length === 1 ? '' : 's'} need${choose.length + loose.length === 1 ? 's' : ''} a check${preset ? ` (${preset} already filled in with the closest match)` : ''}; anything left on "Skip" isn't added.${copies.length ? ` ${copies.length} exact cop${copies.length === 1 ? 'y' : 'ies'} of other photos left out.` : ''}${skipped.length ? ` ${skipped.length} other file${skipped.length === 1 ? '' : 's'} (not photos) left out.` : ''}`, 'font-weight:600;'));
 
     if (matched.length) {
       const d = el('details'); d.appendChild(el('summary', `Matched (${matched.length})`, 'cursor:pointer;font-weight:600;'));
@@ -206,31 +214,34 @@
       for (const [g, r] of matched) {
         const tr = el('tr');
         const where = r.into === 'report' ? 'into its narrative from the report' : r.into === 'photos' ? 'into its photo narrative' : 'into a new narrative';
-        [g.number || g.key, `${r.cave.id} ${r.cave.name}${r.cave.county ? ` (${r.cave.county})` : ''}`, `${g.files.length} photo${g.files.length === 1 ? '' : 's'}${r.already && r.already.length ? `, ${r.already.length} already in` : ''}`, where]
+        [g.number || g.key, `${r.cave.id} ${r.cave.name}${r.cave.county ? ` (${r.cave.county})` : ''}`, `${left(g, r)} photo${left(g, r) === 1 ? '' : 's'}${r.already && r.already.length ? ` left (${r.already.length} already in)` : ''}`, where]
           .forEach((x) => tr.appendChild(el('td', x, 'padding:2px 8px;border-bottom:1px solid #ddd;')));
         t.appendChild(tr);
       }
-      d.appendChild(t); out.appendChild(d);
+      const box = scrollBox(); box.appendChild(t); d.appendChild(box); out.appendChild(d);
     }
 
     if (choose.length || loose.length) {
       out.appendChild(el('p', 'Check these. The closest match is filled in where one is clear; change it, search for another cave (type a name or ID), or set it to "Skip these".', 'margin:10px 0 4px;'));
-      const t = el('table', undefined, 'border-collapse:collapse;font-size:13px;');
+      const t = el('table', undefined, 'border-collapse:collapse;font-size:13px;width:100%;');
       const addRow = (g, r, control) => {
         const tr = el('tr');
         const what = g.number ? `${g.number}${g.name ? ` – ${g.name}${g.county ? ` (${g.county})` : ''}` : ' – not in the report'}` : g.key;
-        tr.appendChild(el('td', what, 'padding:3px 8px;border-bottom:1px solid #ddd;max-width:320px;'));
-        tr.appendChild(el('td', `${g.files.length} photo${g.files.length === 1 ? '' : 's'}${g.number && g.files.length > 1 ? ` (${g.files.slice(0, 2).join(', ')}${g.files.length > 2 ? '…' : ''})` : ''}`, 'padding:3px 8px;border-bottom:1px solid #ddd;color:#555;'));
-        const td = el('td', undefined, 'padding:3px 8px;border-bottom:1px solid #ddd;');
+        const name = el('td', undefined, 'padding:4px 6px;border-bottom:1px solid #ddd;overflow-wrap:break-word;word-break:break-word;');
+        name.appendChild(el('div', what));
+        name.appendChild(el('div', `${left(g, r)} photo${left(g, r) === 1 ? '' : 's'}${r.already && r.already.length ? ' left' : ''}${g.number && g.files.length > 1 ? ` (${g.files.slice(0, 2).join(', ')}${g.files.length > 2 ? '…' : ''})` : ''}`, 'font-size:12px;color:#555;'));
+        tr.appendChild(name);
+
+        const td = el('td', undefined, 'padding:3px 6px;border-bottom:1px solid #ddd;width:45%;min-width:150px;');
         td.appendChild(control);
         if (r.reason) td.appendChild(el('div', r.reason, 'font-size:11px;color:#8a5a00;'));
         tr.appendChild(td);
         t.appendChild(tr);
       };
-      const search = (ph) => { const inp = el('input', undefined, 'width:280px;max-width:100%;padding:4px;'); inp.type = 'search'; inp.placeholder = ph; inp.setAttribute('list', 'photo-import-caves'); inp.className = 'pick-inp'; return inp; };
+      const search = (ph) => { const inp = el('input', undefined, 'width:100%;box-sizing:border-box;padding:4px;'); inp.type = 'search'; inp.placeholder = ph; inp.setAttribute('list', 'photo-import-caves'); inp.className = 'pick-inp'; return inp; };
       for (const [g, r] of choose) {
         const box = el('div'); box.className = 'photo-import-pick'; box.dataset.key = g.key;
-        const sel = el('select', undefined, 'max-width:100%;'); sel.className = 'pick-sel';
+        const sel = el('select', undefined, 'width:100%;'); sel.className = 'pick-sel';
         sel.appendChild(new Option('Skip these', ''));
         r.choose.forEach((c) => sel.appendChild(new Option(`${c.id} — ${c.name}${c.county ? ` (${c.county})` : ''}`, c.id)));
         if (r.pick) sel.value = r.pick;
@@ -244,7 +255,7 @@
         box.appendChild(search('Skip (or type a cave)'));
         addRow(g, r, box);
       }
-      out.appendChild(t);
+      const sbox = scrollBox(); sbox.appendChild(t); out.appendChild(sbox);
     }
     $('photo-import-go').hidden = false;
   }
@@ -325,7 +336,7 @@
         try { await flush(); } catch (e) { failed.push(`${job.cave.id}: couldn't add its photos to the narrative (${e.message})`); }
       }
       const caves = new Set(jobs.map((j) => j.cave.id)).size;
-      line.textContent = `Done: ${added} photo${added === 1 ? '' : 's'} added to ${caves} cave${caves === 1 ? '' : 's'}' narratives.`;
+      line.textContent = `Done: ${added} photo${added === 1 ? '' : 's'} added to the narratives of ${caves} cave${caves === 1 ? '' : 's'}.`;
       line.style.cssText = 'color:#1e7a3c;font-weight:600;';
       if (failed.length) {
         log.appendChild(el('p', `${failed.length} photo${failed.length === 1 ? '' : 's'} didn't go in. Run the import again to retry them (the ones already in are skipped):`, 'color:#b3261e;'));
