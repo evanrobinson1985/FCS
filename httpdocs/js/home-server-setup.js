@@ -54,6 +54,103 @@
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i += 1; }
     return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(n >= 10 ? 1 : 2)} ${u[i]}`;
   };
+  // The drive split up: photos, each kind of map, leftover upload files, and
+  // everything else on the drive (Ubuntu, programs, logs), with a bar, a
+  // table, the kinds of file and the biggest files
+  function storageBreakdown(d) {
+    const box = el('div', null, 'margin-top:10px;');
+    const u = d.usage;
+    const MAP_FOLDERS = { cavemaps: 'Cave maps: scans (PDF, GIF, JPG…)', geotiff: 'Cave maps: GeoTIFFs', shapefiles: 'Cave maps: shapefiles' };
+    const parts = [{ label: 'Cave photos', bytes: u.pictures.bytes, files: u.pictures.files, color: '#2563eb' }];
+    const mapColors = { cavemaps: '#7c3aed', geotiff: '#0d9488', shapefiles: '#ca8a04' };
+    for (const [name, f] of Object.entries(u.maps.folders).sort((a, b) => b[1].bytes - a[1].bytes)) {
+      parts.push({ label: MAP_FOLDERS[name] || `Cave maps: ${name}`, bytes: f.bytes, files: f.files, color: mapColors[name] || '#a855f7' });
+    }
+    const hidden = { files: (u.pictures.hidden || {}).files || 0, bytes: ((u.pictures.hidden || {}).bytes || 0) + ((u.maps.hidden || {}).bytes || 0) };
+    hidden.files += (u.maps.hidden || {}).files || 0;
+    if (hidden.bytes) parts.push({ label: 'Unfinished uploads and working files', bytes: hidden.bytes, files: hidden.files, color: '#ea580c', note: 'Left by uploads that never finished; safe for the server to clear.' });
+    const ours = parts.reduce((n, p) => n + p.bytes, 0);
+    if (d.totalBytes) {
+      const used = d.totalBytes - d.freeBytes;
+      parts.push({ label: d.configured ? 'Ubuntu, programs and other files' : 'The website and other files', bytes: Math.max(0, used - ours), color: '#64748b', note: d.configured ? 'The operating system, the virus scanner\'s database, logs and anything else on the drive outside the photo and map folders.' : '' });
+      parts.push({ label: 'Free space', bytes: d.freeBytes, color: '#e2e8f0', free: true });
+    }
+    const total = d.totalBytes || parts.reduce((n, p) => n + p.bytes, 0) || 1;
+
+    // the split bar, every part at least a sliver so it can be seen
+    const bar = el('div', null, 'display:flex;height:22px;max-width:560px;border-radius:11px;overflow:hidden;border:1px solid #cbd5e1;background:#e2e8f0;');
+    bar.setAttribute('aria-hidden', 'true');
+    for (const p of parts) {
+      if (!p.bytes) continue;
+      const seg = el('div', null, `height:100%;width:${Math.max(0.6, (p.bytes / total) * 100).toFixed(2)}%;background:${p.color};`);
+      seg.title = `${p.label}: ${size(p.bytes)}`;
+      bar.appendChild(seg);
+    }
+    box.appendChild(bar);
+
+    const t = el('table', null, 'border-collapse:collapse;margin-top:8px;font-size:0.92em;width:100%;max-width:640px;');
+    const head = el('tr');
+    ['', 'What', 'Size', '%'].forEach((h) => head.appendChild(el('th', h, 'text-align:left;padding:4px 8px;border-bottom:2px solid #cbd5e1;')));
+    t.appendChild(head);
+    for (const p of parts) {
+      const tr = el('tr');
+      const sw = el('td', null, 'padding:4px 8px;border-bottom:1px solid #eee;');
+      sw.style.padding = '4px 2px 4px 0';
+      sw.appendChild(el('span', null, `display:inline-block;width:12px;height:12px;border-radius:3px;background:${p.color};border:1px solid #94a3b8;`));
+      tr.appendChild(sw);
+      const what = el('td', null, 'padding:4px 8px;border-bottom:1px solid #eee;');
+      what.appendChild(el('div', p.label, p.free ? 'color:#555;' : ''));
+      if (p.note) what.appendChild(el('div', p.note, 'font-size:0.85em;color:#666;'));
+      tr.appendChild(what);
+      const sz = el('td', null, 'padding:4px 8px;border-bottom:1px solid #eee;white-space:nowrap;');
+      sz.appendChild(el('div', size(p.bytes)));
+      if (p.files != null) sz.appendChild(el('div', `${p.files.toLocaleString()} file${p.files === 1 ? '' : 's'}`, 'font-size:0.85em;color:#666;'));
+      tr.appendChild(sz);
+      tr.appendChild(el('td', d.totalBytes ? (p.bytes && p.bytes / d.totalBytes < 0.0001 ? '<0.01%' : `${((p.bytes / d.totalBytes) * 100).toFixed(p.bytes / d.totalBytes < 0.01 ? 2 : 1)}%`) : '', 'padding:4px 4px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap;'));
+      t.appendChild(tr);
+    }
+    const scroll = el('div', null, 'overflow-x:auto;');
+    scroll.appendChild(t);
+    box.appendChild(scroll);
+
+    // kinds of file, photos and maps together
+    const types = {};
+    for (const area of [u.pictures, u.maps]) {
+      for (const [ext, f] of Object.entries(area.types || {})) {
+        const k = ext === 'jpeg' || ext === 'jfif' ? 'jpg' : ext === 'tiff' ? 'tif' : ext;
+        const b = types[k] || (types[k] = { files: 0, bytes: 0 });
+        b.files += f.files; b.bytes += f.bytes;
+      }
+    }
+    const typeRows = Object.entries(types).sort((a, b) => b[1].bytes - a[1].bytes);
+    if (typeRows.length) {
+      const det = el('details', null, 'margin-top:8px;');
+      det.appendChild(el('summary', `By kind of file (${typeRows.length})`, 'cursor:pointer;font-weight:600;'));
+      const tt = el('table', null, 'border-collapse:collapse;font-size:0.9em;margin-top:4px;');
+      for (const [ext, f] of typeRows) {
+        const tr = el('tr');
+        [ext === '(none)' ? 'no extension' : ext.toUpperCase(), size(f.bytes), `${f.files.toLocaleString()} file${f.files === 1 ? '' : 's'}`, `avg ${size(f.bytes / f.files)}`]
+          .forEach((x) => tr.appendChild(el('td', x, 'padding:2px 10px 2px 0;border-bottom:1px solid #eee;white-space:nowrap;')));
+        tt.appendChild(tr);
+      }
+      det.appendChild(tt);
+      box.appendChild(det);
+    }
+
+    // the biggest files
+    const big = [...(u.pictures.largest || []).map((f) => ({ ...f, area: 'Photos' })), ...(u.maps.largest || []).map((f) => ({ ...f, area: 'Maps' }))]
+      .sort((a, b) => b.bytes - a.bytes).slice(0, 10);
+    if (big.length) {
+      const det = el('details', null, 'margin-top:6px;');
+      det.appendChild(el('summary', 'Biggest files', 'cursor:pointer;font-weight:600;'));
+      const ol = el('ol', null, 'margin:4px 0 0 18px;font-size:0.9em;');
+      big.forEach((f) => ol.appendChild(el('li', `${size(f.bytes)} · ${f.area}: ${f.name}`, 'word-break:break-all;')));
+      det.appendChild(ol);
+      box.appendChild(det);
+    }
+    return box;
+  }
+
   window.loadHomeStorage = async function (withUsage) {
     const out = document.getElementById('hs-storage');
     if (!out) return;
@@ -75,6 +172,7 @@
       const pct = Math.max(0, Math.min(100, (used / d.totalBytes) * 100));
       const color = pct >= 90 ? '#b3261e' : pct >= 80 ? '#d97706' : '#16a34a';
       const bar = el('div', null, 'height:18px;max-width:560px;background:#e2e8f0;border-radius:9px;overflow:hidden;border:1px solid #cbd5e1;');
+      bar.className = 'hs-simple-bar';
       bar.setAttribute('role', 'meter'); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-valuenow', pct.toFixed(0));
       bar.setAttribute('aria-label', 'Home server drive used');
       bar.appendChild(el('div', null, `height:100%;width:${pct.toFixed(1)}%;background:${color};`));
@@ -86,12 +184,17 @@
     } else {
       out.appendChild(el('p', 'The drive size isn\'t available.', 'color:#555;margin:4px 0;'));
     }
-    if (d.usage) {
+    if (d.usage && d.usage.maps && d.usage.maps.folders) {
+      const simple = out.querySelector('.hs-simple-bar'); if (simple) simple.remove(); // the split bar replaces it
+      out.appendChild(storageBreakdown(d));
+    } else if (d.usage) {
+      // a home server not yet updated reports only the two totals
       const ul = el('ul', null, 'margin:6px 0 0 18px;');
       const row = (label, u) => ul.appendChild(el('li', `${label}: ${size(u.bytes)} in ${u.files.toLocaleString()} file${u.files === 1 ? '' : 's'}`));
       if (d.usage.pictures) row('Cave photos', d.usage.pictures);
       if (d.usage.maps) row('Cave maps (scans, GeoTIFFs and shapefiles)', d.usage.maps);
       out.appendChild(ul);
+      out.appendChild(el('p', 'For the full breakdown (each kind of map, file types, the biggest files, leftovers), press "Update Home Server" in Home File Server Setup below, then "Show what\'s using it" again.', 'color:#555;font-size:0.9em;margin:4px 0;'));
     } else if (d.usageError) {
       out.appendChild(el('p', `Couldn't add up the files: ${d.usageError}`, 'color:#7a4a00;margin:4px 0;'));
     }

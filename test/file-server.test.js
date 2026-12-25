@@ -712,6 +712,19 @@ describe("scanned maps and zips of maps", () => {
     assert.equal(r.body.reachable, true);
     assert.ok(r.body.totalBytes > 0 && r.body.freeBytes > 0 && r.body.freeBytes <= r.body.totalBytes, JSON.stringify(r.body));
     assert.ok(r.body.usage.maps.files >= 2 && r.body.usage.maps.bytes > 0, JSON.stringify(r.body.usage));
+    // broken down: by map folder, by kind of file, the biggest files, and leftovers
+    const maps = r.body.usage.maps;
+    assert.equal(Object.values(maps.folders).reduce((n, f) => n + f.bytes, 0), maps.bytes);
+    assert.ok(maps.folders.cavemaps && maps.folders.cavemaps.files >= 1, JSON.stringify(maps.folders));
+    assert.equal(Object.values(maps.types).reduce((n, f) => n + f.files, 0), maps.files);
+    assert.ok(maps.largest.length >= 1 && maps.largest[0].bytes >= maps.largest[maps.largest.length - 1].bytes);
+    fs.mkdirSync(path.join(HOME.maps, ".partial"), { recursive: true });
+    fs.writeFileSync(path.join(HOME.maps, ".partial", "leftover.part"), Buffer.alloc(1234));
+    try {
+      const left = (await request(app).get("/api/home-server/storage?usage=1").set(wm)).body.usage.maps;
+      assert.ok(left.hidden.bytes >= 1234, "an unfinished upload counts as a leftover, not a map");
+      assert.equal(left.bytes, maps.bytes);
+    } finally { fs.rmSync(path.join(HOME.maps, ".partial", "leftover.part"), { force: true }); }
     r = await request(app).get("/api/home-server/storage").set(wm);
     assert.equal(r.body.usage, null);
   });

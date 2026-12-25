@@ -54,6 +54,8 @@ const isTiff = (b) => ["49492a00", "4d4d002a", "49492b00", "4d4d002b"].includes(
 // Never store a video, whatever its name says
 let videoCheck = null;
 try { videoCheck = require("./video-check"); } catch { /* an older install without it */ }
+let usageInfo = null;
+try { usageInfo = require("./usage"); } catch { /* an older install without it */ }
 
 // Which map files go where, and zips full of maps (older installs may not
 // have these yet; then maps are stored as they come, as before)
@@ -325,7 +327,10 @@ function createFileServer(options = {}) {
     return out;
   }
 
+  // { files, bytes } and, with usage.js, the breakdown by folder, kind of
+  // file, biggest files and leftover hidden files
   async function usage(area) {
+    if (usageInfo) return usageInfo.areaUsage(roots[area]);
     let files = 0;
     let bytes = 0;
     async function walk(dir, depth) {

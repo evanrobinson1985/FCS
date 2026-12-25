@@ -6734,7 +6734,7 @@ const HOME_SETUP_DOWNLOADS = 3;
 const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
 let homeSetupMisses = 0;
 let homeSetupNewSecret = null; // made here when the website has no key yet
-const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "video-check.js", "map-files.js", "zip-unpack.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
+const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "video-check.js", "map-files.js", "zip-unpack.js", "usage.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
 const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
 
 function homeSetupSecret() {
