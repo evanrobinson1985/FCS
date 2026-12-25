@@ -86,10 +86,10 @@ after(async () => {
 
 // A browser upload straight to the file server: permission from the
 // website, the file in `pieces` pieces, wait for the scan, then "finished"
-async function directUpload(auth, { kind, name, type, body, caveId, pieces = 1 }) {
+async function directUpload(auth, { kind, name, type, body, caveId, bulk, pieces = 1 }) {
   // every map upload is paired with a cave (null: send none, to test that)
   if (kind === "map" && caveId === undefined) caveId = "FAL001";
-  const start = await request(app).post("/api/uploads/start").set(auth).send({ kind, name, type, size: body.length, caveId: caveId === null ? undefined : caveId });
+  const start = await request(app).post("/api/uploads/start").set(auth).send({ kind, name, type, size: body.length, caveId: caveId === null ? undefined : caveId, bulk });
   if (start.status !== 200 || !start.body.direct) return { start };
   const { uploadUrl, ticket } = start.body;
   const step = Math.ceil(body.length / pieces);
@@ -338,7 +338,16 @@ describe("the website with its files on the file server", () => {
       assert.ok(!r.body.ticket);
     }
     const ok = await request(app).post("/api/uploads/start").set(member).send({ kind: "map", name: "no-cave.gif", size: 10, caveId: "fal001" });
-    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));    // only a webmaster's bulk upload may leave maps unpaired
+    const notWm = await request(app).post("/api/uploads/start").set(member).send({ kind: "map", name: "bulk.gif", size: 10, bulk: true });
+    assert.equal(notWm.status, 400);
+    const bulk = await directUpload(wm, { kind: "map", name: "bulk-unpaired.gif", body: GIF, caveId: null, bulk: true });
+    assert.equal(bulk.start.status, 200, JSON.stringify(bulk.start.body));
+    assert.ok(fs.existsSync(path.join(HOME.maps, "cavemaps", "bulk-unpaired.gif")));
+    const listed = (await request(app).get("/api/map-pairing/maps").set(wm)).body.maps.map((m) => m.key);
+    assert.ok(listed.includes("scan:bulk-unpaired.gif"), "left for Pair Maps with Caves");
+    const del = await request(app).post("/api/cave-maps/delete").set(wm).send({ key: "scan:bulk-unpaired.gif" });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
   });
 
   test("a big map goes up in pieces, and a broken upload carries on where it stopped", async () => {

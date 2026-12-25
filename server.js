@@ -7104,7 +7104,7 @@ app.post(
       if (uploaded.length === 0) {
         return res.status(400).json({ error: "No files uploaded" });
       }
-      if (!mapUploadCave(req.body && req.body.caveId)) {
+      if (!mapUploadCave(req.body && req.body.caveId) && !mapBulkUpload(req)) {
         await discard();
         return res.status(400).json({ error: MAP_NEEDS_CAVE, needCave: true });
       }
@@ -9096,6 +9096,12 @@ function mapUploadCave(value) {
   const cave = caveDatabase.find((c) => c && String(c.id).toUpperCase() === id);
   return cave ? cave.id : "";
 }
+// A webmaster's bulk upload: many caves' maps at once, left unpaired, to be
+// paired afterwards on Pair Maps with Caves. Nobody else may skip the cave.
+function mapBulkUpload(req) {
+  const b = req.body && req.body.bulk;
+  return req.user && req.user.role === "webmaster" && (b === true || b === "1" || b === "true");
+}
 const DIRECT_CHUNK_BYTES = 32 * 1024 * 1024;
 const DIRECT_MAX_PHOTO_MB = 50;
 const DIRECT_MAX_MAP_GB = parseFloat(process.env.FILE_SERVER_MAX_DIRECT_UPLOAD_GB || "100");
@@ -9137,7 +9143,7 @@ app.post(
       check = "map";
       // every map goes with a cave: picked before it can be uploaded
       caveId = mapUploadCave(req.body.caveId);
-      if (!caveId) return res.status(400).json({ error: MAP_NEEDS_CAVE, needCave: true });
+      if (!caveId && !mapBulkUpload(req)) return res.status(400).json({ error: MAP_NEEDS_CAVE, needCave: true });
       try {
         if (await fileStore.stat("maps", rel)) {
           return res.status(400).json({ error: `A map file named ${label} already exists. Delete it first if you want to replace it.` });

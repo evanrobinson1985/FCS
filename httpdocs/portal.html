@@ -1498,7 +1498,7 @@
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>
-<script src="js/direct-upload.js?v=3"></script>
+<script src="js/direct-upload.js?v=4"></script>
 <script src="js/photo-reviews.js?v=1"></script>
 <script src="js/map-reviews.js?v=2"></script>
 <script src="js/map-pairing.js?v=1"></script>
@@ -11289,9 +11289,23 @@ window.addEventListener('error', function(e) {
     const box = document.getElementById('cave-map-upload-cave-picker');
     const go = document.getElementById('cave-map-upload-go');
     if (!box || !window.FCSCavePicker) return;
-    mapUploadCavePicker = FCSCavePicker.mount(box, {
-      onChange(id) { if (go) { go.disabled = !id; go.title = id ? '' : 'Pick the cave first'; } },
-    });
+    const bulk = document.getElementById('cave-map-upload-bulk');
+    const bulkRow = document.getElementById('cave-map-upload-bulk-row');
+    const isWebmaster = window.FCSRole && FCSRole.get() === 'webmaster';
+    if (bulkRow) bulkRow.style.display = isWebmaster ? 'block' : 'none';
+    const refresh = () => {
+      const bulkOn = !!(isWebmaster && bulk && bulk.checked);
+      box.style.display = bulkOn ? 'none' : '';
+      const ok = bulkOn || !!(mapUploadCavePicker && mapUploadCavePicker.value());
+      if (go) { go.disabled = !ok; go.title = ok ? '' : 'Pick the cave first'; }
+    };
+    mapUploadCavePicker = FCSCavePicker.mount(box, { onChange: refresh });
+    if (bulk) bulk.addEventListener('change', refresh);
+    refresh();
+  }
+  function mapUploadIsBulk() {
+    const bulk = document.getElementById('cave-map-upload-bulk');
+    return !!(bulk && bulk.checked && window.FCSRole && FCSRole.get() === 'webmaster');
   }
 
   async function uploadCaveMaps() {
@@ -11302,8 +11316,9 @@ window.addEventListener('error', function(e) {
     }
 
     if (!mapUploadCavePicker) mountMapUploadCavePicker();
-    const linkCave = mapUploadCavePicker ? mapUploadCavePicker.value() : '';
-    if (!linkCave) {
+    const bulkUpload = mapUploadIsBulk();
+    const linkCave = bulkUpload ? '' : (mapUploadCavePicker ? mapUploadCavePicker.value() : '');
+    if (!linkCave && !bulkUpload) {
       if (mapUploadCavePicker) mapUploadCavePicker.flag('Pick the cave these maps go with first: search for it or choose it from the list.');
       else alert('Pick the cave these maps go with first.');
       return;
@@ -11324,7 +11339,7 @@ window.addEventListener('error', function(e) {
     for (const file of files) {
       const bar = FCSUpload.progress(holder, file.name);
       try {
-        const result = await FCSUpload.send(file, { kind: 'map', caveId: (linkCave || '').trim(), onProgress: (f, phase) => bar.update(f, phase) });
+        const result = await FCSUpload.send(file, { kind: 'map', caveId: (linkCave || '').trim(), bulk: bulkUpload, onProgress: (f, phase) => bar.update(f, phase) });
         if (!result) { holder.removeChild(bar.element); direct = false; break; }
         bar.done(`${result.message || 'Uploaded'} ✓${result.pendingReview ? ' Until then only you can see it.' : ''}`);
         showSkippedMapFiles(bar.element, result.skipped);
@@ -11344,6 +11359,7 @@ window.addEventListener('error', function(e) {
 
     const formData = new FormData();
     if (linkCave && linkCave.trim()) formData.append('caveId', linkCave.trim());
+    if (bulkUpload) formData.append('bulk', '1');
     files.forEach(file => formData.append('mapFiles', file));
 
     try {

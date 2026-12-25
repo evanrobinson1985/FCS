@@ -1,6 +1,7 @@
 // Uploads straight to the survey's data server.
 //
-// FCSUpload.send(file, { kind: 'photo' | 'map', caveId, onProgress })
+// FCSUpload.send(file, { kind: 'photo' | 'map', caveId, bulk, onProgress })
+// (bulk: a webmaster's map upload left unpaired, to pair later)
 //   asks the website for permission (a ticket for this one file), then sends
 //   the file to the data server in pieces of 32 MB, so it never passes
 //   through the website's hosting and a dropped connection only costs one
@@ -61,10 +62,10 @@
     return !!file && (VIDEO_EXT.test(String(file.name || '').trim()) || /^video\//i.test(String(file.type || '')));
   }
 
-  async function send(file, { kind, caveId, onProgress } = {}) {
+  async function send(file, { kind, caveId, bulk, onProgress } = {}) {
     if (isVideo(file)) throw new Error(VIDEO_MESSAGE);
     const progress = typeof onProgress === 'function' ? onProgress : () => {};
-    const start = await postJson('/api/uploads/start', { kind, name: file.name, size: file.size, type: file.type, caveId: caveId || '' });
+    const start = await postJson('/api/uploads/start', { kind, name: file.name, size: file.size, type: file.type, caveId: caveId || '', bulk: !!bulk });
     if (!start.ok) throw new Error(start.data.error || 'Upload failed');
     window.FCSUpload.lastWasDirect = !!start.data.direct;
     if (!start.data.direct) return null;
