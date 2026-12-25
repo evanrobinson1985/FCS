@@ -9567,6 +9567,24 @@ async function mapsForCave(cave) {
     .sort((a, b) => (a.link === b.link ? a.name.localeCompare(b.name) : a.link === "linked" ? -1 : 1));
 }
 
+// The cave maps (scans, not GeoTIFFs or shapefiles) paired with a cave, for
+// the narrative page, which shows them ahead of the cave's photos. Empty
+// when the photo and map server can't be reached.
+app.get("/api/caves/:id/paired-maps", authenticateToken, async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!isSafeRecordId(id)) return res.status(400).json({ error: "Invalid cave id." });
+  const cave = caveDatabase.find((c) => c.id === id);
+  if (!cave) return res.status(404).json({ error: `No cave with ID ${id}.` });
+  let maps = [];
+  try {
+    maps = (await mapsForCave(cave)).filter((m) => m.link === "linked" && m.kind === "scan")
+      .map((m) => ({ name: m.name, filename: m.filename, url: `/cave-maps/cavemaps/${encodeURIComponent(m.filename)}` }));
+  } catch (err) {
+    if (!(err instanceof FileStoreUnavailable)) throw err;
+  }
+  res.set("Cache-Control", "no-store").json({ maps });
+});
+
 app.get("/api/caves/:id/profile", authenticateToken, async (req, res) => {
   if ((siteConfig.hiddenTabs || []).includes("cave-profile") && req.user.role !== "webmaster") {
     return res.status(403).json({ error: "Cave profiles are temporarily unavailable." });

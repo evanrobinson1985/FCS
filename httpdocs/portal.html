@@ -12083,6 +12083,51 @@ async function loadNarrativeEditor() {
       
     }, 100);
 
+    // The cave's paired maps go first in the photos (of the newest narrative)
+    let pairedMaps = [];
+    try {
+      const pm = await fetch(`/api/caves/${encodeURIComponent(caveId)}/paired-maps`, { cache: 'no-store' });
+      if (pm.ok) pairedMaps = (await pm.json()).maps || [];
+    } catch { pairedMaps = []; }
+    if (document.getElementById('narrative-cave-select').value !== caveId) return; // another cave was picked meanwhile
+    const pairedMapTile = (m) => {
+      const url = withAuthToken(m.url);
+      const tile = document.createElement('div');
+      tile.style.cssText = 'flex: 0 0 auto; width: 250px; max-width: 250px; position: relative;';
+      const badge = document.createElement('span');
+      badge.textContent = '🗺 Cave map';
+      badge.style.cssText = 'position: absolute; top: 5px; left: 5px; z-index: 10; background: rgba(42,77,105,0.92); color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 10px;';
+      tile.appendChild(badge);
+      const caption = document.createElement('div');
+      caption.textContent = m.name;
+      caption.title = m.filename;
+      caption.style.cssText = 'font-size: 12px; color: #555; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
+      if (/\.(gif|jpe?g|jfif|png|bmp|webp)$/i.test(m.filename)) {
+        const im = document.createElement('img');
+        im.src = url; im.alt = m.name;
+        im.style.cssText = 'width: 100%; height: 150px; object-fit: cover; border: 2px solid #2a4d69; border-radius: 4px; cursor: pointer; background: #fff;';
+        im.onclick = () => {
+          const modal = document.createElement('div');
+          modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; justify-content: center; align-items: center; z-index: 1000; cursor: pointer;';
+          const big = document.createElement('img');
+          big.src = url; big.style.cssText = 'max-width: 95%; max-height: 95%; border-radius: 8px; background: #fff;';
+          modal.appendChild(big);
+          modal.onclick = () => modal.remove();
+          document.body.appendChild(modal);
+        };
+        tile.appendChild(im);
+      } else {
+        // a PDF or TIFF map: opened in its own tab (PDFs show there)
+        const open = document.createElement('a');
+        open.href = url; open.target = '_blank'; open.rel = 'noopener';
+        open.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: center; height: 150px; border: 2px solid #2a4d69; border-radius: 4px; background: #eef4f8; color: #2a4d69; text-decoration: none; font-weight: 600; gap: 6px;';
+        open.innerHTML = `<span style="font-size: 36px;">🗺</span><span>Open map (${escapeStatsHtml((m.filename.split('.').pop() || '').toUpperCase())})</span>`;
+        tile.appendChild(open);
+      }
+      tile.appendChild(caption);
+      return tile;
+    };
+
     // 2. ALL NARRATIVES SECTION (including current user's published version)
     if (narratives && narratives.length > 0) {
       const allNarrativesSection = document.createElement('div');
@@ -12095,7 +12140,8 @@ async function loadNarrativeEditor() {
         return dateB - dateA;
       });
       
-      narratives.forEach(narrative => {
+      narratives.forEach((narrative, narrativeIndex) => {
+        const mapsHere = narrativeIndex === 0 ? pairedMaps : [];
         const wrapper = document.createElement('div');
         wrapper.className = 'narrative-entry';
         wrapper.style.cssText = `
@@ -12180,7 +12226,7 @@ async function loadNarrativeEditor() {
         wrapper.appendChild(headerDiv);
         
         // Photos section (above the narrative text)
-        if (narrative.images && narrative.images.length > 0) {
+        if ((narrative.images && narrative.images.length > 0) || mapsHere.length) {
           const photosDiv = document.createElement('div');
           photosDiv.style.cssText = `
             margin-bottom: 20px;
@@ -12206,7 +12252,8 @@ async function loadNarrativeEditor() {
             white-space: nowrap;
           `;
           
-          narrative.images.forEach((img, imageIndex) => {
+          mapsHere.forEach((m) => photosContainer.appendChild(pairedMapTile(m)));
+          (narrative.images || []).forEach((img, imageIndex) => {
             const imgWrapper = document.createElement('div');
             imgWrapper.style.cssText = 'flex: 0 0 auto; width: 250px; max-width: 250px; position: relative;';
 
@@ -12404,7 +12451,13 @@ async function loadNarrativeEditor() {
       
       viewer.appendChild(allNarrativesSection);
     } else {
-      // No narratives yet
+      // No narratives yet (a paired map is still shown)
+      if (pairedMaps.length) {
+        const strip = document.createElement('div');
+        strip.style.cssText = 'display: flex; gap: 10px; overflow-x: auto; padding: 15px; margin-bottom: 15px; background: #f9f9f9; border-radius: 8px;';
+        pairedMaps.forEach((m) => strip.appendChild(pairedMapTile(m)));
+        viewer.appendChild(strip);
+      }
       const noNarrativesDiv = document.createElement('div');
       noNarrativesDiv.innerHTML = `
         <h4 style="color: #2a4d69; margin-bottom: 15px;">Community Narratives & Trip Reports</h4>

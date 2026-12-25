@@ -5628,6 +5628,32 @@ describe("Cave Profile", () => {
     assert.ok(!maps.some((m) => m.key === before.key), "dismissed for this cave");
   });
 
+  test("the narrative page gets the cave maps paired with the cave, not GeoTIFFs or unconfirmed ones", async () => {
+    const scans = path.join(process.env.CAVE_MAPS_DIR, "cavemaps");
+    fs.mkdirSync(scans, { recursive: true });
+    fs.writeFileSync(path.join(scans, "Paired Map 1985.gif"), "GIF89a");
+    fs.writeFileSync(path.join(scans, "Paired Map 2001.pdf"), "%PDF-1.4");
+    const geo = (await request(app).get(`/api/caves/${cave.id}/profile`).set(wm)).body.maps.find((m) => m.kind === "geotiff");
+    try {
+      for (const f of ["Paired Map 1985.gif", "Paired Map 2001.pdf"]) {
+        assert.equal((await request(app).post("/api/map-links").set(wm).send({ key: `scan:${f}`, caveId: cave.id, action: "link" })).status, 200);
+      }
+      if (geo) await request(app).post("/api/map-links").set(wm).send({ key: geo.key, caveId: cave.id, action: "link" });
+      const res = await request(app).get(`/api/caves/${cave.id}/paired-maps`).set(member);
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.maps.map((m) => m.filename), ["Paired Map 1985.gif", "Paired Map 2001.pdf"]);
+      assert.equal(res.body.maps[0].url, "/cave-maps/cavemaps/Paired%20Map%201985.gif");
+      assert.equal((await request(app).get(`/api/caves/${cave.id}/paired-maps`)).status, 401);
+      assert.equal((await request(app).get("/api/caves/NOPE999/paired-maps").set(member)).status, 404);
+    } finally {
+      for (const f of ["Paired Map 1985.gif", "Paired Map 2001.pdf"]) {
+        await request(app).post("/api/map-links").set(wm).send({ key: `scan:${f}`, caveId: cave.id, action: "unlink" });
+        fs.rmSync(path.join(scans, f), { force: true });
+      }
+      if (geo) await request(app).post("/api/map-links").set(wm).send({ key: geo.key, caveId: cave.id, action: "unlink" });
+    }
+  });
+
   test("hiding Cave Profile in Website Management keeps it for webmasters only", async () => {
     await request(app).post("/api/site-config").set(wm).send({ hiddenTabs: ["cave-profile"] });
     try {
