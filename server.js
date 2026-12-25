@@ -6976,10 +6976,12 @@ app.get("/api/cave-maps/validate/:type/:filename", authenticateToken, async (req
 app.get("/api/cave-maps-collection/list", authenticateToken, async (req, res) => {
   try {
     const reviews = loadMapReviews();
+    const links = loadMapLinks().links || {};
     const maps = (await fileStore.list("maps", "cavemaps"))
       .filter((f) => isCollectionName(f.name) && !mapHiddenFrom(req.user, `scan:${f.name}`, reviews))
       .map((f) => ({
         pendingReview: !!reviews[`scan:${f.name}`],
+        caveId: links[`scan:${f.name}`] || "", // the cave it's paired with
         filename: f.name,
         name: f.name.replace(/\.[^/.]+$/, ""), // Remove extension
         url: `/cave-maps/cavemaps/${f.name}`,
@@ -7101,6 +7103,10 @@ app.post(
       }
       if (uploaded.length === 0) {
         return res.status(400).json({ error: "No files uploaded" });
+      }
+      if (!mapUploadCave(req.body && req.body.caveId)) {
+        await discard();
+        return res.status(400).json({ error: MAP_NEEDS_CAVE, needCave: true });
       }
       // Never silently replace a map that's already there; delete the old
       // one first to replace it. A zip of maps is unpacked into its files
@@ -9082,6 +9088,14 @@ app.post("/upload-narrative-image", authenticateToken, requireNotReadOnly, requi
 // ticket for that one file (name, exact size, who), and afterwards records
 // it. The file server checks the ticket, checks the content matches its
 // name, and virus-scans the file before storing it.
+// The cave a map upload is paired with: a cave in the database, or ""
+const MAP_NEEDS_CAVE = "Pick the cave this map goes with first: search for it or choose it from the list.";
+function mapUploadCave(value) {
+  const id = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!id || !isSafeRecordId(id)) return "";
+  const cave = caveDatabase.find((c) => c && String(c.id).toUpperCase() === id);
+  return cave ? cave.id : "";
+}
 const DIRECT_CHUNK_BYTES = 32 * 1024 * 1024;
 const DIRECT_MAX_PHOTO_MB = 50;
 const DIRECT_MAX_MAP_GB = parseFloat(process.env.FILE_SERVER_MAX_DIRECT_UPLOAD_GB || "100");
@@ -9121,8 +9135,9 @@ app.post(
       area = "maps";
       rel = `${caveMapFolder(label)}/${label}`;
       check = "map";
-      const linkTo = typeof req.body.caveId === "string" ? req.body.caveId.trim().toUpperCase() : "";
-      if (linkTo && isSafeRecordId(linkTo) && caveDatabase.some((c) => c.id === linkTo)) caveId = linkTo;
+      // every map goes with a cave: picked before it can be uploaded
+      caveId = mapUploadCave(req.body.caveId);
+      if (!caveId) return res.status(400).json({ error: MAP_NEEDS_CAVE, needCave: true });
       try {
         if (await fileStore.stat("maps", rel)) {
           return res.status(400).json({ error: `A map file named ${label} already exists. Delete it first if you want to replace it.` });

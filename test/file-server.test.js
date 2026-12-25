@@ -87,7 +87,9 @@ after(async () => {
 // A browser upload straight to the file server: permission from the
 // website, the file in `pieces` pieces, wait for the scan, then "finished"
 async function directUpload(auth, { kind, name, type, body, caveId, pieces = 1 }) {
-  const start = await request(app).post("/api/uploads/start").set(auth).send({ kind, name, type, size: body.length, caveId });
+  // every map upload is paired with a cave (null: send none, to test that)
+  if (kind === "map" && caveId === undefined) caveId = "FAL001";
+  const start = await request(app).post("/api/uploads/start").set(auth).send({ kind, name, type, size: body.length, caveId: caveId === null ? undefined : caveId });
   if (start.status !== 200 || !start.body.direct) return { start };
   const { uploadUrl, ticket } = start.body;
   const step = Math.ceil(body.length / pieces);
@@ -328,6 +330,17 @@ describe("the website with its files on the file server", () => {
     assert.equal(r.status, 202);
   });
 
+  test("a map can't go up without the cave it goes with", async () => {
+    for (const caveId of [undefined, "", "NOPE999"]) {
+      const r = await request(app).post("/api/uploads/start").set(member).send({ kind: "map", name: "no-cave.gif", size: 10, caveId });
+      assert.equal(r.status, 400, String(caveId));
+      assert.equal(r.body.needCave, true);
+      assert.ok(!r.body.ticket);
+    }
+    const ok = await request(app).post("/api/uploads/start").set(member).send({ kind: "map", name: "no-cave.gif", size: 10, caveId: "fal001" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  });
+
   test("a big map goes up in pieces, and a broken upload carries on where it stopped", async () => {
     const big = Buffer.concat([TIFF, Buffer.alloc(300000, 7)]);
     const start = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "Gulch Hollow big.tif", size: big.length, caveId: "fal001" });
@@ -348,7 +361,7 @@ describe("the website with its files on the file server", () => {
     assert.equal(fin.status, 200, JSON.stringify(fin.body));
     assert.equal(fin.body.linkedTo, "FAL001");
     assert.deepEqual(fs.readFileSync(path.join(HOME.maps, "geotiff", "Gulch_Hollow_big.tif")), big);
-    const again = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "Gulch Hollow big.tif", size: 5 });
+    const again = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "Gulch Hollow big.tif", size: 5 , caveId: "FAL001" });
     assert.equal(again.status, 400, "an existing map is never silently replaced");
     assert.equal((await request(app).delete("/api/cave-maps/geotiff/Gulch_Hollow_big.tif").set(wm)).status, 200);
   });
@@ -427,7 +440,7 @@ describe("the website with its files on the file server", () => {
       assert.ok([200, 503].includes(list.status));
       assert.equal(collection.status, 503);
       assert.match(collection.body.error, /isn't reachable/);
-      const up = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "offline.tif", size: 10 });
+      const up = await request(app).post("/api/uploads/start").set(wm).send({ kind: "map", name: "offline.tif", size: 10 , caveId: "FAL001" });
       assert.equal(up.status, 503);
       assert.equal((await request(app).get("/api/cave-database").set(member)).status, 200, "cave data still loads");
     } finally {
@@ -680,6 +693,8 @@ describe("scanned maps and zips of maps", () => {
   test("pairing maps with caves: members suggest, a webmaster approves, paired maps leave the list", async () => {
     const unpaired = async (auth) => { const r = await request(app).get("/api/map-pairing/maps").set(auth); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.maps.map((m) => m.key); };
     const key = "scan:0084-M01F-WarrenCave.gif";
+    // maps that came before uploads had to name their cave aren't paired yet
+    for (const k of [key, "scan:0084-M10-Warren_overlay.pdf"]) await request(app).post("/api/map-links").set(wm).send({ key: k, caveId: "FAL001", action: "unlink" });
     assert.ok((await unpaired(member)).includes(key));
     // a member's pairing waits
     let r = await request(app).post("/api/map-pairing").set(member).send({ key, caveId: "FAL001" });

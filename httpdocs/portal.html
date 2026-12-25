@@ -1502,6 +1502,7 @@
 <script src="js/photo-reviews.js?v=1"></script>
 <script src="js/map-reviews.js?v=2"></script>
 <script src="js/map-pairing.js?v=1"></script>
+<script src="js/cave-picker.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
 <script src="js/cave-profile.js?v=9"></script>
@@ -9121,6 +9122,7 @@ window.addEventListener('error', function(e) {
         const resp = await fetch('/api/panels/' + name, { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('sessionToken') } });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         box.innerHTML = await resp.text();
+        if (name === 'cave-map-upload') mountMapUploadCavePicker();
       } catch (err) {
         console.error('Could not load ' + name + ':', err);
         box.innerHTML = '<p>This page couldn\'t be loaded. Log out and back in to try again.</p>';
@@ -11280,6 +11282,18 @@ window.addEventListener('error', function(e) {
   // the file input beside it did nothing). Sends the selected GeoTIFF/
   // shapefile files to the server, which now actually stores them (see
   // POST /api/cave-maps/upload in server.js).
+  // The Upload Cave Maps box's cave picker (js/cave-picker.js): a map can't
+  // be uploaded until the cave it goes with is picked
+  let mapUploadCavePicker = null;
+  function mountMapUploadCavePicker() {
+    const box = document.getElementById('cave-map-upload-cave-picker');
+    const go = document.getElementById('cave-map-upload-go');
+    if (!box || !window.FCSCavePicker) return;
+    mapUploadCavePicker = FCSCavePicker.mount(box, {
+      onChange(id) { if (go) { go.disabled = !id; go.title = id ? '' : 'Pick the cave first'; } },
+    });
+  }
+
   async function uploadCaveMaps() {
     const input = document.getElementById('cave-map-upload');
     if (!input || !input.files || input.files.length === 0) {
@@ -11287,7 +11301,13 @@ window.addEventListener('error', function(e) {
       return;
     }
 
-    const linkCave = (document.getElementById('cave-map-upload-cave') || {}).value;
+    if (!mapUploadCavePicker) mountMapUploadCavePicker();
+    const linkCave = mapUploadCavePicker ? mapUploadCavePicker.value() : '';
+    if (!linkCave) {
+      if (mapUploadCavePicker) mapUploadCavePicker.flag('Pick the cave these maps go with first: search for it or choose it from the list.');
+      else alert('Pick the cave these maps go with first.');
+      return;
+    }
     const files = Array.from(input.files);
 
     // Straight to the data server, one file at a time, each with a progress
@@ -11821,7 +11841,7 @@ window.addEventListener('error', function(e) {
       // Its own tab, opened from here so it shares this login (and can be
       // closed to come straight back to this page as it was)
       georefBtn.addEventListener('click', () => {
-        const w = window.open('/map-georeferencer?map=' + encodeURIComponent(map.filename), '_blank');
+        const w = window.open('/map-georeferencer?map=' + encodeURIComponent(map.filename) + (map.caveId ? '&cave=' + encodeURIComponent(map.caveId) : ''), '_blank');
         if (!w) alert('Your browser blocked the new tab. Allow pop-ups for this site, then try again.');
       });
     }

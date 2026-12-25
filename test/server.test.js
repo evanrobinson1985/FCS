@@ -148,6 +148,12 @@ after(() => {
   fs.rmSync(TEST_ROOT, { recursive: true, force: true });
 });
 
+// Any cave in the test database (every map upload must name its cave)
+async function anyCaveId(auth) {
+  const r = await request(app).get("/api/cave-database").set(auth);
+  return r.body.find((c) => c && c.id).id;
+}
+
 describe("login", () => {
   test("rejects missing credentials", async () => {
     const res = await request(app).post("/api/login").send({});
@@ -2850,6 +2856,7 @@ describe("website management: site status, banner, and maintenance mode", () => 
         .attach("mapFiles", Buffer.from("x"), { filename: "hidden-test.prj", contentType: "text/plain" });
       assert.equal(blocked.status, 403);
       const ok = await request(app).post("/api/cave-maps/upload").set("Authorization", `Bearer ${wm}`)
+        .field("caveId", await anyCaveId({ Authorization: `Bearer ${wm}` }))
         .attach("mapFiles", Buffer.from("x"), { filename: "hidden-test.prj", contentType: "text/plain" });
       assert.equal(ok.status, 200);
       await request(app).delete("/api/cave-maps/shapefiles/hidden-test").set("Authorization", `Bearer ${wm}`);
@@ -5839,7 +5846,12 @@ describe("security review fixes", () => {
     const cd = Buffer.concat(central); const e = Buffer.alloc(22);
     e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(entries.length, 8); e.writeUInt16LE(entries.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
     const h = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
-    const res = await request(app).post("/api/cave-maps/upload").set(h).attach("mapFiles", Buffer.concat([...parts, cd, e]), "local maps.zip");
+    // a map can't go up without its cave
+    const noCave = await request(app).post("/api/cave-maps/upload").set(h).attach("mapFiles", GEO_TIFF, "no-cave.tif");
+    assert.equal(noCave.status, 400);
+    assert.equal(noCave.body.needCave, true);
+    assert.equal((await request(app).post("/api/cave-maps/upload").set(h).field("caveId", "NOPE999").attach("mapFiles", GEO_TIFF, "no-cave.tif")).status, 400, "not a cave on the site");
+    const res = await request(app).post("/api/cave-maps/upload").set(h).field("caveId", await anyCaveId(h)).attach("mapFiles", Buffer.concat([...parts, cd, e]), "local maps.zip");
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(res.body.files.sort(), ["zip-local-geo.tif", "zip-local.gif", "zip-local.pdf"]);
     assert.deepEqual(res.body.skipped.map((x) => x.name), ["zip-local.mov"]);
@@ -5851,7 +5863,8 @@ describe("security review fixes", () => {
 
   test("an uploaded map never silently replaces one that's already there", async () => {
     const h = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
-    const up = () => request(app).post("/api/cave-maps/upload").set(h).attach("mapFiles", GEO_TIFF, "review-dup.tif");
+    const caveId = await anyCaveId(h);
+    const up = () => request(app).post("/api/cave-maps/upload").set(h).field("caveId", caveId).attach("mapFiles", GEO_TIFF, "review-dup.tif");
     assert.equal((await up()).status, 200);
     const second = await up();
     assert.equal(second.status, 400);
@@ -5904,7 +5917,7 @@ describe("download log and export watermarks", () => {
 
   test("map file downloads are recorded", async () => {
     const wm = await webmaster();
-    await request(app).post("/api/cave-maps/upload").set(wm).attach("mapFiles", GEO_TIFF, "dl-log-map.tif");
+    await request(app).post("/api/cave-maps/upload").set(wm).field("caveId", await anyCaveId(wm)).attach("mapFiles", GEO_TIFF, "dl-log-map.tif");
     const got = await request(app).get("/cave-maps/geotiff/dl-log-map.tif").set(await member());
     assert.equal(got.status, 200);
     const log = await request(app).get("/api/download-log?q=dl-member&kind=map file").set(wm);
