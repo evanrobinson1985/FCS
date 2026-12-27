@@ -5672,6 +5672,16 @@ describe("Cave Profile", () => {
     assert.equal((await request(app).get(`/api/caves/${cave.id}/profile`).set(member)).status, 200);
   });
 
+  test("one cave's waypoint, for the georeferencer", async () => {
+    const r = await request(app).get(`/api/caves/${cave.id}/location`).set(member);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.id, cave.id);
+    assert.ok(Number.isFinite(r.body.lat) && Number.isFinite(r.body.lng));
+    assert.deepEqual(Object.keys(r.body).sort(), ["id", "lat", "lng", "name"], "nothing else about the cave");
+    assert.equal((await request(app).get("/api/caves/NOPE999/location").set(member)).status, 404);
+    assert.equal((await request(app).get(`/api/caves/${cave.id}/location`)).status, 401);
+  });
+
   test("an upload can name its cave, which links the files", async () => {
     const res = await request(app).post("/api/cave-maps/upload").set(wm)
       .field("caveId", cave.id.toLowerCase())

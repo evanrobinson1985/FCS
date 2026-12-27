@@ -9606,6 +9606,25 @@ app.get("/api/caves/:id/paired-maps", authenticateToken, async (req, res) => {
   res.set("Cache-Control", "no-store").json({ maps });
 });
 
+// One cave's waypoint (the georeferencer drops a map there to start from).
+// Only for a cave the member may see (the same states as the cave database).
+app.get("/api/caves/:id/location", authenticateToken, (req, res) => {
+  const id = String(req.params.id || "");
+  if (!isSafeRecordId(id)) return res.status(400).json({ error: "Invalid cave id." });
+  const cave = caveDatabase.find((c) => c && c.id === id);
+  const user = loadUsers().find((u) => u.username === req.user.username);
+  const allowed = getAllowedStatesForUser(user);
+  if (!cave || (allowed !== null && !allowed.includes(resolveCaveStateAndCounty(cave).state))) {
+    return res.status(404).json({ error: `No cave with ID ${id}.` });
+  }
+  const lat = parseFloat(cave.lat ?? cave.latitude);
+  const lng = parseFloat(cave.lng ?? cave.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(404).json({ error: "That cave has no coordinates in the database.", noCoords: true });
+  }
+  res.json({ id: cave.id, name: String(cave.name || ""), lat, lng });
+});
+
 app.get("/api/caves/:id/profile", authenticateToken, async (req, res) => {
   if ((siteConfig.hiddenTabs || []).includes("cave-profile") && req.user.role !== "webmaster") {
     return res.status(403).json({ error: "Cave profiles are temporarily unavailable." });

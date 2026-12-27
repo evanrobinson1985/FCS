@@ -3,7 +3,8 @@
 // for you. Used where a map upload must say which cave it goes with (Cave
 // Maps tab and the map georeferencer).
 //
-//   const picker = FCSCavePicker.mount(boxElement, { onChange(id) {} });
+//   const picker = FCSCavePicker.mount(boxElement, { onChange(id) {}, autoPick, placeholder, prompt });
+//   (autoPick: false = never pick for the person, even with one match)
 //   picker.value()  -> the picked cave's ID, or ''
 //   picker.set(id)  /  picker.flag(message)  (shows a problem under it)
 (function () {
@@ -49,7 +50,7 @@
     if (box._cavePicker) return box._cavePicker;
     box.classList.add('cave-picker');
     box.innerHTML = `
-      <input type="search" class="cave-picker-search" placeholder="Search caves by ID, name or county" autocomplete="off" maxlength="120" aria-label="Search caves">
+      <input type="search" class="cave-picker-search" placeholder="${esc(opts.placeholder || 'Search caves by ID, name or county')}" autocomplete="off" maxlength="120" aria-label="Search caves">
       <select class="cave-picker-select" aria-label="Cave this map goes with"><option value="">Loading caves…</option></select>
       <div class="cave-picker-note" aria-live="polite"></div>`;
     const search = box.querySelector('.cave-picker-search');
@@ -71,7 +72,7 @@
         sel.innerHTML = '<option value="">No caves could be loaded — reload the page</option>';
       } else {
         const head = hits.length
-          ? `— Pick the cave (${hits.length === caves.length ? `${caves.length} caves` : `${hits.length} of ${caves.length}`}) —`
+          ? `— ${opts.prompt || 'Pick the cave'} (${hits.length === caves.length ? `${caves.length} caves` : `${hits.length} of ${caves.length}`}) —`
           : '— No cave matches that search —';
         const shown = hits.slice(0, MAX);
         if (keep && !shown.some((c) => c.id === keep)) { const k = caves.find((c) => c.id === keep); if (k) shown.unshift(k); }
@@ -79,7 +80,7 @@
           + shown.map((c) => `<option value="${esc(c.id)}">${esc(label(c))}</option>`).join('')
           + (hits.length > MAX ? `<option value="" disabled>…${hits.length - MAX} more: type more of the name</option>` : '');
         if (keep && shown.some((c) => c.id === keep)) sel.value = keep;
-        else if (hits.length === 1) sel.value = hits[0].id;
+        else if (hits.length === 1 && opts.autoPick !== false) sel.value = hits[0].id;
       }
       showNote();
       changed();
