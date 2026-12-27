@@ -12286,6 +12286,28 @@ async function loadNarrativeEditor() {
         if (/\.pdf$/i.test(m.filename)) whenVisible(open, () => showPdfMapPreview(open, m));
       }
       tile.appendChild(caption);
+      // Webmasters: rename or delete the map file itself, right here
+      if (window.FCSRole && FCSRole.get() === 'webmaster') {
+        const key = `scan:${m.filename}`;
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; gap: 6px; margin-top: 4px;';
+        const btn = (text, color, title) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.textContent = text; b.title = title;
+          b.style.cssText = `flex: 1; padding: 4px 6px; font-size: 12px; border: none; border-radius: 4px; color: #fff; background: ${color}; cursor: pointer;`;
+          return b;
+        };
+        const afterChange = () => {
+          loadNarrativeEditor();
+          if (typeof loadCaveMapsCollection === 'function') loadCaveMapsCollection();
+        };
+        const ren = btn('✏ Rename', '#2a4d69', 'Change this map file\'s name');
+        ren.onclick = async () => { if (await renameMapFile(key, m.name, 'cave map')) afterChange(); };
+        const del = btn('🗑 Delete', '#dc3545', 'Delete this map file from the server');
+        del.onclick = async () => { if (await deleteMapFile(key, m.filename, 'cave map')) afterChange(); };
+        row.append(ren, del);
+        tile.appendChild(row);
+      }
       return tile;
     };
 
