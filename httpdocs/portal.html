@@ -12322,7 +12322,14 @@ async function loadNarrativeEditor() {
         };
         row.style.flexWrap = 'wrap';
         row.append(ren, unp, del);
-        tile.appendChild(row);
+        // folded away until wanted, so they aren't pressed by mistake
+        const fold = document.createElement('details');
+        fold.style.cssText = 'margin-top: 4px; font-size: 12px;';
+        const sum = document.createElement('summary');
+        sum.textContent = '⚙ Manage map';
+        sum.style.cssText = 'cursor: pointer; color: #2a4d69; font-weight: 600; padding: 2px 0;';
+        fold.append(sum, row);
+        tile.appendChild(fold);
       }
       return tile;
     };
