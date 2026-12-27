@@ -177,6 +177,54 @@
   // authenticateToken in server.js) - this appends it. Only use this for
   // those same-origin asset URLs, never for API calls (use fetch for those,
   // which already sends the token in a header instead of the URL).
+  // pdf.js (the same copy the georeferencer uses), loaded the first time
+  // a PDF is to be drawn on a page
+  let pdfJsLoading = null;
+  window.loadPdfJs = function () {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (!pdfJsLoading) {
+      pdfJsLoading = new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = '/js/vendor/pdfjs-3.11.174/pdf.min.js';
+        sc.onload = () => {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/js/vendor/pdfjs-3.11.174/pdf.worker.min.js';
+          resolve(window.pdfjsLib);
+        };
+        sc.onerror = () => { pdfJsLoading = null; reject(new Error('the PDF reader could not be loaded')); };
+        document.head.appendChild(sc);
+      });
+    }
+    return pdfJsLoading;
+  };
+  // The bytes of a map file (/cave-maps/...). With the file server, the
+  // site gives a short-lived link to it (?link=1), as fetch() can't follow
+  // the redirect there and still read the file.
+  window.fetchMapBytes = async function (path) {
+    const token = sessionStorage.getItem('sessionToken');
+    const res = await fetch(path + (path.includes('?') ? '&' : '?') + 'link=1', { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (/json/i.test(res.headers.get('Content-Type') || '')) {
+      const { url } = await res.json();
+      const r2 = await fetch(url, { cache: 'no-store' });
+      if (!r2.ok) throw new Error('HTTP ' + r2.status);
+      return new Uint8Array(await r2.arrayBuffer());
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  };
+  // One PDF page drawn as an image about `width` pixels wide
+  window.renderPdfPage = async function (page, width) {
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: Math.max(0.1, width / base.width) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const img = document.createElement('img');
+    img.src = await new Promise((r) => canvas.toBlob((b) => r(URL.createObjectURL(b)), 'image/jpeg', 0.85));
+    return img;
+  };
+
   window.withAuthToken = function (url) {
     if (!url) return url;
     // A separate view-only token (see "View-only tokens" in server.js) is
@@ -12148,6 +12196,60 @@ async function loadNarrativeEditor() {
       if (pm.ok) pairedMaps = (await pm.json()).maps || [];
     } catch { pairedMaps = []; }
     if (document.getElementById('narrative-cave-select').value !== caveId) return; // another cave was picked meanwhile
+    // Runs fn once el is on screen (so a long strip of maps doesn't load
+    // every PDF at once)
+    const whenVisible = (el, fn) => {
+      if (!('IntersectionObserver' in window)) { setTimeout(fn, 0); return; }
+      const io = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) { io.disconnect(); fn(); }
+      }, { rootMargin: '200px' });
+      io.observe(el);
+    };
+    // A paired PDF map: one page is drawn in its tile (and tapped, shown
+    // big); more pages say how many and open in a new tab, as before.
+    const showPdfMapPreview = async (open, m) => {
+      try {
+        const pdfjs = await loadPdfJs();
+        const doc = await pdfjs.getDocument({ data: await fetchMapBytes(m.url) }).promise;
+        if (doc.numPages !== 1) {
+          const label = open.querySelector('span:last-child');
+          if (label) label.textContent = `Open map (PDF, ${doc.numPages} pages)`;
+          doc.destroy();
+          return;
+        }
+        const page = await doc.getPage(1);
+        const thumb = await renderPdfPage(page, 500);
+        thumb.style.cssText = 'width: 100%; height: 150px; object-fit: contain; display: block; border-radius: 2px; background: #fff;';
+        open.innerHTML = '';
+        open.style.padding = '0';
+        open.style.overflow = 'hidden';
+        open.style.background = '#fff';
+        open.appendChild(thumb);
+        open.title = 'Tap to see the map full size';
+        open.addEventListener('click', async (ev) => {
+          ev.preventDefault();
+          const modal = document.createElement('div');
+          modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; cursor: pointer; gap: 10px;';
+          modal.innerHTML = '<div style="color: #fff;">Loading the map…</div>';
+          modal.onclick = (e) => { if (e.target.tagName !== 'A') modal.remove(); };
+          document.body.appendChild(modal);
+          try {
+            const big = await renderPdfPage(page, Math.min(2400, Math.round(window.innerWidth * (window.devicePixelRatio || 1) * 1.5)));
+            big.style.cssText = 'max-width: 95%; max-height: 88%; border-radius: 8px; background: #fff; object-fit: contain;';
+            const link = document.createElement('a');
+            link.href = open.href; link.target = '_blank'; link.rel = 'noopener';
+            link.textContent = 'Open the PDF (zoom in on it there)';
+            link.style.cssText = 'color: #fff; font-weight: 600;';
+            modal.innerHTML = '';
+            modal.append(big, link);
+          } catch (err) {
+            modal.innerHTML = '<div style="color: #fff;">The map couldn\'t be shown. Tap to close.</div>';
+          }
+        });
+      } catch (err) {
+        console.warn('No preview for map', m.filename, err);
+      }
+    };
     const pairedMapTile = (m) => {
       const url = withAuthToken(m.url);
       const tile = document.createElement('div');
@@ -12180,7 +12282,8 @@ async function loadNarrativeEditor() {
         open.href = url; open.target = '_blank'; open.rel = 'noopener';
         open.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: center; height: 150px; border: 2px solid #2a4d69; border-radius: 4px; background: #eef4f8; color: #2a4d69; text-decoration: none; font-weight: 600; gap: 6px;';
         open.innerHTML = `<span style="font-size: 36px;">🗺</span><span>Open map (${escapeStatsHtml((m.filename.split('.').pop() || '').toUpperCase())})</span>`;
-        tile.appendChild(open);
+        tile.appendChild(open);        // a one-page PDF shows the map itself (drawn once it scrolls into view)
+        if (/\.pdf$/i.test(m.filename)) whenVisible(open, () => showPdfMapPreview(open, m));
       }
       tile.appendChild(caption);
       return tile;
