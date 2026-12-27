@@ -12253,7 +12253,7 @@ async function loadNarrativeEditor() {
     const pairedMapTile = (m) => {
       const url = withAuthToken(m.url);
       const tile = document.createElement('div');
-      tile.style.cssText = 'flex: 0 0 auto; width: 250px; max-width: 250px; position: relative;';
+      tile.style.cssText = 'flex: 0 0 auto; width: 250px; max-width: 100%; position: relative;';
       const badge = document.createElement('span');
       badge.textContent = '🗺 Cave map';
       badge.style.cssText = 'position: absolute; top: 5px; left: 5px; z-index: 10; background: rgba(42,77,105,0.92); color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 10px;';
@@ -12305,7 +12305,23 @@ async function loadNarrativeEditor() {
         ren.onclick = async () => { if (await renameMapFile(key, m.name, 'cave map')) afterChange(); };
         const del = btn('🗑 Delete', '#dc3545', 'Delete this map file from the server');
         del.onclick = async () => { if (await deleteMapFile(key, m.filename, 'cave map')) afterChange(); };
-        row.append(ren, del);
+        // wrong cave: keep the file, take it off this cave (and don't suggest
+        // it for this cave again); it waits in Pair Maps with Caves
+        const caveId = document.getElementById('narrative-cave-select').value;
+        const unp = btn('↩ Unpair', '#b45309', 'Not this cave\'s map: take it off this cave, keep the file');
+        unp.onclick = async () => {
+          if (!confirm(`Take ${m.filename} off this cave?\n\nThe file stays on the server. Pair it with the right cave in Cave Maps → Pair Maps with Caves.`)) return;
+          try {
+            for (const action of ['unlink', 'dismiss']) {
+              const res = await fetch('/api/map-links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, caveId, action }) });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.error || `The server said ${res.status}`);
+            }
+            afterChange();
+          } catch (err) { alert(`Couldn't unpair it: ${err.message}`); }
+        };
+        row.style.flexWrap = 'wrap';
+        row.append(ren, unp, del);
         tile.appendChild(row);
       }
       return tile;
