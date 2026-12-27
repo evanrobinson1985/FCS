@@ -12044,7 +12044,7 @@ function restoreNarrativeCave() {
     populateNarrativeDropdown(search ? search.value.trim() : '');
   }
   const shown = document.getElementById('narrative-editor-section').style.display !== 'none' &&
-    document.getElementById('narrative-cave-id-name').innerText === select.dataset.selected;
+    document.getElementById('narrative-cave-id-name').dataset.caveId === select.dataset.selected;
   if (select.value && !shown) loadNarrativeEditor();
   else document.getElementById('narrative-goto-map').hidden = !select.value;
 }
@@ -12082,7 +12082,11 @@ async function loadNarrativeEditor() {
   document.getElementById('narrative-goto-map').hidden = !caveId;
   if (!caveId) { document.getElementById('narrative-editor-section').style.display = 'none'; return; }
 
-  document.getElementById('narrative-cave-id-name').innerText = caveId;
+  // "ID – Name", as the dropdown shows it
+  const heading = document.getElementById('narrative-cave-id-name');
+  const headCave = caveDataStore.find((c) => c.id === caveId);
+  heading.dataset.caveId = caveId;
+  heading.innerText = headCave && headCave.name ? `${caveId} – ${headCave.name}` : caveId;
   document.getElementById('narrative-editor-section').style.display = 'block';
 
   const viewer = document.getElementById('narrative-view-all');
