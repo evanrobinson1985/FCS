@@ -769,8 +769,12 @@
     <button id="add-cave-map-btn" class="btn-success" style="margin-top: 5px;">
       Add Selected Map
     </button>
-    <button type="button" id="rename-cave-map-btn" style="margin-top: 5px;" hidden title="Webmasters: rename the selected map file">✏ Rename</button>
-    <button type="button" id="delete-cave-map-btn" class="btn-danger" style="margin-top: 5px;" hidden title="Webmasters: delete the selected map file from the server">🗑 Delete</button>
+    <!-- webmasters: folded away so they aren't pressed by mistake -->
+    <details id="cave-map-overlay-manage" hidden style="margin-top: 6px;">
+      <summary style="cursor: pointer; color: #2a4d69; font-weight: 600; padding: 2px 0;">⚙ Manage map</summary>
+      <button type="button" id="rename-cave-map-btn" style="margin-top: 5px;" hidden title="Webmasters: rename the selected map file">✏ Rename</button>
+      <button type="button" id="delete-cave-map-btn" class="btn-danger" style="margin-top: 5px;" hidden title="Webmasters: delete the selected map file from the server">🗑 Delete</button>
+    </details>
   </div>
   
   <div class="control-block">
@@ -10877,6 +10881,8 @@ window.addEventListener('error', function(e) {
     const overlayType = document.getElementById('cave-maps-overlay-type');
     if (overlayType) overlayType.addEventListener('change', populateCaveMapDropdown);
 
+    const overlayManage = document.getElementById('cave-map-overlay-manage');
+    if (overlayManage) overlayManage.hidden = !FCSRole.isWebmaster();
     const renameMapBtn = document.getElementById('rename-cave-map-btn');
     if (renameMapBtn) {
       renameMapBtn.hidden = !FCSRole.isWebmaster();
