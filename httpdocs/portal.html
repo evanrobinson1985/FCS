@@ -11832,11 +11832,66 @@ window.addEventListener('error', function(e) {
       mediaElement.textContent = 'This kind of file can\'t be shown in the browser. Download it to open it.';
       setTimeout(() => { if (loadingIndicator) loadingIndicator.style.display = 'none'; if (previewContainer) previewContainer.style.display = 'block'; }, 0);
     } else if (map.filename.toLowerCase().endsWith(".pdf")) {
-      mediaElement = document.createElement('iframe');
-      mediaElement.src = safeUrl;
-      mediaElement.width = "100%";
-      mediaElement.height = "800px";
-      mediaElement.style.border = "1px solid #ccc";
+      // Drawn page by page with pdf.js: phone browsers (Chrome on Android)
+      // can't show a PDF inside a page, so a frame stayed blank there
+      mediaElement = document.createElement('div');
+      mediaElement.className = 'cave-map-pdf-pages';
+      mediaElement.style.cssText = 'display: flex; flex-direction: column; align-items: center; gap: 10px;';
+      const status = document.createElement('div');
+      status.style.cssText = 'color: #555; font-size: 14px;';
+      status.textContent = 'Loading the PDF…';
+      mediaElement.appendChild(status);
+      const pagesEl = mediaElement;
+      const stillShowing = () => selectedCaveMap === map;
+      (async () => {
+        try {
+          const pdfjs = await loadPdfJs();
+          const doc = await pdfjs.getDocument({ data: await fetchMapBytes(map.url || `/cave-maps/cavemaps/${encodeURIComponent(map.filename)}`) }).promise;
+          if (!stillShowing()) { doc.destroy(); return; }
+          if (loadingIndicator) loadingIndicator.style.display = 'none';
+          if (previewContainer) previewContainer.style.display = 'block';
+          const width = Math.min(2000, Math.round((previewContainer ? previewContainer.clientWidth || 800 : 800) * (window.devicePixelRatio || 1)));
+          const PER = 10;
+          let next = 1;
+          const more = document.createElement('button');
+          more.type = 'button';
+          more.style.cssText = 'padding: 8px 16px;';
+          const openLink = document.createElement('a');
+          openLink.href = safeUrl; openLink.target = '_blank'; openLink.rel = 'noopener';
+          openLink.textContent = 'Open the PDF itself (to zoom in on it)';
+          openLink.style.cssText = 'font-size: 14px;';
+          const drawSome = async () => {
+            more.remove();
+            const last = Math.min(doc.numPages, next + PER - 1);
+            for (; next <= last; next++) {
+              status.textContent = `Drawing page ${next} of ${doc.numPages}…`;
+              const img = await renderPdfPage(await doc.getPage(next), width);
+              if (!stillShowing()) { doc.destroy(); return; }
+              img.alt = `${map.name}, page ${next}`;
+              img.style.cssText = 'max-width: 100%; height: auto; border: 1px solid #ddd; box-shadow: var(--shadow); background: #fff;';
+              pagesEl.insertBefore(img, status);
+            }
+            status.textContent = doc.numPages > 1 ? `${last} of ${doc.numPages} pages shown` : '';
+            if (next <= doc.numPages) {
+              more.textContent = `Show the next ${Math.min(PER, doc.numPages - next + 1)} pages`;
+              pagesEl.appendChild(more);
+            }
+            pagesEl.appendChild(openLink);
+          };
+          more.addEventListener('click', drawSome);
+          await drawSome();
+        } catch (err) {
+          console.error('PDF preview failed:', err);
+          if (!stillShowing()) return;
+          if (loadingIndicator) loadingIndicator.style.display = 'none';
+          if (previewContainer) previewContainer.style.display = 'block';
+          status.innerHTML = '';
+          status.append('This PDF couldn\'t be shown here. ');
+          const a = document.createElement('a');
+          a.href = safeUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open it in a new tab';
+          status.appendChild(a);
+        }
+      })();
     } else {
       mediaElement = document.createElement('img');
       mediaElement.src = safeUrl;
