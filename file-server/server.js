@@ -105,6 +105,12 @@ function createFileServer(options = {}) {
   // This server can only ask; the updater fetches the update from the
   // website itself, so nothing this server says is ever run.
   const updateDir = options.updateDir === undefined ? "/var/lib/fcs-files-update" : options.updateDir;
+  // The USB backup (backup.js, run as root by fcs-backup.path) works the same
+  // way: this server leaves request.json (or "stop") in backupDir, and the
+  // backup writes how it's going to backupStatusFile, in a folder only root
+  // can write. It only ever acts on the few requests it knows.
+  const backupDir = options.backupDir === undefined ? "/var/lib/fcs-files-backup" : options.backupDir;
+  const backupStatusFile = options.backupStatusFile === undefined ? "/var/lib/fcs-backup/status.json" : options.backupStatusFile;
   if (!signing.checkSecret(secret)) throw new Error("FILE_SERVER_SECRET must be at least 32 characters.");
   if (!/^https?:\/\/[^/]+$/.test(siteOrigin)) throw new Error("SITE_ORIGIN must be the website's address, like https://example.org");
   for (const dir of Object.values(roots)) fs.mkdirSync(dir, { recursive: true });
@@ -619,7 +625,7 @@ function createFileServer(options = {}) {
   }
 
   // The management part's real addresses (method and path)
-  const API_ACTIONS = new Set(["GET /api/health", "POST /api/request-update", "GET /api/usage", "GET /api/security-finds",
+  const API_ACTIONS = new Set(["GET /api/health", "POST /api/request-update", "GET /api/usage", "GET /api/security-finds", "GET /api/backup", "POST /api/backup",
     "GET /api/virus-finds", "GET /api/upload-result", "GET /api/list", "GET /api/stat", "PUT /api/file", "POST /api/rename", "DELETE /api/file"]);
 
   async function handleApi(req, res, url) {
@@ -677,6 +683,44 @@ function createFileServer(options = {}) {
         return send(res, 501, { error: "This server's updater isn't installed yet. Run the setup by hand once more (a new code from the website); after that the Update button works." });
       }
       log("the website asked for an update");
+      return send(res, 202, { requested: true });
+    }
+    if (op === "/api/backup" && req.method === "GET") {
+      let status = null;
+      if (backupStatusFile) { try { status = JSON.parse(await fsp.readFile(backupStatusFile, "utf8")); } catch { status = null; } }
+      let installed = false;
+      if (backupDir) { try { await fsp.access(backupDir, fs.constants.W_OK); installed = true; } catch { installed = false; } }
+      let pending = null;
+      if (installed) { try { pending = JSON.parse(await fsp.readFile(path.join(backupDir, "request.json"), "utf8")).action || null; } catch { pending = null; } }
+      return send(res, 200, { installed, pending, status });
+    }
+    if (op === "/api/backup" && req.method === "POST") {
+      req.resume();
+      if (!backupDir) return send(res, 501, { error: "Backing up from the website isn't set up on this server." });
+      const action = url.searchParams.get("action");
+      const write = async (name, text) => {
+        try { await fsp.writeFile(path.join(backupDir, name), text, { mode: 0o640 }); return true; } catch { return false; }
+      };
+      let request;
+      if (action === "scan" || action === "backup") request = { action };
+      else if (action === "prepare") {
+        const device = url.searchParams.get("device") || "";
+        const serial = url.searchParams.get("serial") || "";
+        const size = url.searchParams.get("size") || "";
+        if (!/^\/dev\/(sd[a-z]{1,2}|nvme\d{1,2}n\d{1,2})$/.test(device) || !/^[A-Za-z0-9 ._:-]{0,60}$/.test(serial) || !/^\d{1,16}$/.test(size)) {
+          return send(res, 400, { error: "That isn't a USB stick this server listed." });
+        }
+        request = { action, device, serial, size };
+      } else if (action === "stop") {
+        if (!(await write("stop", new Date().toISOString() + "\n"))) return send(res, 501, { error: "This server's backup isn't installed yet: press Update Home Server first." });
+        log("the website asked to stop the backup");
+        return send(res, 202, { requested: true });
+      } else return send(res, 400, { error: "Unknown backup request." });
+      try { await fsp.access(path.join(backupDir, "request.json")); return send(res, 409, { error: "The server hasn't picked up the last request yet; wait a few seconds." }); } catch { /* free */ }
+      if (!(await write("request.json", JSON.stringify(request)))) {
+        return send(res, 501, { error: "This server's backup isn't installed yet: press Update Home Server first." });
+      }
+      log(`the website asked the backup to ${action}`);
       return send(res, 202, { requested: true });
     }
     if (op === "/api/usage" && req.method === "GET") {
@@ -806,6 +850,8 @@ if (require.main === module) {
       virusScanStream: env.VIRUS_SCAN_FDPASS !== "1", // VIRUS_SCAN_FDPASS=1: hand the open file over instead
       healthFile: env.HEALTH_FILE || "/var/lib/fcs-health/status.json",
       updateDir: env.UPDATE_DIR || "/var/lib/fcs-files-update",
+      backupDir: env.BACKUP_DIR || "/var/lib/fcs-files-backup",
+      backupStatusFile: env.BACKUP_STATUS_FILE || "/var/lib/fcs-backup/status.json",
     });
   } catch (err) {
     console.error("FATAL:", err.message);

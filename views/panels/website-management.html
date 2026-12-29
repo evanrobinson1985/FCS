@@ -35,6 +35,29 @@
       </div>
     </div>
 
+    <!-- Backing the home server's photos and maps up to a USB stick (js/home-server-setup.js, file-server/backup.js) -->
+    <div class="control-section" id="home-backup-section">
+      <h4>Back Up to USB</h4>
+      <p style="margin: 0 0 8px; color: #555;">Copies the home server's photos and maps to a USB stick plugged into the server, encrypted, only when you press the button. Each backup adds only what changed, and the stick keeps the last 10 backups plus one a month for a year. Use a stick of its own (not the Ubuntu installer stick), at least twice the size of what's stored.</p>
+      <details style="margin: 0 0 8px;">
+        <summary>First time?</summary>
+        <ol style="margin: 6px 0 0 20px; font-size: 0.95em;">
+          <li>Press <strong>Update Home Server</strong> below once, so the server has the backup.</li>
+          <li>On the server (or Termius), choose the backup password once: <code>sudo fcs-backup password</code>. Save it in your password manager too: without it the backups can't be read, by anyone.</li>
+          <li>Plug the stick into the server, press <strong>Check for USB sticks</strong>, then <strong>Prepare</strong> next to it. That erases the stick.</li>
+          <li>Press <strong>Back Up Now</strong>. Unplug the stick when it says it's safe.</li>
+        </ol>
+        <p style="margin: 6px 0 0; font-size: 0.92em; color: #555;">To get the files back (for example onto a new server after running its setup): plug the stick in and type <code>sudo fcs-backup restore</code> on the server.</p>
+      </details>
+      <div id="hs-backup">Not checked yet.</div>
+      <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn-primary" onclick="backupHomeServer('backup')">Back Up Now</button>
+        <button type="button" onclick="backupHomeServer('scan')">Check for USB sticks</button>
+        <button type="button" id="hs-backup-stop" onclick="backupHomeServer('stop')" hidden>Stop backup</button>
+      </div>
+      <div id="hs-backup-usb" style="margin-top: 8px;"></div>
+    </div>
+
     <div class="control-section" id="staff-activity-section">
       <h4>Staff Activity</h4>
       <p style="margin: 0 0 10px; color: #555;">Every change made by a webmaster, an admin or the Treasurer: approving or removing accounts, role changes, deletions, restores, site settings, dues, and cave approvals and edits - who did it, when, and from what address.</p>

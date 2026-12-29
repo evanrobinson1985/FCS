@@ -227,6 +227,128 @@
     return u.state;
   }
 
+  // ---- Back Up to USB ----
+  // The home server does the work (file-server/backup.js); this asks it to,
+  // and shows how it's going until it's done.
+  let backupPoll = null;
+  let backupBusy = false;
+  const when = (t) => (t ? new Date(t).toLocaleString() : '');
+  function showBackup(d) {
+    const box = document.getElementById('hs-backup');
+    const usbBox = document.getElementById('hs-backup-usb');
+    const stop = document.getElementById('hs-backup-stop');
+    if (!box) return null;
+    box.textContent = ''; usbBox.textContent = '';
+    if (d.outdated || !d.installed) {
+      box.appendChild(el('p', 'The home server doesn\'t have the backup yet: press Update Home Server (below) first, then come back.', 'color:#7a4a00;margin:4px 0;'));
+      stop.hidden = true;
+      return null;
+    }
+    const running = ['running', 'preparing', 'stopping'].includes(d.state) || !!d.pending;
+    stop.hidden = !(d.state === 'running' && d.job === 'backup');
+    if (!d.passwordSet && !running) {
+      box.appendChild(el('p', 'No backup password on the server yet. On the server (or Termius) type: sudo fcs-backup password', 'color:#7a4a00;font-weight:600;margin:4px 0;'));
+    }
+    if (d.pending && !d.state) box.appendChild(el('p', 'Asked; waiting for the home server to start…', 'color:#555;margin:4px 0;'));
+    if (d.state) {
+      const color = { running: '#1d4f91', preparing: '#1d4f91', stopping: '#1d4f91', done: '#1f5d27', stopped: '#555', failed: '#b3261e' }[d.state];
+      const msg = d.pending ? 'Asked; waiting for the home server to start…' : (d.message || '');
+      box.appendChild(el('p', msg, `color:${color};font-weight:600;margin:4px 0;`));
+      if (!d.pending && d.state === 'running' && d.progress) {
+        const pct = Math.max(0, Math.min(100, d.progress.percent || 0));
+        const bar = el('div', null, 'height:12px;background:#e6ebf0;border-radius:6px;overflow:hidden;max-width:420px;');
+        bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', String(Math.round(pct)));
+        bar.appendChild(el('div', null, `height:100%;width:${pct}%;background:#1d4f91;`));
+        box.appendChild(bar);
+        const p = d.progress;
+        box.appendChild(el('p', `${pct.toFixed(0)}%` + (p.totalBytes ? ` · ${size(p.bytesDone)} of ${size(p.totalBytes)}` : '') + (p.totalFiles ? ` · ${p.filesDone || 0} of ${p.totalFiles} files` : '') + (p.current ? ` · ${p.current}` : ''), 'color:#555;font-size:0.9em;margin:4px 0;'));
+        box.appendChild(el('p', 'Don\'t unplug the stick yet. You can leave this page; the backup carries on.', 'color:#7a4a00;font-size:0.9em;margin:2px 0;'));
+      }
+      if (!running && d.safeToUnplug === false) box.appendChild(el('p', 'Don\'t unplug the stick yet.', 'color:#b3261e;font-weight:600;margin:4px 0;'));
+    }
+    const ok = d.lastSuccess;
+    if (ok && ok.at) {
+      const days = Math.floor((Date.now() - Date.parse(ok.at)) / 86400000);
+      const t = `Last good backup: ${when(ok.at)}${days > 0 ? ` (${days} day${days === 1 ? '' : 's'} ago)` : ''}` +
+        (ok.files != null ? ` · ${ok.files} files, ${size(ok.bytes)}` : '') +
+        (ok.newFiles != null ? ` · ${ok.newFiles} new or changed` : '') +
+        (ok.snapshots != null ? ` · ${ok.snapshots} backup${ok.snapshots === 1 ? '' : 's'} on the stick` : '') +
+        (ok.driveSize ? ` · stick: ${size(ok.driveFree)} free of ${size(ok.driveSize)}` : '');
+      box.appendChild(el('p', t, `color:${days > 31 ? '#7a4a00' : '#333'};margin:6px 0 0;`));
+    } else if (!running) {
+      box.appendChild(el('p', 'No backup has been made yet.', 'color:#7a4a00;margin:6px 0 0;'));
+    }
+    if (d.lastFailure && (!ok || d.lastFailure.at > ok.at) && d.state !== 'failed') {
+      box.appendChild(el('p', `Last failed backup (${when(d.lastFailure.at)}): ${d.lastFailure.message}`, 'color:#b3261e;font-size:0.9em;margin:4px 0 0;'));
+    }
+
+    // The USB sticks the server sees
+    if (Array.isArray(d.usb)) {
+      usbBox.appendChild(el('strong', `USB sticks plugged into the server${d.scannedAt ? ` (checked ${when(d.scannedAt)})` : ''}:`));
+      if (!d.usb.length) usbBox.appendChild(el('p', 'None. Plug one into the server, wait a few seconds, then press Check for USB sticks.', 'color:#555;margin:4px 0;'));
+      const list = el('ul', null, 'margin:4px 0 0 20px;padding:0;');
+      for (const u of d.usb) {
+        const li = el('li', null, 'margin:4px 0;');
+        li.appendChild(el('span', `${u.model || 'USB drive'} · ${size(u.size)} · ${u.device}`));
+        if (u.prepared) li.appendChild(el('span', ' · ready for backups', 'color:#1f5d27;font-weight:600;'));
+        else if (u.installer) li.appendChild(el('span', ' · an installer stick (Ubuntu), so it is left alone', 'color:#7a4a00;'));
+        if (!u.prepared && !u.installer) {
+          const b = el('button', 'Prepare (erases it)', 'margin-left:8px;'); b.type = 'button';
+          b.disabled = running;
+          b.onclick = () => prepareStick(u);
+          li.appendChild(b);
+        }
+        list.appendChild(li);
+      }
+      usbBox.appendChild(list);
+    }
+    return running ? 'running' : d.state;
+  }
+
+  async function backupStatus() {
+    const res = await fetch('/api/home-server/backup');
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `The server said ${res.status}.`);
+    return d;
+  }
+  async function pollBackup(fast) {
+    clearTimeout(backupPoll); backupPoll = null;
+    let state = null;
+    try { state = showBackup(await backupStatus()); } catch (e) {
+      const box = document.getElementById('hs-backup');
+      if (box) box.textContent = e.message;
+    }
+    // only while this page is showing it
+    if ((state === 'running' || fast) && document.getElementById('hs-backup')) {
+      backupPoll = setTimeout(() => pollBackup(fast && fast > 1 ? fast - 1 : 0), state === 'running' ? 3000 : 2000);
+    }
+  }
+  window.loadHomeBackup = () => pollBackup(0);
+
+  async function ask(body) {
+    const res = await fetch('/api/home-server/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `The server said ${res.status}.`);
+  }
+  async function prepareStick(u) {
+    if (!confirm(`Erase "${u.model}" (${size(u.size)}, ${u.device}) and set it up for backups?\n\nEverything on it now is deleted. Make sure it's the backup stick, not the Ubuntu installer or another drive.`)) return;
+    try { await ask({ action: 'prepare', device: u.device, serial: u.serial || '', size: String(u.size) }); } catch (e) { alert(e.message); return; }
+    pollBackup(10);
+  }
+  window.backupHomeServer = async function (action) {
+    if (backupBusy) return;
+    if (action === 'stop' && !confirm('Stop the backup? Nothing from this run is kept; earlier backups on the stick stay as they are.')) return;
+    backupBusy = true;
+    const box = document.getElementById('hs-backup');
+    try {
+      await ask({ action });
+      if (action === 'backup') box.textContent = 'Asked; waiting for the home server to start…';
+      if (action === 'scan') box.textContent = 'Looking for USB sticks…';
+      // the server picks requests up within a second or two
+      pollBackup(10);
+    } catch (e) { alert(e.message); } finally { backupBusy = false; }
+  };
+
   let updatePoll = null;
   async function pollUpdate() {
     let d;

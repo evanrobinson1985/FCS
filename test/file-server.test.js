@@ -32,7 +32,10 @@ const fakeScanner = {
 const HEALTH_FILE = path.join(ROOT, "home", "health", "status.json");
 const UPDATE_DIR = path.join(ROOT, "home", "update");
 fs.mkdirSync(UPDATE_DIR, { recursive: true });
-const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner, healthFile: HEALTH_FILE, updateDir: UPDATE_DIR });
+const BACKUP_DIR = path.join(ROOT, "home", "backup-requests");
+const BACKUP_STATUS = path.join(ROOT, "home", "backup-status.json");
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
+const startFileServer = () => createFileServer({ secret: SECRET, siteOrigin: SITE, picturesDir: HOME.pictures, mapsDir: HOME.maps, log: () => {}, scanner: fakeScanner, healthFile: HEALTH_FILE, updateDir: UPDATE_DIR, backupDir: BACKUP_DIR, backupStatusFile: BACKUP_STATUS });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // A GeoTIFF: a TIFF whose first directory has a ModelTiepoint tag (33922)
 const TIFF = Buffer.concat([
@@ -1027,6 +1030,88 @@ describe("Update Home Server", () => {
     assert.match(after.body.health.update.log, /Stopped: no internet/);
     assert.equal((await fetchScript()).status, 409, "a finished update closes the door");
     fs.rmSync(path.join(UPDATE_DIR, "status.json"), { force: true });
+  });
+});
+
+describe("Back Up to USB", () => {
+  const REQ = path.join(BACKUP_DIR, "request.json");
+  const ask = (body) => request(app).post("/api/home-server/backup").set(wm).send(body);
+
+  test("only a webmaster can see it or press it", async () => {
+    assert.equal((await request(app).get("/api/home-server/backup").set(member)).status, 403);
+    assert.equal((await request(app).post("/api/home-server/backup").set(member).send({ action: "backup" })).status, 403);
+    assert.equal((await request(app).post("/api/home-server/backup").send({ action: "backup" })).status, 401);
+  });
+
+  test("each button leaves the backup one request it knows; nothing else gets through", async () => {
+    for (const action of ["scan", "backup"]) {
+      const r = await ask({ action });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual(JSON.parse(fs.readFileSync(REQ, "utf8")), { action });
+      // a second one waits until the server has picked the first up
+      assert.equal((await ask({ action: "scan" })).status, 502);
+      fs.rmSync(REQ);
+    }
+    assert.equal((await ask({ action: "rm -rf /" })).status, 400);
+    for (const device of ["/dev/sda; reboot", "/etc/passwd", "/dev/mmcblk0"]) {
+      assert.equal((await ask({ action: "prepare", device, serial: "X1", size: "64000000000" })).status, 400, device);
+    }
+    assert.ok(!fs.existsSync(REQ));
+    // signed by hand straight to the file server, a bad device is refused there too
+    const bad = "/api/backup?action=prepare&device=%2Fdev%2Fsda%3Breboot&serial=x&size=1";
+    const direct = await fetch(process.env.FILE_SERVER_URL + bad, { method: "POST", headers: signing.apiHeaders(SECRET, "POST", bad) });
+    assert.equal(direct.status, 400);
+    assert.ok(!fs.existsSync(REQ));
+
+    const prep = await ask({ action: "prepare", device: "/dev/sdb", serial: "AA11", size: "64000000000" });
+    assert.equal(prep.status, 200, JSON.stringify(prep.body));
+    assert.deepEqual(JSON.parse(fs.readFileSync(REQ, "utf8")), { action: "prepare", device: "/dev/sdb", serial: "AA11", size: "64000000000" });
+    fs.rmSync(REQ);
+
+    assert.equal((await ask({ action: "stop" })).status, 200);
+    assert.ok(fs.existsSync(path.join(BACKUP_DIR, "stop")));
+    fs.rmSync(path.join(BACKUP_DIR, "stop"));
+  });
+
+  test("how it's going comes back from the home server, cleaned", async () => {
+    fs.writeFileSync(BACKUP_STATUS, JSON.stringify({
+      state: "done", job: "backup", message: "Backup finished. It's safe to unplug the stick.", safeToUnplug: true, passwordSet: true,
+      usb: [{ device: "/dev/sdb", model: "Stick", serial: "AA11", size: 64e9, prepared: true, part: "/dev/sdb1" }],
+      lastSuccess: { at: "2026-12-28T10:00:00Z", files: 12, bytes: 3000, snapshots: 2, secret: "nope" },
+    }));
+    const r = await request(app).get("/api/home-server/backup").set(wm);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.installed, true);
+    assert.equal(r.body.state, "done");
+    assert.equal(r.body.passwordSet, true);
+    assert.equal(r.body.usb[0].prepared, true);
+    assert.equal(r.body.usb[0].part, undefined);
+    assert.equal(r.body.lastSuccess.files, 12);
+    assert.equal(r.body.lastSuccess.secret, undefined);
+    fs.rmSync(BACKUP_STATUS);
+  });
+
+  test("the backup itself: a request is checked before it's acted on", () => {
+    const { readRequest } = require("../file-server/backup");
+    const saved = process.env.FCS_BACKUP_REQUESTS;
+    process.env.FCS_BACKUP_REQUESTS = BACKUP_DIR;
+    try {
+      // (backup.js reads its folders when it's loaded, so it's asked through a fresh copy)
+      delete require.cache[require.resolve("../file-server/backup")];
+      const fresh = require("../file-server/backup");
+      fs.writeFileSync(REQ, JSON.stringify({ action: "prepare", device: "/dev/sda`reboot`", serial: "x", size: "1" }));
+      assert.equal(fresh.readRequest(), null);
+      assert.ok(!fs.existsSync(REQ), "a bad request is removed, not left to come round again");
+      fs.symlinkSync(path.join(ROOT, "nowhere"), REQ);
+      assert.equal(fresh.readRequest(), null, "a link isn't followed");
+      assert.ok(!fs.existsSync(REQ) && !fs.lstatSync(BACKUP_DIR).isSymbolicLink());
+      fs.writeFileSync(REQ, JSON.stringify({ action: "backup", extra: "ignored" }));
+      assert.deepEqual(fresh.readRequest(), { action: "backup", device: undefined, serial: "", size: NaN });
+      assert.ok(typeof readRequest === "function");
+    } finally {
+      if (saved === undefined) delete process.env.FCS_BACKUP_REQUESTS; else process.env.FCS_BACKUP_REQUESTS = saved;
+      delete require.cache[require.resolve("../file-server/backup")];
+    }
   });
 });
 

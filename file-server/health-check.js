@@ -121,6 +121,22 @@ if (lastRun.trim() && !/(Reached target .*(Power-Off|Reboot|Shutdown|System Halt
   problem(`power-cut:${bootId}`, "info", `The server started again at ${bootedAt} after shutting down without warning (a power cut or a crash).`);
 }
 
+// ---- backups to the USB stick (backup.js, run when a webmaster presses the button) ----
+// A failed backup is emailed once; so is a reminder when the last good one
+// is more than a month old (once a month), or when there's never been one.
+const BACKUP_STATUS = process.env.BACKUP_STATUS_FILE || "/var/lib/fcs-backup/status.json";
+const backup = (() => { try { return JSON.parse(fs.readFileSync(BACKUP_STATUS, "utf8")); } catch { return null; } })();
+if (backup && backup.lastFailure && backup.lastFailure.at && (!backup.lastSuccess || backup.lastSuccess.at < backup.lastFailure.at)) {
+  problem(`backup-failed:${backup.lastFailure.at}`, "warning", `The last backup to the USB stick didn't work: ${backup.lastFailure.message || "no reason given"}`);
+}
+const lastGood = backup && backup.lastSuccess && Date.parse(backup.lastSuccess.at);
+if (lastGood) {
+  const days = Math.floor((Date.now() - lastGood) / 86400000);
+  if (days > 31) problem(`backup-old:${new Date().toISOString().slice(0, 7)}`, "info", `It's been ${days} days since the photos and maps were last backed up to a USB stick. Plug the stick into the server and press Back Up to USB in Website Management.`);
+} else if (fs.existsSync("/etc/fcs-backup.pass") || fs.existsSync("/opt/fcs-file-server/backup.js")) {
+  problem("backup-never", "info", "The photos and maps have never been backed up to a USB stick. Website Management > Home Server > Back Up to USB shows how.");
+}
+
 const status = { checkedAt: new Date().toISOString(), bootId, bootedAt, problems };
 fs.mkdirSync(path.dirname(OUT), { recursive: true, mode: 0o755 });
 fs.writeFileSync(OUT + ".tmp", JSON.stringify(status, null, 2), { mode: 0o644 });

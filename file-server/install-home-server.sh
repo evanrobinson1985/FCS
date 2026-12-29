@@ -268,7 +268,7 @@ FILES_FROM_WEBSITE=0
 if [ "$FILES_FROM_WEBSITE" != 1 ]; then
   HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)
   [ -f "$HERE/server.js" ] && [ -f "$HERE/signing.js" ] || fail "the file server's code isn't here. Use the command from the website, or run this from the file-server folder."
-  for f in server.js signing.js virus-scan.js video-check.js map-files.js zip-unpack.js usage.js health-check.js fcs-update.sh package.json fcs-files.service fcs-health.service fcs-health.timer fcs-update.service fcs-update.path fcs-files.env.example README.md; do
+  for f in server.js signing.js virus-scan.js video-check.js map-files.js zip-unpack.js usage.js health-check.js backup.js fcs-backup fcs-backup.service fcs-backup.path fcs-update.sh package.json fcs-files.service fcs-health.service fcs-health.timer fcs-update.service fcs-update.path fcs-files.env.example README.md; do
     [ -f "$HERE/$f" ] && cp "$HERE/$f" "$APP_DIR/$f"
   done
   [ -f "$HERE/../lib/attack-detect.js" ] && cp "$HERE/../lib/attack-detect.js" "$APP_DIR/attack-detect.js"
@@ -512,6 +512,20 @@ if [ -f "$APP_DIR/fcs-update.sh" ]; then
   systemctl enable --now fcs-update.path >/dev/null 2>&1 \
     && ok "the website's Update Home Server button can update this machine from now on" \
     || warn "couldn't turn on updating from the website"
+fi
+
+# The Back Up to USB button on the website: the file server leaves a request,
+# and backup.js (as root) checks for sticks, prepares one or backs up to it
+apt-get install -y -q restic >/dev/null 2>&1 || warn "couldn't install restic (backups to a USB stick)"
+if [ -f "$APP_DIR/backup.js" ] && command -v restic >/dev/null 2>&1; then
+  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/fcs-files-backup
+  install -d -m 0755 -o root -g root /var/lib/fcs-backup
+  install -m 0755 -o root -g root "$APP_DIR/fcs-backup" /usr/local/sbin/fcs-backup
+  cp "$APP_DIR/fcs-backup.service" "$APP_DIR/fcs-backup.path" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now fcs-backup.path >/dev/null 2>&1 \
+    && ok "the website's Back Up to USB button works$( [ -s /etc/fcs-backup.pass ] || echo ' once the backup password is set: sudo fcs-backup password')" \
+    || warn "couldn't turn on backing up from the website"
 fi
 
 # ---- Done -----------------------------------------------------------------------------

@@ -23,6 +23,7 @@ PrivateDevices=true
 ReadWritePaths=/srv/fcs-files
 # (and the updater's folder: it can ask for an update there, nothing more)
 ReadWritePaths=-/var/lib/fcs-files-update
+ReadWritePaths=-/var/lib/fcs-files-backup
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

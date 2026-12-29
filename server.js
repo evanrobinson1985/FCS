@@ -6661,6 +6661,78 @@ app.post("/api/home-server/update", authenticateToken, requireRole("webmaster"),
   res.json({ requested: true });
 });
 
+// ---- "Back Up to USB" ------------------------------------------------------
+// The home server backs up its photos and maps to a USB stick plugged into it
+// (file-server/backup.js). These only pass the request on, signed; what the
+// stick is and how it went come back from the home server.
+function cleanBackup(d) {
+  const st = (d && d.status) || {};
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  const str = (v, n = 300) => (v == null ? null : String(v).slice(0, n));
+  const done = (r) => (r && typeof r === "object" ? {
+    at: str(r.at, 40), files: num(r.files), bytes: num(r.bytes), added: num(r.added), newFiles: num(r.newFiles),
+    snapshots: num(r.snapshots), drive: str(r.drive, 80), driveSize: num(r.driveSize), driveFree: num(r.driveFree),
+  } : null);
+  return {
+    installed: !!(d && d.installed),
+    outdated: !!(d && d.outdated),
+    pending: d && ["scan", "prepare", "backup"].includes(d.pending) ? d.pending : null,
+    state: ["running", "preparing", "stopping", "done", "failed", "stopped"].includes(st.state) ? st.state : null,
+    job: ["backup", "prepare"].includes(st.job) ? st.job : null,
+    message: str(st.message, 600),
+    at: str(st.at, 40),
+    safeToUnplug: st.safeToUnplug !== false,
+    passwordSet: !!st.passwordSet,
+    progress: st.progress && typeof st.progress === "object" ? {
+      percent: num(st.progress.percent), filesDone: num(st.progress.filesDone), totalFiles: num(st.progress.totalFiles),
+      bytesDone: num(st.progress.bytesDone), totalBytes: num(st.progress.totalBytes), current: str(st.progress.current, 120),
+    } : null,
+    usb: Array.isArray(st.usb) ? st.usb.slice(0, 10).map((u) => ({
+      device: str(u.device, 40), model: str(u.model, 80), serial: str(u.serial, 60), size: num(u.size),
+      prepared: !!u.prepared, installer: !!u.installer,
+    })) : null,
+    scannedAt: str(st.scannedAt, 40),
+    lastSuccess: done(st.lastSuccess),
+    lastFailure: st.lastFailure ? { at: str(st.lastFailure.at, 40), message: str(st.lastFailure.message, 600) } : null,
+  };
+}
+
+app.get("/api/home-server/backup", authenticateToken, requireRole("webmaster"), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!fileStore.remote) return res.status(400).json({ error: "The website isn't using a home file server (FILE_SERVER_URL isn't set)." });
+  try {
+    res.json(cleanBackup(await fileStore.backupStatus()));
+  } catch (e) {
+    res.status(502).json({ error: e.message || "The home server can't be reached." });
+  }
+});
+
+app.post("/api/home-server/backup", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json({ limit: "2kb" }), (req, res, next) => {
+  // Erasing a stick needs the password typed again; the rest doesn't
+  if (req.body && req.body.action === "prepare") return requireRecentAuth(req, res, next);
+  next();
+}, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!fileStore.remote) return res.status(400).json({ error: "The website isn't using a home file server (FILE_SERVER_URL isn't set)." });
+  const action = req.body && req.body.action;
+  if (!["scan", "prepare", "backup", "stop"].includes(action)) return res.status(400).json({ error: "Unknown backup request." });
+  const params = {};
+  if (action === "prepare") {
+    const device = String(req.body.device || ""), serial = String(req.body.serial || ""), size = String(req.body.size || "");
+    if (!/^\/dev\/(sd[a-z]{1,2}|nvme\d{1,2}n\d{1,2})$/.test(device) || !/^[A-Za-z0-9 ._:-]{0,60}$/.test(serial) || !/^\d{1,16}$/.test(size)) {
+      return res.status(400).json({ error: "Pick a USB stick from the list." });
+    }
+    Object.assign(params, { device, serial, size });
+  }
+  try {
+    await fileStore.requestBackup(action, params);
+  } catch (e) {
+    return res.status(502).json({ error: e.message || "The home server didn't take the request." });
+  }
+  if (action !== "scan") console.log(`Home server backup: ${action} asked for by ${req.user.username}${action === "prepare" ? ` (${params.device})` : ""}`);
+  res.json({ requested: true });
+});
+
 app.get("/api/home-server/update-script", (req, res) => {
   res.set("Cache-Control", "no-store");
   const secret = process.env.FILE_SERVER_SECRET;
@@ -6734,7 +6806,7 @@ const HOME_SETUP_DOWNLOADS = 3;
 const homeSetupCodes = new Map(); // code -> { by, expires, uses, secret, tunnel, tailscale }
 let homeSetupMisses = 0;
 let homeSetupNewSecret = null; // made here when the website has no key yet
-const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "video-check.js", "map-files.js", "zip-unpack.js", "usage.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path"];
+const HOME_SETUP_FILES = ["attack-detect.js", "server.js", "signing.js", "virus-scan.js", "video-check.js", "map-files.js", "zip-unpack.js", "usage.js", "health-check.js", "package.json", "fcs-files.service", "fcs-health.service", "fcs-health.timer", "fcs-files.env.example", "README.md", "fcs-update.sh", "fcs-update.service", "fcs-update.path", "backup.js", "fcs-backup", "fcs-backup.service", "fcs-backup.path"];
 const SETUP_TOKEN_RE = /^[A-Za-z0-9_\-+/=.]{20,4000}$/;
 
 function homeSetupSecret() {
