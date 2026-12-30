@@ -3279,11 +3279,19 @@
         // Create a bounds object to fit all markers
         const bounds = L.latLngBounds(filteredCaves.map(cave => [cave.lat, cave.lng]));
         // Each waypoint's label hangs off to its right, so the waypoints sit
-        // a little left of and above the middle: more room right and below,
-        // less left and above. (The same 100px of room each way as before,
-        // so the zoom doesn't change.) No animation: one in progress would
-        // undo it.
+        // left of and above the middle: more room right and below, less left
+        // and above. (The same 100px of room each way as before, so the zoom
+        // doesn't change.) No animation: one in progress would undo it.
         map.fitBounds(bounds, { paddingTopLeft: [10, 35], paddingBottomRight: [90, 65], animate: false });
+        // then the spare room on the left goes to the right: the westernmost
+        // waypoint ends up near the left edge, at the same zoom
+        try {
+          const nw = map.latLngToContainerPoint(bounds.getNorthWest());
+          const dx = Math.max(0, Math.round(nw.x - 15));
+          // (up only a little: on a tall map the waypoints would bunch at the top)
+          const dy = Math.min(40, Math.max(0, Math.round(nw.y - 15)));
+          if (dx || dy) map.panBy([dx, dy], { animate: false });
+        } catch (e) { /* the map isn't laid out yet */ }
       }
       
       // Style tooltips after adding markers
