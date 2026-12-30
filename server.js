@@ -29,6 +29,7 @@ const votes = require("./lib/votes");
 const { checkEmail } = require("./lib/email-check");
 const githubUpdates = require("./lib/github-updates");
 const subsidenceReports = require("./lib/subsidence-reports");
+const mapLayerCopies = require("./lib/map-layer-copies");
 const attackDetect = require("./lib/attack-detect");
 const scrapeGuard = require("./lib/scrape-guard");
 const { createSnapshotStore } = require("./lib/snapshots");
@@ -5237,6 +5238,77 @@ app.get("/api/subsidence-reports/notes", authenticateToken, (req, res) => {
   res.set("Cache-Control", "private, max-age=3600");
   res.json({ ref, reports: matches });
 });
+
+// The website's own copies of the map's FDEP layers (geology, springsheds,
+// the aquifer's water level), drawn only when neither of FDEP's map servers
+// answers (js/data-layers.js). Kept in DATA_DIR and refreshed weekly, from
+// FDEP when it answers and from a backup source when it doesn't: see
+// lib/map-layer-copies.js.
+const MAP_LAYER_COPY_DIR = path.join(DATA_DIR, "map-layer-copies");
+const MAP_LAYER_COPY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// a copy from a backup source is tried again from FDEP sooner
+const MAP_LAYER_BACKUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const mapLayerCopyCache = {};   // key -> { copy, body (gzip-ready JSON text) }
+const mapLayerCopyRefresh = {}; // key -> in-flight download
+const mapLayerCopyFile = (key) => path.join(MAP_LAYER_COPY_DIR, `${key}.json`);
+function loadMapLayerCopy(key) {
+  if (mapLayerCopyCache[key]) return mapLayerCopyCache[key].copy;
+  try {
+    const body = fs.readFileSync(mapLayerCopyFile(key), "utf8");
+    const copy = JSON.parse(body);
+    if (copy && copy.geojson && Array.isArray(copy.geojson.features)) { mapLayerCopyCache[key] = { copy, body }; return copy; }
+  } catch { /* none yet */ }
+  return null;
+}
+function mapLayerCopyStale(copy) {
+  if (!copy) return true;
+  const fromFdep = /dep\.state\.fl\.us/.test(copy.sourceUrl || "");
+  return Date.now() - copy.fetchedAt > (fromFdep ? MAP_LAYER_COPY_MAX_AGE_MS : MAP_LAYER_BACKUP_MAX_AGE_MS);
+}
+function refreshMapLayerCopy(key, fetchImpl) {
+  if (!mapLayerCopyRefresh[key]) {
+    const prev = loadMapLayerCopy(key);
+    mapLayerCopyRefresh[key] = mapLayerCopies.fetchCopy(key, { fetchImpl, havePrevious: !!(prev && !prev.partial) })
+      .then((copy) => {
+        const body = JSON.stringify(copy);
+        fs.mkdirSync(MAP_LAYER_COPY_DIR, { recursive: true });
+        writeFileAtomicSync(mapLayerCopyFile(key), body);
+        mapLayerCopyCache[key] = { copy, body };
+        return copy;
+      })
+      .finally(() => { delete mapLayerCopyRefresh[key]; });
+  }
+  return mapLayerCopyRefresh[key];
+}
+// Keep the copies fresh whether or not anyone needs them, so there's one
+// ready from FDEP before FDEP's next outage
+function refreshStaleMapLayerCopies() {
+  for (const key of Object.keys(mapLayerCopies.LAYERS)) {
+    if (mapLayerCopyStale(loadMapLayerCopy(key))) refreshMapLayerCopy(key).catch((e) => console.error(`Map layer copy (${key}) refresh failed:`, e.message));
+  }
+}
+if (process.env.NODE_ENV !== "test") {
+  setTimeout(refreshStaleMapLayerCopies, 60 * 1000).unref();
+  setInterval(refreshStaleMapLayerCopies, 6 * 60 * 60 * 1000).unref();
+}
+app.get("/api/map-layer-copy/:key", authenticateToken, async (req, res) => {
+  const key = req.params.key;
+  if (!Object.prototype.hasOwnProperty.call(mapLayerCopies.LAYERS, key)) return res.status(404).json({ error: "No such layer." });
+  let copy = loadMapLayerCopy(key);
+  if (mapLayerCopyStale(copy)) {
+    if (copy) refreshMapLayerCopy(key).catch((e) => console.error(`Map layer copy (${key}) refresh failed:`, e.message));
+    else {
+      try { copy = await refreshMapLayerCopy(key); } catch (e) {
+        console.error(`Map layer copy (${key}) download failed:`, e.message);
+        return res.status(502).json({ error: "Neither the state's map server nor the backup is answering right now. Try again later." });
+      }
+    }
+  }
+  res.set("Cache-Control", "private, max-age=3600");
+  res.type("application/json").send(mapLayerCopyCache[key].body);
+});
+// (tests: fill a copy from a fake service)
+app.locals.refreshMapLayerCopy = refreshMapLayerCopy;
 
 app.get("/api/states", (req, res) => {
   res.json(statesConfig);

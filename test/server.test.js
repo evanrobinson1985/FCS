@@ -2863,6 +2863,29 @@ describe("website management: site status, banner, and maintenance mode", () => 
     });
   });
 
+  describe("Map layer copies (for when FDEP is down)", () => {
+    const fake = async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify(url.includes("/query?")
+      ? { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "LineString", coordinates: [[-82, 29], [-81, 30]] }, properties: { CONTOUR: 50 } }] }
+      : { geometryType: "esriGeometryPolyline", drawingInfo: { renderer: { type: "simple", symbol: { type: "esriSLS", color: [1, 2, 3, 255] } } } }) });
+
+    test("needs a login, and only names the three layers", async () => {
+      assert.equal((await request(app).get("/api/map-layer-copy/aquifer")).status, 401);
+      const token = await login("member1", MEMBER_PASSWORD);
+      assert.equal((await request(app).get("/api/map-layer-copy/users").set("Authorization", `Bearer ${token}`)).status, 404);
+      assert.equal((await request(app).get("/api/map-layer-copy/__proto__").set("Authorization", `Bearer ${token}`)).status, 404);
+    });
+
+    test("a member gets the saved copy", async () => {
+      await app.locals.refreshMapLayerCopy("aquifer", fake);
+      const token = await login("member1", MEMBER_PASSWORD);
+      const res = await request(app).get("/api/map-layer-copy/aquifer").set("Authorization", `Bearer ${token}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.body.geojson.features[0].properties.CONTOUR, 50);
+      assert.deepEqual(res.body.style.line, [1, 2, 3, 255]);
+      assert.ok(fs.existsSync(path.join(process.env.DATA_DIR, "map-layer-copies", "aquifer.json")));
+    });
+  });
+
   describe("Florida sinkhole reports", () => {
     const cacheFile = () => path.join(process.env.DATA_DIR, "subsidence-reports.json");
     before(() => {

@@ -7,6 +7,11 @@
  * images over the base map. With one on, tapping the map (not a cave) shows
  * what that layer has there: the rock unit, the land's name and manager, the
  * springshed. Each checkbox is in the map's settings panel (portal.html).
+ *
+ * FDEP is always tried first. When neither of its servers answers, the
+ * geology, springshed and aquifer layers are drawn from the website's own
+ * copy instead (/api/map-layer-copy, lib/map-layer-copies.js), and the
+ * settings panel says so.
  */
 (function () {
   'use strict';
@@ -16,7 +21,7 @@
   const LAYERS = {
     geology: {
       hosts: FDEP, path: '/arcgis/rest/services/OpenData/FGS_PUBLIC/MapServer', ids: [9], opacity: 0.55,
-      title: 'Geology', source: 'Florida Geological Survey (FDEP)',
+      title: 'Geology', source: 'Florida Geological Survey (FDEP)', copy: true,
     },
     lands: {
       hosts: FWC, path: '/mapping/rest/services/Projects_Other/Florida_Managed_Areas_FNAI/MapServer', ids: [0], opacity: 0.45,
@@ -27,13 +32,21 @@
     },
     springsheds: {
       hosts: FDEP, path: '/arcgis/rest/services/OpenData/OFW/MapServer', ids: [2], opacity: 0.5,
-      title: 'Springshed', source: 'FDEP (Outstanding Florida Springs)',
+      title: 'Springshed', source: 'FDEP (Outstanding Florida Springs)', copy: true,
     },
     aquifer: {
       hosts: FDEP, path: '/arcgis/rest/services/OpenData/FGS_PUBLIC/MapServer', ids: [8], opacity: 0.9,
-      title: 'Upper Floridan aquifer water level', source: 'Florida Geological Survey (FDEP)',
+      title: 'Upper Floridan aquifer water level', source: 'Florida Geological Survey (FDEP)', copy: true,
     },
   };
+
+  // Plain names for the state's (often cut-short) field names, and the
+  // ones that mean nothing to a caver
+  const FIELD_NAMES = {
+    descriptio: 'Description', descript: 'Notes', lithology: 'Rock', geologichi: 'Age', geologicun: 'Unit type',
+    springshed: 'Springshed', springsheds_name: 'Springshed', contour: 'Water level (ft above sea level)',
+  };
+  const SKIP_FIELDS = /^(identifier|rank|genericSym|observatio|positional|source|geologic_1|represen.*|specificat|metadata_u|Project|QuadName|Quad|Comment\d|POP_Des|ID|Area|Contours)$/i;
 
   function el(tag, css, text) {
     const e = document.createElement(tag);
@@ -85,6 +98,7 @@
   function init(opts) {
     const getMap = opts.getMap;
     const active = {}; // key -> leaflet layer
+    const wanted = {}; // key -> count of ticks and unticks, so a slow check can't undo a later one
     let lastCavePopup = 0;
     let identifyAbort = null;
     let watching = false;
@@ -111,6 +125,148 @@
         }
       }
       throw lastErr || new Error('no answer');
+    }
+
+    // Whether one of the layer's servers is drawing maps: a tiny map image
+    // (needs no permission from the server, unlike fetch). The index of the
+    // first server that answers, or -1.
+    function probe(def) {
+      const order = [def.hostIndex || 0, ...def.hosts.map((_, i) => i).filter((i) => i !== (def.hostIndex || 0))];
+      const tryOne = (i) => new Promise((resolve) => {
+        const img = new Image();
+        const t = setTimeout(() => { img.src = ''; resolve(false); }, 8000);
+        img.onload = () => { clearTimeout(t); resolve(img.naturalWidth > 0); };
+        img.onerror = () => { clearTimeout(t); resolve(false); };
+        img.src = `${def.hosts[i]}${def.path}/export?bbox=-9300000,2900000,-8900000,3600000&bboxSR=3857&imageSR=3857&size=8,8&format=png32&transparent=true&layers=show:${def.ids.join(',')}&f=image`;
+      });
+      return (async () => {
+        for (const i of order) if (await tryOne(i)) return i;
+        return -1;
+      })();
+    }
+
+    const rgbaCss = (c) => (Array.isArray(c) ? `rgb(${c[0]},${c[1]},${c[2]})` : null);
+    const SWATCH = 'width:14px;height:14px;display:inline-block;border:1px solid #94a3b8;box-sizing:border-box;';
+
+    // The website's copy, drawn in the browser (FDEP is down)
+    async function drawCopy(key, map, want) {
+      const def = LAYERS[key];
+      status(key, 'The state\'s map server isn\'t answering. Loading the website\'s copy…', '#92400e');
+      let copy;
+      try {
+        const res = await fetch(`/api/map-layer-copy/${key}`, { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('sessionToken') } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `answered ${res.status}`);
+        copy = data;
+      } catch (e) {
+        if (want === wanted[key]) status(key, `${def.source}'s map server isn't answering, and the website's copy couldn't be loaded. Try again later.`, '#b3261e');
+        return;
+      }
+      if (want !== wanted[key]) return; // turned off meanwhile
+      const st = copy.style || {};
+      const items = new Map((st.items || []).map((it) => [it.value, it]));
+      const symbolFor = (props) => (st.field && items.get(String(props[st.field]))) || st;
+      const isLine = /Polyline/.test(st.geometry || '');
+      const layer = L.geoJSON(copy.geojson, {
+        pane: 'dataLayerPane',
+        interactive: false,
+        style: (f) => {
+          const sym = symbolFor(f.properties || {});
+          if (isLine) return { color: rgbaCss(sym.line) || '#433fa8', weight: 1.6, opacity: 0.9 };
+          return { color: rgbaCss(sym.line) || '#475569', weight: 0.8, opacity: 0.8,
+            fillColor: rgbaCss(sym.fill) || '#94a3b8', fillOpacity: sym.fill ? def.opacity : 0.15 };
+        },
+        pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 4, pane: 'dataLayerPane' }),
+      });
+      layer.copy = copy;
+      active[key] = layer.addTo(map);
+      // the aquifer's contour values, on the lines once zoomed in
+      if (isLine) labelContours(key, map);
+      const when = new Date(copy.fetchedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+      status(key, `The state's map server isn't answering, so this is the website's copy (${copy.source}, saved ${when}).` +
+        (copy.partial ? ' It covers only part of Florida.' : ''), '#92400e');
+      const box = document.getElementById(`data-layer-${key}-legend`);
+      if (box && st.items && st.items.length) {
+        box.textContent = '';
+        box.style.flexWrap = 'wrap';
+        if (st.items.length > 12) box.appendChild(el('span', null, `${st.items.length} kinds. Tap the map to see which one is there.`));
+        else for (const it of st.items) {
+          const row = el('span', 'display:inline-flex;align-items:center;gap:3px;margin:0 8px 2px 0;');
+          const sw = el('span', SWATCH);
+          sw.style.background = rgbaCss(it.fill) || 'transparent';
+          if (it.line) sw.style.borderColor = rgbaCss(it.line);
+          row.appendChild(sw);
+          row.appendChild(el('span', null, it.label || it.value));
+          box.appendChild(row);
+        }
+      }
+    }
+
+    // The contour's value (feet above sea level) on each line, from zoom 9 in
+    function contourValue(props) {
+      for (const [k, v] of Object.entries(props || {})) if (/^(contour|contours|elev|elevation|contour_ft)$/i.test(k) && isFinite(Number(v))) return Number(v);
+      return null;
+    }
+    function labelContours(key, map) {
+      const layer = active[key];
+      const update = () => {
+        if (active[key] !== layer) { map.off('zoomend', update); return; }
+        const show = map.getZoom() >= 9;
+        layer.eachLayer((l) => {
+          const v = contourValue(l.feature && l.feature.properties);
+          if (v == null) return;
+          if (show && !l.getTooltip()) l.bindTooltip(`${v} ft`, { permanent: true, direction: 'center', className: 'data-layer-contour-label', pane: 'tooltipPane' });
+          else if (!show && l.getTooltip()) l.unbindTooltip();
+        });
+      };
+      map.on('zoomend', update);
+      update();
+    }
+
+    // What the copy has at a point: the polygons around it, or the
+    // contour lines within a finger's width
+    function inRing(pt, ring) {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      return inside;
+    }
+    function inPolygon(pt, rings) { return inRing(pt, rings[0]) && !rings.slice(1).some((h) => inRing(pt, h)); }
+    function segDist(p, a, b) {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = dx || dy ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy))) : 0;
+      return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    }
+    function identifyCopy(key, map, latlng) {
+      const copy = active[key].copy;
+      const pt = [latlng.lng, latlng.lat];
+      const tap = map.latLngToContainerPoint(latlng);
+      const hits = [];
+      for (const f of copy.geojson.features) {
+        const g = f.geometry;
+        let hit = false;
+        if (g.type === 'Polygon') hit = inPolygon(pt, g.coordinates);
+        else if (g.type === 'MultiPolygon') hit = g.coordinates.some((poly) => inPolygon(pt, poly));
+        else if (/LineString$/.test(g.type)) {
+          const lines = g.type === 'LineString' ? [g.coordinates] : g.coordinates;
+          hit = lines.some((line) => line.some((c, i) => i > 0 &&
+            segDist(tap, map.latLngToContainerPoint([line[i - 1][1], line[i - 1][0]]), map.latLngToContainerPoint([c[1], c[0]])) < 14));
+        }
+        if (hit) hits.push(f.properties || {});
+        if (hits.length >= 3) break;
+      }
+      const st = copy.style || {};
+      const label = (p) => {
+        const v = contourValue(p);
+        if (v != null) return `${v} ft above sea level`;
+        const nameKey = Object.keys(p).find((k) => /name/i.test(k));
+        if (nameKey) return p[nameKey];
+        const it = st.field && (st.items || []).find((x) => x.value === String(p[st.field]));
+        return it ? it.label : '';
+      };
+      return { results: hits.map((p) => ({ value: label(p), attributes: p })), fromCopy: copy };
     }
 
     // The layer's key (colours and their meaning), if it's short enough to show
@@ -143,14 +299,23 @@
       }
     }
 
-    function setOn(key, on) {
+    async function setOn(key, on) {
       const map = getMap();
       if (!map || !LAYERS[key]) return;
       const def = LAYERS[key];
+      const want = (wanted[key] = (wanted[key] || 0) + 1); // the latest tick or untick wins
       if (on && !active[key]) {
         // their own level: over the base map and hillshade, under the contour
         // lines, heatmap and waypoints
         if (!map.getPane('dataLayerPane')) { map.createPane('dataLayerPane'); map.getPane('dataLayerPane').style.zIndex = 300; }
+        watch(map);
+        if (def.copy) {
+          status(key, 'Loading…');
+          const host = await probe(def);
+          if (want !== wanted[key] || active[key]) return;
+          if (host < 0) { await drawCopy(key, map, want); return; }
+          def.hostIndex = host;
+        }
         const layer = new ArcGISTiles(def, { opacity: def.opacity, maxZoom: 22, attribution: def.source, pane: 'dataLayerPane' });
         let loaded = 0, failed = 0;
         layer.on('tileload', () => { loaded++; status(key, ''); });
@@ -171,6 +336,8 @@
         status(key, '');
         const box = document.getElementById(`data-layer-${key}-legend`);
         if (box) box.textContent = '';
+      } else if (!on) {
+        status(key, '');
       }
     }
 
@@ -199,6 +366,7 @@
         box.appendChild(el('div', 'color:#64748b;', 'Looking up what\'s here…'));
         popup.setContent(box).openOn(map);
         const results = await Promise.all(keys.map(async (key) => {
+          if (active[key] && active[key].copy) return { key, data: identifyCopy(key, map, e.latlng) };
           try { return { key, data: await fetchJson(LAYERS[key], query(LAYERS[key]), signal) }; } catch (err) { return { key, err }; }
         }));
         if (signal.aborted) return;
@@ -210,6 +378,7 @@
           sec.appendChild(el('div', 'font-weight:700;color:#1e3a5f;', def.title));
           if (err) { sec.appendChild(el('div', 'color:#b3261e;', 'The map server didn\'t answer.')); box.appendChild(sec); continue; }
           const hits = (data.results || []).slice(0, 3);
+          if (data.fromCopy) sec.appendChild(el('div', 'color:#92400e;font-size:11px;', `From the website's copy (${data.fromCopy.source}).`));
           if (!hits.length) { sec.appendChild(el('div', 'color:#64748b;', 'Nothing here.')); box.appendChild(sec); continue; }
           any = true;
           for (const h of hits) {
@@ -231,9 +400,9 @@
               // other layers: their own short fields, minus the bookkeeping ones
               let shown = 0;
               for (const [k, v] of Object.entries(a)) {
-                if (shown >= 6 || v == null || v === '' || v === 'Null' || /^(OBJECTID|FID|Shape|SHAPE|GlobalID|last_edited|created_)/i.test(k) || /STArea|STLength|Shape_/i.test(k)) continue;
-                if (String(v) === String(h.value)) continue;
-                sec.appendChild(el('div', null, `${k}: ${String(v).slice(0, 120)}`));
+                if (shown >= 6 || v == null || v === '' || v === 'Null' || /^not specified$/i.test(String(v)) || /^(OBJECTID|FID|Shape|SHAPE|GlobalID|last_edited|created_)/i.test(k) || /STArea|STLength|Shape_/i.test(k)) continue;
+                if (String(v) === String(h.value) || SKIP_FIELDS.test(k)) continue;
+                sec.appendChild(el('div', null, `${FIELD_NAMES[k.toLowerCase()] || k}: ${String(v).slice(0, 160)}`));
                 shown++;
               }
             }
