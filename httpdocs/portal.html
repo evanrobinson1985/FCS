@@ -3282,12 +3282,12 @@
         // left of and above the middle, but clear of the zoom buttons. (The
         // same 100px of room each way as before, so the zoom doesn't change.)
         // No animation: one in progress would undo it.
-        map.fitBounds(bounds, { paddingTopLeft: [50, 35], paddingBottomRight: [50, 65], animate: false });
+        map.fitBounds(bounds, { paddingTopLeft: [65, 35], paddingBottomRight: [35, 65], animate: false });
         // then the spare room on the left goes to the right: the westernmost
         // waypoint ends up just right of the zoom buttons, at the same zoom
         try {
           const nw = map.latLngToContainerPoint(bounds.getNorthWest());
-          const dx = Math.max(0, Math.round(nw.x - 50)); // (clear of the zoom buttons)
+          const dx = Math.max(0, Math.round(nw.x - 65)); // (clear of the zoom buttons)
           // (up only a little: on a tall map the waypoints would bunch at the top)
           const dy = Math.min(20, Math.max(0, Math.round(nw.y - 15)));
           if (dx || dy) map.panBy([dx, dy], { animate: false });
