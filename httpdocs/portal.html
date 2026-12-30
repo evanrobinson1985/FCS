@@ -3278,7 +3278,12 @@
       } else {
         // Create a bounds object to fit all markers
         const bounds = L.latLngBounds(filteredCaves.map(cave => [cave.lat, cave.lng]));
-        map.fitBounds(bounds, { padding: [50, 50] });
+        // Each waypoint's label hangs off to its right, so the waypoints sit
+        // a little left of and above the middle: more room right and below,
+        // less left and above. (The same 100px of room each way as before,
+        // so the zoom doesn't change.) No animation: one in progress would
+        // undo it.
+        map.fitBounds(bounds, { paddingTopLeft: [10, 35], paddingBottomRight: [90, 65], animate: false });
       }
       
       // Style tooltips after adding markers
