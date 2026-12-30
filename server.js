@@ -161,6 +161,11 @@ const MAP_TILE_HOSTS = [
   "https://*.a.ssl.fastly.net",
 ];
 
+// The state's map servers behind the map's "Land & water" layers
+// (js/data-layers.js): FDEP / Florida Geological Survey, and FWC for the
+// Florida Natural Areas Inventory's conservation lands
+const STATE_MAP_HOSTS = ["https://ca.dep.state.fl.us", "https://ags.dep.state.fl.us", "https://gis.myfwc.com"];
+
 // Passwords that were published in this project's own documentation (earlier
 // versions of data/README.md), so they're public through the git history and
 // must never be accepted. Kept as SHA-256 fingerprints so the passwords
@@ -697,12 +702,12 @@ app.use(
         // have nowhere to send data (no fetch, and no image request, to an
         // outside server). Add a host here when a feature starts using one.
         // Map tiles and imagery:
-        imgSrc: ["'self'", "data:", "blob:", ...MAP_TILE_HOSTS, ...FILE_SERVER_ORIGINS],
+        imgSrc: ["'self'", "data:", "blob:", ...MAP_TILE_HOSTS, ...STATE_MAP_HOSTS, ...FILE_SERVER_ORIGINS],
         // Data the page fetches: USGS elevation (3D view, Sink Scan), the US
         // Census road map (Sink Scan), place search (OpenStreetMap Nominatim,
         // Map Georeferencer), and the
         // Esri/USGS map services' own metadata requests:
-        connectSrc: ["'self'", "blob:", ...MAP_TILE_HOSTS, "https://hydro.nationalmap.gov", "https://overpass-api.de", "https://fwspublicservices.wim.usgs.gov", "https://tigerweb.geo.census.gov", "https://nominatim.openstreetmap.org", ...FILE_SERVER_ORIGINS],
+        connectSrc: ["'self'", "blob:", ...MAP_TILE_HOSTS, "https://hydro.nationalmap.gov", "https://overpass-api.de", "https://fwspublicservices.wim.usgs.gov", "https://tigerweb.geo.census.gov", "https://nominatim.openstreetmap.org", ...STATE_MAP_HOSTS, ...FILE_SERVER_ORIGINS],
         // Scanned cave maps that are PDFs open in a frame; with a file
         // server they come from there
         frameSrc: ["'self'", ...FILE_SERVER_ORIGINS],

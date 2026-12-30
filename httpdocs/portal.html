@@ -865,6 +865,29 @@
     </div>
   </section>
 
+  <section class="mc-group mc-wide" aria-labelledby="mc-datalayers-title">
+    <h4 class="mc-title" id="mc-datalayers-title">Land &amp; water</h4>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-geology" type="checkbox"/> Geology</label>
+      <div class="mc-key">The rock or sediment at or near the surface (Florida Geological Survey). Tap the map to see which unit is there.</div>
+      <div class="mc-key" id="data-layer-geology-legend"></div><div class="mc-key" id="data-layer-geology-status" aria-live="polite"></div>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-lands" type="checkbox"/> Conservation lands (who owns it)</label>
+      <div class="mc-key">Parks, forests, preserves and other managed land (Florida Natural Areas Inventory). Tap one for its owner, manager and phone number.</div>
+      <div class="mc-key" id="data-layer-lands-legend"></div><div class="mc-key" id="data-layer-lands-status" aria-live="polite"></div>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-springsheds" type="checkbox"/> Springsheds</label>
+      <div class="mc-key">The land that drains underground to each Outstanding Florida Spring (FDEP).</div>
+      <div class="mc-key" id="data-layer-springsheds-legend"></div><div class="mc-key" id="data-layer-springsheds-status" aria-live="polite"></div>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-aquifer" type="checkbox"/> Aquifer water level</label>
+      <div class="mc-key">Contour lines of the Upper Floridan aquifer's water level, in feet above sea level: water flows from high to low (Florida Geological Survey).</div>
+      <div class="mc-key" id="data-layer-aquifer-legend"></div><div class="mc-key" id="data-layer-aquifer-status" aria-live="polite"></div>
+    </div>
+  </section>
   <section class="mc-group mc-wide" data-map-tool="reported-sinkholes" aria-labelledby="mc-sinkreports-title">
     <h4 class="mc-title" id="mc-sinkreports-title">Reported sinkholes</h4>
     <div class="mc-item mc-toggled">
@@ -1546,6 +1569,8 @@
 <script src="js/water-scan.js?v=14"></script>
 <!-- "Measure" button on the Interactive Map: distance, area, elevation profile -->
 <script src="js/map-tools.js?v=1"></script>
+<!-- "Land & water" map layers: geology, conservation lands, springsheds, aquifer -->
+<script src="js/data-layers.js?v=1"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
@@ -2413,6 +2438,8 @@
       setTimeout(function() {
         initializeHeatmap();
         if (window.ReportedSinkholes) ReportedSinkholes.init({ getMap: () => map });
+        // Geology, conservation lands, springsheds and the aquifer's water level (js/data-layers.js)
+        if (window.DataLayers) DataLayers.init({ getMap: () => map });
 
         // If checkbox is checked on page load, show the heatmap
         const heatmapCheckbox = document.getElementById('waypoints-heatmap');
