@@ -377,6 +377,13 @@
       <div id="owner-fill-result" style="margin-top: 8px;"></div>
     </div>
 
+    <div class="control-section" id="commercial-fill-section">
+      <h4>Find Commercial Caves</h4>
+      <p style="margin-bottom: 10px;">Finds caves at a business mapped in OpenStreetMap: dive resorts and dive sites, and attractions, campgrounds and resorts named for a spring, cave, cavern, sink, grotto or den. A cave on the business's property, or within 250 m of one mapped only as a point, is listed with the business's name and website. Caves with no entry status, or P (Private property), are ticked to become C (Commercial); caves with another code are asked about. The business's website is added to caves with none. Businesses run by a government, and caves on government conservation land, are left out. The matching is done on this website's server, so no cave's location is sent anywhere. OpenStreetMap is mapped by volunteers, so check the list before applying. A backup is made first, and it can be undone.</p>
+      <button type="button" class="btn-success" onclick="checkCommercialCaves()">Find Commercial Caves</button>
+      <div id="commercial-fill-result" style="margin-top: 8px;"></div>
+    </div>
+
     <div class="control-section">
       <h4>Import Narratives</h4>
       <p style="margin-bottom: 10px;">Adds narratives from an older file (such as the survey's Word "Narrative File") to each cave's Narratives section. Save the file as plain text first (in Word: File &gt; Save As &gt; "Plain Text (*.txt)"). Two kinds of file work:</p>

@@ -109,3 +109,70 @@ test("entry status: government conservation land sets G over an empty status or 
   const priv = { geojson: { features: [square({ MANAME: "Test Preserve", MATYPE2: "Private", MANAGING_A: "Test Trust" })] } };
   assert.equal(land.checkCaves([{ id: "E", lat: 29.5, lng: -81.5 }], priv, coords)[0].statusTo, null, "private conservation land isn't government");
 });
+
+const cp = require("../lib/commercial-places");
+const cc = require("../lib/cave-commercial");
+
+test("OpenStreetMap places: shapes, websites, and government places left out", () => {
+  const sq = [{ lat: 29, lon: -82 }, { lat: 29, lon: -81.99 }, { lat: 29.01, lon: -81.99 }, { lat: 29, lon: -82 }];
+  const f = cp.toFeatures({ elements: [
+    { type: "node", id: 1, lat: 29.5, lon: -82.5, tags: { name: "Test Springs Dive Resort", tourism: "camp_site", sport: "scuba_diving", website: "testsprings.example" } },
+    { type: "way", id: 2, geometry: sq, tags: { name: "Test Cavern Campground", tourism: "camp_site", "contact:website": "https://camp.example/x" } },
+    { type: "relation", id: 3, members: [{ role: "outer", geometry: sq }], tags: { name: "Test Grotto", tourism: "attraction" } },
+    { type: "node", id: 4, lat: 29, lon: -82, tags: { name: "Test Springs State Park", tourism: "attraction" } },
+    { type: "node", id: 5, lat: 29, lon: -82, tags: { name: "Test Sink", tourism: "attraction", "operator:type": "government" } },
+    { type: "node", id: 6, lat: 29, lon: -82, tags: { tourism: "attraction" } },
+    { type: "node", id: 7, lat: 29, lon: -82, tags: { name: "Bad Link Spring", tourism: "attraction", website: "javascript:alert(1)" } },
+  ] });
+  assert.deepEqual(f.map((x) => x.properties.name), ["Test Springs Dive Resort", "Test Cavern Campground", "Test Grotto", "Bad Link Spring"]);
+  assert.equal(f[0].properties.website, "https://testsprings.example/");
+  assert.equal(f[0].properties.kind, "dive site or resort");
+  assert.equal(f[1].geometry.type, "Polygon");
+  assert.equal(f[2].geometry.type, "MultiPolygon");
+  assert.equal(f[3].properties.website, null, "only http(s) links");
+});
+
+test("commercial caves: inside a property or near a point; government land and far caves left out", () => {
+  const places = { geojson: { features: [
+    square({ name: "Test Campground", kind: "campground", website: "https://camp.example/" }),
+    { type: "Feature", geometry: { type: "Point", coordinates: [-80.5, 27.5] }, properties: { name: "Test Dive Resort", kind: "dive site or resort", website: null } },
+  ] } };
+  const lands = { geojson: { features: [{ type: "Feature", properties: { MANAME: "Test State Park", MATYPE2: "State" },
+    geometry: { type: "Polygon", coordinates: [[[-81.2, 29.8], [-81.0, 29.8], [-81.0, 30], [-81.2, 30], [-81.2, 29.8]]] } }] } };
+  const r = cc.checkCaves([
+    { id: "A", lat: 29.5, lng: -81.5 },
+    { id: "B", lat: 29.5, lng: -81.5, entryStatus: "R" },
+    { id: "C", lat: 29.5, lng: -81.5, entryStatus: "C", website: "https://own.example/" },
+    { id: "D", lat: 27.501, lng: -80.5 },
+    { id: "E", lat: 27.6, lng: -80.5 },
+    { id: "F", lat: 29.9, lng: -81.1 },
+    { id: "G" },
+  ], places, lands, coords);
+  assert.deepEqual(r.rows.map((x) => [x.id, x.status]), [["A", "fill"], ["B", "differs"], ["C", "same"], ["D", "fill"], ["F", "government"]]);
+  assert.equal(r.rows[0].statusTo, "C");
+  assert.equal(r.rows[0].websiteTo, "https://camp.example/");
+  assert.equal(r.rows[2].websiteTo, null, "a cave's own website is kept");
+  assert.equal(r.rows[3].inside, false);
+  assert.ok(r.rows[3].metres > 100 && r.rows[3].metres < 120);
+  assert.equal(r.notNear, 1);
+  assert.equal(r.noLocation, 1);
+});
+
+test("commercial caves: the survey's own list is matched by county and name, Florida Caverns isn't on it", () => {
+  const r = cc.checkCaves([
+    { id: "FLV0001", county: "LV", name: "DEVIL'S DEN", entryStatus: "C" },
+    { id: "FLV0002", county: "LV", name: "BLUE GROTTO", lat: 29.5, lng: -81.5 },
+    { id: "FGC0003", county: "GC", name: "DEVILS EYE C SYSTEM DEVILS EAR", entryStatus: "N" },
+    { id: "FMR0004", county: "MR", name: "PARADISE SPRING", entryStatus: "OD" },
+    { id: "FAL0005", county: "AL", name: "DEVIL'S MILL HOPPER", lat: 25, lng: -80 },
+    { id: "FJK0006", county: "JK", name: "Florida Caverns", lat: 25, lng: -80 },
+    { id: "FMR0007", county: "LV", name: "Paradise Spring" },
+  ], { geojson: { features: [] } }, null, coords);
+  assert.deepEqual(r.rows.map((x) => [x.id, x.status, x.statusTo, x.websiteTo]), [
+    ["FLV0001", "known", null, "https://devilsden.com/"],
+    ["FLV0002", "known", "C", "https://www.divebluegrotto.com/"],
+    ["FGC0003", "known", "C", "https://ginniespringsoutdoors.com/"],
+    ["FMR0004", "known", "C", null],
+  ]);
+  assert.equal(r.notNear, 2);
+});

@@ -1313,6 +1313,10 @@
 <label for="edit-owner-info">Owner/Entity Info:</label>
 <input id="edit-owner-info" placeholder="e.g., John Smith Ranch, Florida Park Service" style="width: 220px;" type="text"/>
 </div>
+<div class="checkbox-item">
+<label for="edit-website">Website:</label>
+<input id="edit-website" maxlength="300" placeholder="https://… (park, business or owner)" style="width: 220px;" type="url"/>
+</div>
 </div>
 </div>
 </div>
@@ -1585,14 +1589,14 @@
 <script src="js/cave-picker.js?v=1"></script>
 <script src="js/meetings-votes.js?v=3"></script>
 <!-- Cave Profile page -->
-<script src="js/cave-profile.js?v=9"></script>
+<script src="js/cave-profile.js?v=10"></script>
 <!-- "Who's online" notice for webmaster/admin/Treasurer -->
 <script src="js/active-sessions.js?v=2"></script>
 <script src="js/narrative-import.js?v=5"></script>
 <script src="js/photo-import.js?v=4"></script>
 <script src="js/cave-import.js?v=4"></script>
 <!-- Website Management > Fill In Geology From the Map -->
-<script src="js/geology-fill.js?v=2"></script>
+<script src="js/geology-fill.js?v=4"></script>
 <script src="js/cave-history.js?v=2"></script>
 <script src="js/home-server-setup.js?v=6"></script>
 
@@ -3133,6 +3137,7 @@
         const safeType = escapeStatsHtml(cave.type);
         const safeEntryStatus = escapeStatsHtml(cave.entryStatus);
         const safeOwnerInfo = escapeStatsHtml(cave.ownerInfo || 'N/A');
+        const websiteLink = caveWebsiteLink(cave);
         const safeReporterName = escapeStatsHtml(cave.reporterName || 'Unknown');
         const safeReporterNSS = escapeStatsHtml(cave.reporterNSS || cave.reporter || 'Unknown');
         const safeDate = escapeStatsHtml(cave.date || 'Unknown');
@@ -3190,6 +3195,7 @@
               <div style="margin-bottom: 10px;">
                 <p><strong>Entry Status:</strong> ${safeEntryStatus} - ${entryStatusText}</p>
                 <p><strong>Owner/Entity:</strong> ${safeOwnerInfo}</p>
+                ${websiteLink ? `<p><strong>Website:</strong> ${websiteLink}</p>` : ''}
               </div>
 
               <!-- Physical Details -->
@@ -3945,6 +3951,16 @@ function createElevationDistributionChart() {
       }
     });
   }, 100);
+}
+
+// A cave's website as a link (only http/https addresses; shown by its host name)
+function caveWebsiteLink(cave) {
+  const raw = cave && typeof cave.website === 'string' ? cave.website.trim() : '';
+  if (!raw) return '';
+  let url;
+  try { url = new URL(raw); } catch (e) { return ''; }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+  return `<a href="${escapeStatsHtml(url.href)}" target="_blank" rel="noopener noreferrer">${escapeStatsHtml(url.hostname.replace(/^www\./, ''))}</a>`;
 }
 
 // Minimal HTML-escaping for the stat cards below that interpolate member
@@ -6906,7 +6922,7 @@ function loadFcsDatabaseTable() {
       ['name', 'Name'], ['type', 'Type'], ['state', 'State'], ['county', 'County'],
       ['latitude', 'Latitude'], ['longitude', 'Longitude'], ['locationAccuracy', 'Location Accuracy'],
       ['elevation', 'Elevation'], ['entranceType', 'Entrance Type'], ['fieldIndication', 'Field Indication'],
-      ['entryStatus', 'Entry Status'], ['ownerInfo', 'Owner/Entity'],
+      ['entryStatus', 'Entry Status'], ['ownerInfo', 'Owner/Entity'], ['website', 'Website'],
       ['overallLength', 'Overall Length'], ['length', 'Horizontal Length'], ['vertical', 'Vertical Extent'], ['waterDepth', 'Water Depth'], ['pitch', 'Deepest Pitch'],
       ['geology', 'Geologic Formation'], ['topoProvince', 'Topographic Province'],
       ['mapType', 'Map Type'], ['mapStatus', 'Map Status'],
@@ -7259,6 +7275,7 @@ function loadFcsDatabaseTable() {
 
       // Owner Info - direct assignment
       document.getElementById('edit-owner-info').value = cave.ownerInfo || '';
+      document.getElementById('edit-website').value = cave.website || '';
 
       // Equipment - handle various data formats robustly
       console.log("Equipment data type:", typeof cave.equipment);
@@ -7778,7 +7795,7 @@ window.addEventListener('error', function(e) {
       const orderedKeys = [
         'id', 'name', 'county', 'type', 'latitude', 'longitude',
         'elevation', 'locationAccuracy', 'entranceType', 'fieldIndication',
-        'entryStatus', 'ownerInfo', 'mapType', 'mapStatus', 'geology',
+        'entryStatus', 'ownerInfo', 'website', 'mapType', 'mapStatus', 'geology',
         'topoProvince', 'overallLength', 'length', 'vertical', 'waterDepth', 'pitch',
         'reporterName', 'reporterNSS', 'notes', 'equipment', 'exploration',
         'hazards', 'entrances', 'lastUpdated', 'updatedBy'
@@ -8427,6 +8444,7 @@ window.addEventListener('error', function(e) {
         const safeType = escapeStatsHtml(cave.type);
         const safeEntryStatus = escapeStatsHtml(cave.entryStatus);
         const safeOwnerInfo = escapeStatsHtml(cave.ownerInfo || 'N/A');
+        const websiteLink = caveWebsiteLink(cave);
         const safeReporterName = escapeStatsHtml(cave.reporterName || 'Unknown');
         const safeReporterNSS = escapeStatsHtml(cave.reporterNSS || cave.reporter || 'Unknown');
         const safeDate = escapeStatsHtml(cave.date || 'Unknown');
@@ -8484,6 +8502,7 @@ window.addEventListener('error', function(e) {
               <div style="margin-bottom: 10px;">
                 <p><strong>Entry Status:</strong> ${safeEntryStatus} - ${entryStatusText}</p>
                 <p><strong>Owner/Entity:</strong> ${safeOwnerInfo}</p>
+                ${websiteLink ? `<p><strong>Website:</strong> ${websiteLink}</p>` : ''}
               </div>
 
               <!-- Physical Details -->
@@ -10719,6 +10738,7 @@ ${Object.entries(styles).map(([k, c]) => `  <Style id="${k}"><IconStyle><color>$
         document.getElementById(`edit-exploration-${code}`)?.checked
       ),
       ownerInfo: document.getElementById('edit-owner-info')?.value || '',
+      website: (document.getElementById('edit-website')?.value || '').trim(),
       locationAccuracy: document.getElementById('edit-location-accuracy').value,
       elevation: document.getElementById('entrance-elevation-1')?.value || '',
       reporterName: document.getElementById('edit-reporter-name')?.value || '',

@@ -7008,7 +7008,7 @@ describe("filling in geology and owner from the map (webmaster)", () => {
 
   test("owner: the text is worked out on the server from the conservation land, not taken from the page", async () => {
     await app.locals.refreshMapLayerCopy("lands", fakeService(
-      { MANAME: "Test Springs State Park", MATYPE2: "State", MANAGING_A: "Test Parks Division", OWNER: "Test Trust" }, { type: "simple", symbol: {} }));
+      { MANAME: "Test Springs State Park", MATYPE2: "State", MANAGING_A: "Test Parks Division", OWNER: "Test Trust", MA_WEBSITE: "https://parks.example/" }, { type: "simple", symbol: {} }));
     const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
     const res = await request(app).post("/api/caves/owner-check").set(wm).send({});
     assert.equal(res.status, 200);
@@ -7022,6 +7022,52 @@ describe("filling in geology and owner from the map (webmaster)", () => {
     const stored = JSON.parse(fs.readFileSync(caveFile(), "utf8")).find((c) => c.id === row.id);
     assert.equal(stored.ownerInfo, text);
     if (!row.entryStatus || row.entryStatus === "P") assert.equal(stored.entryStatus, "G", "state land: government owned");
+    if (row.websiteTo) assert.equal(stored.website, "https://parks.example/", "the managing agency's website");
     else assert.equal(stored.entryStatus, row.entryStatus, "a more exact entry status is kept");
   });
 });
+
+describe("cave websites and commercial caves", () => {
+  const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
+
+  test("a webmaster's edit keeps a web address and refuses anything else", async () => {
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const cave = JSON.parse(fs.readFileSync(caveFile(), "utf8"))[0];
+    for (const bad of ["javascript:alert(1)", "not a site", "https://x.example/\"><b>"]) {
+      const r = await request(app).post("/api/save-cave-database").set(wm).send({ action: "updateSingle", cave: { ...cave, website: bad } });
+      assert.equal(r.status, 400, bad);
+    }
+    const ok = await request(app).post("/api/save-cave-database").set(wm).send({ action: "updateSingle", cave: { ...cave, website: "testcave.example/info" } });
+    assert.equal(ok.status, 200);
+    assert.equal(JSON.parse(fs.readFileSync(caveFile(), "utf8"))[0].website, "https://testcave.example/info");
+  });
+
+  test("commercial caves: members can't check; a cave at a business becomes C with the business's website", async () => {
+    // a business covering all of Florida, as OpenStreetMap's service would answer
+    const fake = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ elements: [
+      { type: "way", id: 9, tags: { name: "Test Springs Dive Resort", tourism: "camp_site", website: "https://resort.example/" },
+        geometry: [{ lat: 24, lon: -88 }, { lat: 24, lon: -79 }, { lat: 31.5, lon: -79 }, { lat: 31.5, lon: -88 }, { lat: 24, lon: -88 }] },
+    ] }) });
+    await app.locals.refreshMapLayerCopy("commercial", fake);
+    // no conservation land anywhere, so nothing is left out as government land
+    await app.locals.refreshMapLayerCopy("lands", async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify(url.includes("/query?")
+      ? { type: "FeatureCollection", features: [{ type: "Feature", properties: { MANAME: "Far Away" }, geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] } }] }
+      : { geometryType: "esriGeometryPolygon", drawingInfo: { renderer: { type: "simple", symbol: {} } } }) }));
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    assert.equal((await request(app).post("/api/caves/commercial-check").set(member).send({})).status, 403);
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const res = await request(app).post("/api/caves/commercial-check").set(wm).send({});
+    assert.equal(res.status, 200);
+    const row = res.body.rows.find((r) => r.status === "fill" && r.statusTo === "C");
+    assert.ok(row, "a cave to set");
+    assert.equal(row.place, "Test Springs Dive Resort");
+    const applied = await request(app).post("/api/caves/commercial-apply").set(wm).send({ ids: [row.id] });
+    assert.equal(applied.status, 200);
+    assert.equal(applied.body.changed, 1);
+    const stored = JSON.parse(fs.readFileSync(caveFile(), "utf8")).find((c) => c.id === row.id);
+    assert.equal(stored.entryStatus, "C");
+    if (!row.websiteTo) return;
+    assert.equal(stored.website, "https://resort.example/");
+  });
+});
+

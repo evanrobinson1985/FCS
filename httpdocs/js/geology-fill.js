@@ -70,7 +70,8 @@
     function show(r) {
       const box = out();
       box.textContent = '';
-      box.appendChild(el('p', `Checked ${r.rows.length} caves against ${cfg.mapName} (${r.source}, saved ${dateOf(r.savedAt)}). Nothing has been changed yet.`, 'font-weight:600;margin:6px 0;'));
+      box.appendChild(el('p', `Checked ${cfg.total ? cfg.total(r) : r.rows.length} caves against ${cfg.mapName} (${r.source}, saved ${dateOf(r.savedAt)}). Nothing has been changed yet.`, 'font-weight:600;margin:6px 0;'));
+      if (cfg.intro) box.appendChild(el('p', cfg.intro(r), 'margin:4px 0;font-size:0.9em;color:#555;'));
       const groups = cfg.groups(r, (s) => r.rows.filter((x) => x.status === s));
       groups.forEach((g) => group(box, g));
       if (groups.some((g) => g.tickable && g.rows.length)) {
@@ -102,7 +103,7 @@
       const replacing = chosen.filter((c) => c.ask);
       if (replacing.length) {
         const shown = replacing.slice(0, 15).map((c) => '• ' + c.ask).join('\n') + (replacing.length > 15 ? `\n…and ${replacing.length - 15} more` : '');
-        if (!confirm(`${replacing.length} of these caves ${replacing.length === 1 ? 'already has' : 'already have'} a different ${cfg.field} entered than the map shows. Change ${replacing.length === 1 ? 'it' : 'them'}?\n\n${shown}\n\nPress Cancel to go back and untick any you want to keep.`)) return;
+        if (!confirm(`${replacing.length} of these caves ${replacing.length === 1 ? 'already has' : 'already have'} a different ${cfg.askWhat || cfg.field} entered than the map shows. Change ${replacing.length === 1 ? 'it' : 'them'}?\n\n${shown}\n\nPress Cancel to go back and untick any you want to keep.`)) return;
       }
       if (!confirm(`Set the ${cfg.field} of ${chosen.length} cave${chosen.length === 1 ? '' : 's'} from ${cfg.mapName}? A backup is made first, and it can be undone.`)) return;
       const b = out().querySelector('.fill-apply');
@@ -161,9 +162,10 @@
   });
 
   // "→ entry status G (Government owned)", where it changes
-  const statusNote = (x) => (x.statusTo ? `; entry status ${x.entryStatus || 'none'} → ${x.statusTo} (Government owned)` : '');
+  const statusNote = (x) => (x.statusTo ? `; entry status ${x.entryStatus || 'none'} → ${x.statusTo} (Government owned)` : '')
+    + (x.websiteTo ? `; website ${x.websiteTo}` : '');
   window.checkCaveOwners = tool({
-    resultId: 'owner-fill-result', field: 'owner and entry status', mapName: 'the conservation lands map',
+    resultId: 'owner-fill-result', field: 'owner, entry status and website', mapName: 'the conservation lands map',
     checkUrl: '/api/caves/owner-check', applyUrl: '/api/caves/owner-apply',
     body: (chosen) => ({ ids: chosen.map((c) => c.id) }),
     groups: (r, by) => [
@@ -179,6 +181,36 @@
         note: 'Probably private land, but the map can\'t say who owns it, so nothing is filled in.',
         describe: (x) => `${caveLabel(x)}${x.current ? ': ' + x.current : ': no owner entered'}` },
       { title: 'No coordinates', rows: by('noLocation'), describe: caveLabel },
+    ],
+  });
+
+  // Find Commercial Caves (OpenStreetMap businesses: lib/cave-commercial.js)
+  const where = (x) => (x.inside ? 'on its property' : `${x.metres} m away`);
+  const commercialNote = (x) => (x.statusTo ? `; entry status ${x.entryStatus || 'none'} → C (Commercial)` : '')
+    + (x.websiteTo ? `; website ${x.websiteTo}` : '');
+  window.checkCommercialCaves = tool({
+    resultId: 'commercial-fill-result', field: 'entry status and website', mapName: 'OpenStreetMap\'s businesses',
+    checkUrl: '/api/caves/commercial-check', applyUrl: '/api/caves/commercial-apply',
+    body: (chosen) => ({ ids: chosen.map((c) => c.id) }),
+    total: (r) => r.rows.length + r.notNear + r.noLocation,
+    intro: (r) => `${r.places} businesses found in Florida. ${r.notNear} caves aren't at any of them${r.noLocation ? `, and ${r.noLocation} have no coordinates` : ''}.` +
+      (r.checkedLands ? '' : ' (The conservation lands map couldn\'t be loaded, so caves on government land weren\'t left out: check those.)'),
+    askWhat: 'entry status',
+    groups: (r, by) => [
+      { title: 'On the survey\'s list of commercially owned caves: set C (Commercial)', rows: by('known'), open: true, tickable: true, ticked: true,
+        note: 'Devil\'s Den, Blue Grotto, Ginnie Springs (with the Devil\'s Eye and Ear system) and Paradise Springs, matched by county and cave name. These become C whatever entry status is entered.',
+        describe: (x) => `${caveLabel(x)}: ${x.place}${x.statusTo ? `; entry status ${x.entryStatus || 'none'} → C (Commercial)` : ''}${x.websiteTo ? '; website ' + x.websiteTo : ''}` },
+      { title: 'At a business: set entry status C (Commercial)', rows: by('fill'), open: true, tickable: true, ticked: true,
+        note: 'Their entry status is empty or P (Private property), or already C with no website yet. OpenStreetMap is mapped by volunteers, so check the business is really the cave\'s owner before applying.',
+        describe: (x) => `${caveLabel(x)}: ${x.place} (${x.kind}, ${where(x)})${commercialNote(x)}` },
+      { title: 'At a business, but another entry status is entered: change to C?', rows: by('differs'), open: true, tickable: true, ticked: false,
+        note: 'Tick each cave you want changed to C (Commercial). None are changed unless ticked.',
+        asks: (x) => `${x.id}${x.name ? ' - ' + x.name : ''}: ${x.entryStatus} → C (at ${x.place})`,
+        describe: (x) => `${caveLabel(x)}: change ${x.entryStatus} to C? At ${x.place} (${x.kind}, ${where(x)})${x.websiteTo ? '; website ' + x.websiteTo : ''}` },
+      { title: 'Already C (Commercial)', rows: by('same'), describe: (x) => `${caveLabel(x)}: ${x.place}` },
+      { title: 'At a business, but on government conservation land: left alone', rows: by('government'),
+        note: 'For example a concession in a state park. The conservation lands tool handles these.',
+        describe: (x) => `${caveLabel(x)}: ${x.place}, on ${x.land}` },
     ],
   });
 })();

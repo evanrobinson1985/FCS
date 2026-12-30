@@ -32,6 +32,7 @@ const subsidenceReports = require("./lib/subsidence-reports");
 const mapLayerCopies = require("./lib/map-layer-copies");
 const caveGeology = require("./lib/cave-geology");
 const caveLand = require("./lib/cave-land");
+const caveCommercial = require("./lib/cave-commercial");
 const attackDetect = require("./lib/attack-detect");
 const scrapeGuard = require("./lib/scrape-guard");
 const { createSnapshotStore } = require("./lib/snapshots");
@@ -5264,8 +5265,7 @@ function loadMapLayerCopy(key) {
 }
 function mapLayerCopyStale(copy) {
   if (!copy) return true;
-  const fromFdep = /dep\.state\.fl\.us/.test(copy.sourceUrl || "");
-  return Date.now() - copy.fetchedAt > (fromFdep ? MAP_LAYER_COPY_MAX_AGE_MS : MAP_LAYER_BACKUP_MAX_AGE_MS);
+  return Date.now() - copy.fetchedAt > (copy.fromBackup ? MAP_LAYER_BACKUP_MAX_AGE_MS : MAP_LAYER_COPY_MAX_AGE_MS);
 }
 function refreshMapLayerCopy(key, fetchImpl) {
   if (!mapLayerCopyRefresh[key]) {
@@ -5416,6 +5416,9 @@ app.post("/api/caves/owner-apply", authenticateToken, requireRole("webmaster"), 
     if (!row.ownerSame && cave.ownerInfo !== row.suggested) { cave.ownerInfo = row.suggested; did = true; }
     // on government conservation land: "G - Government owned" (lib/cave-land.js)
     if (row.statusTo && cave.entryStatus !== row.statusTo) { cave.entryStatus = row.statusTo; did = true; }
+    // the managing agency's website, where the cave has none
+    const site = row.websiteTo ? cleanCaveWebsite(row.websiteTo) : null;
+    if (site && !cave.website) { cave.website = site; did = true; }
     if (!did) continue;
     cave.lastUpdated = now;
     cave.updatedBy = req.user.username;
@@ -5429,7 +5432,77 @@ app.post("/api/caves/owner-apply", authenticateToken, requireRole("webmaster"), 
     return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was changed." });
   }
   console.log(`Owner fill by ${req.user.username}: ${changed} cave(s) changed`);
-  persistCaveDatabase(caves, { what: `Set the owner and entry status of ${changed} cave${changed === 1 ? "" : "s"} from the conservation lands map`, by: req.user.username })
+  persistCaveDatabase(caves, { what: `Set the owner, entry status and website of ${changed} cave${changed === 1 ? "" : "s"} from the conservation lands map`, by: req.user.username })
+    .then((undoTo) => res.json({ changed, undoTo }))
+    .catch((err) => {
+      console.error("Failed to write cave database:", err);
+      res.status(500).json({ error: "Failed to save cave database." });
+    });
+});
+
+// Website Management -> Find Commercial Caves: caves at a business mapped
+// in OpenStreetMap (dive resorts, spring campgrounds, attractions), matched
+// on this server from the website's copy of those places
+// (lib/cave-commercial.js). Checking changes nothing.
+async function commercialCheck(caves) {
+  let places = loadMapLayerCopy("commercial");
+  if (!places) places = await refreshMapLayerCopy("commercial");
+  let lands = null;
+  try { lands = await landsCopy(); } catch { /* checked without it */ }
+  return { places, lands, ...caveCommercial.checkCaves(caves, places, lands, caveCoords) };
+}
+app.post("/api/caves/commercial-check", authenticateToken, requireRole("webmaster"), async (req, res) => {
+  let r;
+  try { r = await commercialCheck(loadCaveDatabaseFromDisk()); } catch (e) {
+    console.error("Commercial places download failed:", e.message);
+    return res.status(502).json({ error: "OpenStreetMap's map service (Overpass) isn't answering right now. Try again later." });
+  }
+  res.json({
+    source: r.places.source,
+    savedAt: new Date(r.places.fetchedAt).toISOString(),
+    places: r.places.geojson.features.length,
+    checkedLands: !!r.lands,
+    nearPointMetres: caveCommercial.NEAR_POINT_M,
+    rows: r.rows,
+    notNear: r.notNear,
+    noLocation: r.noLocation,
+  });
+});
+
+// Only cave IDs come from the page: the status and website are worked out
+// again here
+app.post("/api/caves/commercial-apply", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json({ limit: "1mb" }), async (req, res) => {
+  const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids.filter((x) => typeof x === "string").slice(0, 20000) : []);
+  if (!ids.size) return res.status(400).json({ error: "No caves chosen." });
+  const caves = loadCaveDatabaseFromDisk();
+  let r;
+  try { r = await commercialCheck(caves.filter((c) => c && ids.has(String(c.id)))); } catch {
+    return res.status(502).json({ error: "OpenStreetMap's map service (Overpass) isn't answering right now. Try again later." });
+  }
+  const rows = new Map(r.rows.filter((x) => x.status === "fill" || x.status === "differs" || x.status === "known").map((x) => [x.id, x]));
+  const now = new Date().toISOString();
+  let changed = 0;
+  for (const cave of caves) {
+    const row = cave && rows.get(String(cave.id));
+    if (!row) continue;
+    let did = false;
+    if (row.statusTo && cave.entryStatus !== row.statusTo) { cave.entryStatus = row.statusTo; did = true; }
+    const site = row.websiteTo ? cleanCaveWebsite(row.websiteTo) : null;
+    if (site && !cave.website) { cave.website = site; did = true; }
+    if (!did) continue;
+    cave.lastUpdated = now;
+    cave.updatedBy = req.user.username;
+    changed++;
+  }
+  if (!changed) return res.json({ changed: 0 });
+  try {
+    makeSnapshot("before-commercial-fill", req.user.username);
+  } catch (err) {
+    console.error("Backup before the commercial fill failed:", err);
+    return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was changed." });
+  }
+  console.log(`Commercial fill by ${req.user.username}: ${changed} cave(s) changed`);
+  persistCaveDatabase(caves, { what: `Set ${changed} cave${changed === 1 ? "" : "s"} as commercial from OpenStreetMap`, by: req.user.username })
     .then((undoTo) => res.json({ changed, undoTo }))
     .catch((err) => {
       console.error("Failed to write cave database:", err);
@@ -5544,10 +5617,30 @@ function firstPresent(obj, keys) {
 
 // Returns { data } with the cleaned proposal, or { error } naming the
 // first field that isn't acceptable.
+// A cave's website: "" (none), or an http(s) address of at most 300
+// characters. Returns the cleaned address, or null if it isn't one.
+function cleanCaveWebsite(v) {
+  if (v === undefined || v === null || v === "") return "";
+  if (typeof v !== "string") return null;
+  let t = v.trim();
+  if (!t) return "";
+  if (!/^https?:\/\//i.test(t)) t = "https://" + t;
+  if (t.length > 300 || /[\s<>"'`]/.test(t)) return null;
+  try {
+    const u = new URL(t);
+    return (u.protocol === "https:" || u.protocol === "http:") && u.hostname.includes(".") ? u.href : null;
+  } catch { return null; }
+}
+
 function sanitizeProposedCave(raw) {
   if (!isPlainObject(raw)) return { error: "proposedData must be an object." };
   const out = {};
   const bad = (field) => ({ error: `The value for "${field}" is not valid.` });
+  if (raw.website !== undefined && raw.website !== null) {
+    const site = cleanCaveWebsite(raw.website);
+    if (site === null) return { error: "The website must be a web address, like https://example.org." };
+    out.website = site;
+  }
 
   for (const [field, max] of Object.entries(PROPOSAL_TEXT_FIELDS)) {
     const v = raw[field];
@@ -5804,6 +5897,11 @@ app.post(
           .json({ error: `Cave with ID ${updatedCave.id} not found.` });
       }
 
+      if (updatedCave.website !== undefined) {
+        const site = cleanCaveWebsite(updatedCave.website);
+        if (site === null) return res.status(400).json({ error: "The website must be a web address, like https://example.org." });
+        if (site) updatedCave.website = site; else delete updatedCave.website;
+      }
       // The location history is the server's own record: never taken from
       // (or wiped by) the edit form
       const before = caveCoords(caves[caveIndex]);

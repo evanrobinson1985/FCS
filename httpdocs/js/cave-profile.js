@@ -294,6 +294,21 @@
       </section>`;
   }
 
+  // The cave's website (a park, business or owner), as a link: only
+  // http/https addresses
+  function websiteUrl(cave) {
+    const raw = cave && typeof cave.website === 'string' ? cave.website.trim() : '';
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      return u.protocol === 'https:' || u.protocol === 'http:' ? u : null;
+    } catch { return null; }
+  }
+  function websiteHtml(cave) {
+    const u = websiteUrl(cave);
+    return u ? `<p class="cp-from" style="margin-top: 8px;">Website: <a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${esc(u.hostname.replace(/^www\./, ''))}</a></p>` : '';
+  }
+
   function surveyHtml(cave, entrances) {
     const rows = [
       ['Entrance type', label('edit-entrance-type', cave.entranceType)],
@@ -322,6 +337,7 @@
         <h3>Survey Details</h3>
         <p class="cp-from">From the cave record · <a data-cp="edit">Edit Cave Data</a></p>
         <div class="cp-two">${kv(rows)}${kv([...dims, ...more])}</div>
+        ${websiteHtml(cave)}
         ${equipment.length ? `<h4 style="margin: 14px 0 6px; font-size: 14px;">Equipment needed</h4><div class="cp-codes">${equipment.map((c) => `<span class="cp-code">${esc(checkboxLabel('edit-equipment-', c))}</span>`).join('')}</div>` : ''}
         ${exploration.length ? `<h4 style="margin: 12px 0 6px; font-size: 14px;">Exploration possibilities</h4><div class="cp-codes">${exploration.map((c) => `<span class="cp-code">${esc(checkboxLabel('edit-exploration-', c))}</span>`).join('')}</div>` : ''}
         ${entrances.length ? `<h4 style="margin: 14px 0 6px; font-size: 14px;">Entrances</h4>
@@ -463,7 +479,7 @@
     add('County', c.county); add('Type', c.type); add('Latitude', pick(c, 'latitude', 'lat')); add('Longitude', pick(c, 'longitude', 'lng'));
     add('Location accuracy', label('edit-location-accuracy', c.locationAccuracy)); add('Elevation (ft)', pick(c, 'elevation'));
     add('Entrance type', label('edit-entrance-type', c.entranceType)); add('Field indication', label('edit-field-indication', c.fieldIndication));
-    add('Entry status', label('edit-entry-status', c.entryStatus)); add('Owner', pick(c, 'ownerInfo', 'ownerEntityInfo'));
+    add('Entry status', label('edit-entry-status', c.entryStatus)); add('Owner', pick(c, 'ownerInfo', 'ownerEntityInfo')); add('Website', websiteUrl(c) ? websiteUrl(c).href : '');
     add('Geology', label('edit-geology', pick(c, 'geology', 'geologicFormation'))); add('Topographic province', label('edit-topo-province', pick(c, 'topoProvince', 'topographicProvince')));
     add('Map type', label('edit-map-type', c.mapType)); add('Map status', label('edit-map-status', c.mapStatus));
     add('Overall length (ft)', pick(c, 'overallLength')); add('Horizontal length (ft)', pick(c, 'caveLength', 'length')); add('Vertical extent (ft)', pick(c, 'verticalExtent', 'vertical'));
