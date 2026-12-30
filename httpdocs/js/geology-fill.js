@@ -55,6 +55,7 @@
           cb.checked = !!g.ticked;
           cb.dataset.id = r.id;
           cb.dataset.value = r.suggested || '';
+          if (g.asks) cb.dataset.ask = g.asks(r);
           cb.addEventListener('change', updateButton);
           label.append(cb, document.createTextNode(' ' + text));
           li.appendChild(label);
@@ -95,8 +96,14 @@
     }
 
     async function apply() {
-      const chosen = picks().map((cb) => ({ id: cb.dataset.id, value: cb.dataset.value }));
+      const chosen = picks().map((cb) => ({ id: cb.dataset.id, value: cb.dataset.value, ask: cb.dataset.ask }));
       if (!chosen.length) return;
+      // caves that already have something different entered: asked about by name
+      const replacing = chosen.filter((c) => c.ask);
+      if (replacing.length) {
+        const shown = replacing.slice(0, 15).map((c) => '• ' + c.ask).join('\n') + (replacing.length > 15 ? `\n…and ${replacing.length - 15} more` : '');
+        if (!confirm(`${replacing.length} of these caves ${replacing.length === 1 ? 'already has' : 'already have'} a different ${cfg.field} entered than the map shows. Change ${replacing.length === 1 ? 'it' : 'them'}?\n\n${shown}\n\nPress Cancel to go back and untick any you want to keep.`)) return;
+      }
       if (!confirm(`Set the ${cfg.field} of ${chosen.length} cave${chosen.length === 1 ? '' : 's'} from ${cfg.mapName}? A backup is made first, and it can be undone.`)) return;
       const b = out().querySelector('.fill-apply');
       b.disabled = true;
@@ -139,9 +146,10 @@
       return [
         { title: 'No geology entered: the map suggests a code', rows: by('fill'), open: true, tickable: true, ticked: true,
           describe: (x) => `${caveLabel(x)}: ${x.unit} → ${codeName(x.suggested)}` },
-        { title: 'The map disagrees with what\'s entered', rows: by('differs'), open: true, tickable: true, ticked: false,
-          note: 'Left unticked: the entered code may come from a visit, and the map shows only the rock near the surface. Tick any you want changed.',
-          describe: (x) => `${caveLabel(x)}: entered ${codeName(x.current)}, map shows ${x.unit} → ${codeName(x.suggested)}` },
+        { title: 'Different geology entered than the map shows: change these?', rows: by('differs'), open: true, tickable: true, ticked: false,
+          note: 'Tick each cave you want changed to the map\'s code. The entered code may come from a visit, and the map shows only the rock near the surface, so none are changed unless ticked.',
+          asks: (x) => `${x.id}${x.name ? ' - ' + x.name : ''}: ${x.current} → ${x.suggested}`,
+          describe: (x) => `${caveLabel(x)}: change ${codeName(x.current)} to ${codeName(x.suggested)}? (map shows ${x.unit})` },
         { title: 'The map agrees', rows: by('same'), describe: (x) => `${caveLabel(x)}: ${codeName(x.current)}` },
         { title: 'The map\'s rock unit has no code', rows: by('noCode'),
           note: 'These sit on sands, residuum or a unit the database has no code for (such as the Avon Park or St. Marks Formation, or the mixed Suwannee-Marianna unit), so nothing is suggested.',
@@ -162,8 +170,9 @@
       { title: 'On conservation land: owner missing or only "State", "Federal"..., or entry status to set', rows: by('fill'), open: true, tickable: true, ticked: true,
         note: 'A cave on federal, state or local conservation land gets entry status G (Government owned) when it has none or has P (Private property). Other codes, like K (government park), L (locked) or W (waiver), are kept.',
         describe: (x) => `${caveLabel(x)}: ${x.ownerSame ? 'owner already right' : (x.current ? '"' + x.current + '" → ' : '') + x.suggested}${statusNote(x)}` },
-      { title: 'On conservation land, but a different owner is entered', rows: by('differs'), open: true, tickable: true, ticked: false,
-        note: 'Left unticked: the entered owner may be more exact (a private inholding, or a lease). Tick any you want replaced.',
+      { title: 'Different owner entered than the map shows: change these?', rows: by('differs'), open: true, tickable: true, ticked: false,
+        note: 'Tick each cave you want changed. The entered owner may be more exact (a private inholding, or a lease), so none are changed unless ticked.',
+        asks: (x) => `${x.id}${x.name ? ' - ' + x.name : ''}: "${x.current}" → ${x.suggested}`,
         describe: (x) => `${caveLabel(x)}: entered "${x.current}", map shows ${x.suggested}${statusNote(x)}` },
       { title: 'Already names the land', rows: by('same'), describe: (x) => `${caveLabel(x)}: ${x.current}` },
       { title: 'Not on any mapped conservation land', rows: by('outside'),
