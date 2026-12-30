@@ -6975,3 +6975,53 @@ describe("page scripts parse", () => {
     });
   }
 });
+
+describe("filling in geology and owner from the map (webmaster)", () => {
+  const caveFile = () => path.join(process.env.DATA_DIR, "cave-database.json");
+  // one polygon over all of Florida, as each service would answer
+  const fakeService = (props, renderer) => async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify(url.includes("/query?")
+    ? { type: "FeatureCollection", features: [{ type: "Feature", properties: props,
+      geometry: { type: "Polygon", coordinates: [[[-88, 24], [-79, 24], [-79, 31.5], [-88, 31.5], [-88, 24]]] } }] }
+    : { geometryType: "esriGeometryPolygon", drawingInfo: { renderer } }) });
+
+  test("geology: members can't check; the check suggests, and applying sets only the picked caves", async () => {
+    await app.locals.refreshMapLayerCopy("geology", fakeService({ name: "Ocala Limestone", genericSym: "To" }, { type: "simple", symbol: {} }));
+    const member = { Authorization: `Bearer ${await login("member1", MEMBER_PASSWORD)}` };
+    assert.equal((await request(app).post("/api/caves/geology-check").set(member).send({})).status, 403);
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const res = await request(app).post("/api/caves/geology-check").set(wm).send({});
+    assert.equal(res.status, 200);
+    const located = res.body.rows.filter((r) => r.status !== "noLocation" && r.status !== "unmapped");
+    assert.ok(located.length > 0);
+    assert.ok(located.every((r) => r.suggested === "OC" && r.unit === "Ocala Limestone"));
+
+    assert.equal((await request(app).post("/api/caves/geology-apply").set(wm).send({ changes: [{ id: located[0].id, geology: "XX" }] })).status, 400, "only real codes");
+    const target = located.find((r) => r.current !== "OC");
+    if (!target) return;
+    const applied = await request(app).post("/api/caves/geology-apply").set(wm).send({ changes: [{ id: target.id, geology: "OC" }] });
+    assert.equal(applied.status, 200);
+    assert.equal(applied.body.changed, 1);
+    assert.ok(applied.body.undoTo);
+    const caves = JSON.parse(fs.readFileSync(caveFile(), "utf8"));
+    assert.equal(caves.find((c) => c.id === target.id).geology, "OC");
+  });
+
+  test("owner: the text is worked out on the server from the conservation land, not taken from the page", async () => {
+    await app.locals.refreshMapLayerCopy("lands", fakeService(
+      { MANAME: "Test Springs State Park", MATYPE2: "State", MANAGING_A: "Test Parks Division", OWNER: "Test Trust" }, { type: "simple", symbol: {} }));
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const res = await request(app).post("/api/caves/owner-check").set(wm).send({});
+    assert.equal(res.status, 200);
+    const row = res.body.rows.find((r) => r.status === "fill" || r.status === "differs");
+    assert.ok(row);
+    const text = "Test Springs State Park (State land, managed by Test Parks Division; owner: Test Trust)";
+    assert.equal(row.suggested, text);
+    const applied = await request(app).post("/api/caves/owner-apply").set(wm).send({ ids: [row.id], ownerInfo: "something else" });
+    assert.equal(applied.status, 200);
+    assert.equal(applied.body.changed, 1);
+    const stored = JSON.parse(fs.readFileSync(caveFile(), "utf8")).find((c) => c.id === row.id);
+    assert.equal(stored.ownerInfo, text);
+    if (!row.entryStatus || row.entryStatus === "P") assert.equal(stored.entryStatus, "G", "state land: government owned");
+    else assert.equal(stored.entryStatus, row.entryStatus, "a more exact entry status is kept");
+  });
+});

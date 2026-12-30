@@ -363,6 +363,20 @@
       <div id="cave-import-result" style="margin-top: 8px;"></div>
     </div>
 
+    <div class="control-section" id="geology-fill-section">
+      <h4>Fill In Geology From the Map</h4>
+      <p style="margin-bottom: 10px;">Looks up each cave on the Florida Geological Survey's geology map (the Interactive Map's Geology layer) and suggests its geology code: Ocala Limestone is OC, Suwannee SU, Chattahoochee CH, Marianna MA, and any Hawthorn Group unit HA. The map shows the rock at or near the surface, which isn't always the rock a cave is in, so nothing changes until you pick which to apply. Caves with no geology entered are ticked; caves where the map disagrees are listed unticked for you to look at. A backup is made first, and it can be undone.</p>
+      <button type="button" class="btn-success" onclick="checkCaveGeology()">Check Caves Against the Map</button>
+      <div id="geology-fill-result" style="margin-top: 8px;"></div>
+    </div>
+
+    <div class="control-section" id="owner-fill-section">
+      <h4>Fill In Owner and Entry Status From Conservation Lands</h4>
+      <p style="margin-bottom: 10px;">Looks up each cave on the Florida Natural Areas Inventory's conservation lands (the Interactive Map's Conservation lands layer: parks, forests, preserves and easements) and suggests its owner, like "Paynes Prairie Preserve State Park (State land, managed by ...; owner: ...)". Caves with no owner, or only "State", "Federal" and the like, are ticked; caves with a different owner entered are listed unticked. A cave on federal, state or local conservation land also gets entry status G (Government owned) if it has none or has P (Private property); other codes, like K, L or W, are kept. Caves not on conservation land are left alone. The matching is done on this website's server, so no cave's location is sent anywhere. A backup is made first, and it can be undone.</p>
+      <button type="button" class="btn-success" onclick="checkCaveOwners()">Check Caves Against Conservation Lands</button>
+      <div id="owner-fill-result" style="margin-top: 8px;"></div>
+    </div>
+
     <div class="control-section">
       <h4>Import Narratives</h4>
       <p style="margin-bottom: 10px;">Adds narratives from an older file (such as the survey's Word "Narrative File") to each cave's Narratives section. Save the file as plain text first (in Word: File &gt; Save As &gt; "Plain Text (*.txt)"). Two kinds of file work:</p>

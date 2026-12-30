@@ -30,6 +30,8 @@ const { checkEmail } = require("./lib/email-check");
 const githubUpdates = require("./lib/github-updates");
 const subsidenceReports = require("./lib/subsidence-reports");
 const mapLayerCopies = require("./lib/map-layer-copies");
+const caveGeology = require("./lib/cave-geology");
+const caveLand = require("./lib/cave-land");
 const attackDetect = require("./lib/attack-detect");
 const scrapeGuard = require("./lib/scrape-guard");
 const { createSnapshotStore } = require("./lib/snapshots");
@@ -5309,6 +5311,131 @@ app.get("/api/map-layer-copy/:key", authenticateToken, async (req, res) => {
 });
 // (tests: fill a copy from a fake service)
 app.locals.refreshMapLayerCopy = refreshMapLayerCopy;
+
+// Website Management -> Fill In Geology From the Map: the rock unit each
+// cave sits on in the geology layer's copy, and the code it stands for
+// (lib/cave-geology.js). Checking changes nothing; the webmaster then
+// applies the codes they pick.
+app.post("/api/caves/geology-check", authenticateToken, requireRole("webmaster"), async (req, res) => {
+  let copy = loadMapLayerCopy("geology");
+  if (!copy || copy.partial) {
+    try { copy = await refreshMapLayerCopy("geology"); } catch (e) {
+      console.error("Geology copy download failed:", e.message);
+      if (!copy) return res.status(502).json({ error: "The geology map couldn't be downloaded from the state or its backup. Try again later." });
+    }
+  }
+  const rows = caveGeology.checkCaves(loadCaveDatabaseFromDisk(), copy, caveCoords);
+  res.json({
+    source: copy.source,
+    savedAt: new Date(copy.fetchedAt).toISOString(),
+    nearEdgeMetres: caveGeology.NEAR_EDGE_M,
+    codes: caveGeology.CODES,
+    rows,
+  });
+});
+
+app.post("/api/caves/geology-apply", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json({ limit: "1mb" }), (req, res) => {
+  const list = Array.isArray(req.body && req.body.changes) ? req.body.changes.slice(0, 20000) : null;
+  if (!list || !list.length) return res.status(400).json({ error: "No caves chosen." });
+  const want = new Map();
+  for (const c of list) {
+    if (!isPlainObject(c) || typeof c.id !== "string" || typeof c.geology !== "string") continue;
+    const code = c.geology.trim().toUpperCase();
+    if (!Object.prototype.hasOwnProperty.call(caveGeology.CODES, code)) return res.status(400).json({ error: `"${code.slice(0, 10)}" isn't a geology code.` });
+    want.set(c.id, code);
+  }
+  if (!want.size) return res.status(400).json({ error: "No caves chosen." });
+  const caves = loadCaveDatabaseFromDisk();
+  const now = new Date().toISOString();
+  let changed = 0;
+  for (const cave of caves) {
+    if (!cave || !want.has(String(cave.id))) continue;
+    const code = want.get(String(cave.id));
+    if (cave.geology === code) continue;
+    cave.geology = code;
+    cave.lastUpdated = now;
+    cave.updatedBy = req.user.username;
+    changed++;
+  }
+  if (!changed) return res.json({ changed: 0 });
+  try {
+    makeSnapshot("before-geology-fill", req.user.username);
+  } catch (err) {
+    console.error("Backup before the geology fill failed:", err);
+    return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was changed." });
+  }
+  console.log(`Geology fill by ${req.user.username}: ${changed} cave(s) changed`);
+  persistCaveDatabase(caves, { what: `Set the geology of ${changed} cave${changed === 1 ? "" : "s"} from the geology map`, by: req.user.username })
+    .then((undoTo) => res.json({ changed, undoTo }))
+    .catch((err) => {
+      console.error("Failed to write cave database:", err);
+      res.status(500).json({ error: "Failed to save cave database." });
+    });
+});
+
+// Website Management -> Fill In Owner From Conservation Lands: the
+// conservation land (FNAI) each cave is on, matched on this server from
+// the website's copy of the layer, so no cave's location leaves the site
+// (lib/cave-land.js). Checking changes nothing.
+async function landsCopy() {
+  let copy = loadMapLayerCopy("lands");
+  if (!copy) copy = await refreshMapLayerCopy("lands");
+  return copy;
+}
+app.post("/api/caves/owner-check", authenticateToken, requireRole("webmaster"), async (req, res) => {
+  let copy;
+  try { copy = await landsCopy(); } catch (e) {
+    console.error("Conservation lands copy download failed:", e.message);
+    return res.status(502).json({ error: "The conservation lands map couldn't be downloaded from FWC. Try again later." });
+  }
+  res.json({
+    source: copy.source,
+    savedAt: new Date(copy.fetchedAt).toISOString(),
+    nearEdgeMetres: caveLand.NEAR_EDGE_M,
+    rows: caveLand.checkCaves(loadCaveDatabaseFromDisk(), copy, caveCoords),
+  });
+});
+
+// Only cave IDs come from the page: the owner text is worked out again here
+app.post("/api/caves/owner-apply", authenticateToken, requireRole("webmaster"), requireNotReadOnly, express.json({ limit: "1mb" }), async (req, res) => {
+  const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids.filter((x) => typeof x === "string").slice(0, 20000) : []);
+  if (!ids.size) return res.status(400).json({ error: "No caves chosen." });
+  let copy;
+  try { copy = await landsCopy(); } catch {
+    return res.status(502).json({ error: "The conservation lands map couldn't be downloaded from FWC. Try again later." });
+  }
+  const caves = loadCaveDatabaseFromDisk();
+  const suggestions = new Map(caveLand.checkCaves(caves.filter((c) => c && ids.has(String(c.id))), copy, caveCoords)
+    .filter((r) => r.suggested && (r.status === "fill" || r.status === "differs")).map((r) => [r.id, r]));
+  const now = new Date().toISOString();
+  let changed = 0;
+  for (const cave of caves) {
+    const row = cave && suggestions.get(String(cave.id));
+    if (!row) continue;
+    let did = false;
+    if (!row.ownerSame && cave.ownerInfo !== row.suggested) { cave.ownerInfo = row.suggested; did = true; }
+    // on government conservation land: "G - Government owned" (lib/cave-land.js)
+    if (row.statusTo && cave.entryStatus !== row.statusTo) { cave.entryStatus = row.statusTo; did = true; }
+    if (!did) continue;
+    cave.lastUpdated = now;
+    cave.updatedBy = req.user.username;
+    changed++;
+  }
+  if (!changed) return res.json({ changed: 0 });
+  try {
+    makeSnapshot("before-owner-fill", req.user.username);
+  } catch (err) {
+    console.error("Backup before the owner fill failed:", err);
+    return res.status(500).json({ error: "The backup that has to come first couldn't be made, so nothing was changed." });
+  }
+  console.log(`Owner fill by ${req.user.username}: ${changed} cave(s) changed`);
+  persistCaveDatabase(caves, { what: `Set the owner and entry status of ${changed} cave${changed === 1 ? "" : "s"} from the conservation lands map`, by: req.user.username })
+    .then((undoTo) => res.json({ changed, undoTo }))
+    .catch((err) => {
+      console.error("Failed to write cave database:", err);
+      res.status(500).json({ error: "Failed to save cave database." });
+    });
+});
 
 app.get("/api/states", (req, res) => {
   res.json(statesConfig);
