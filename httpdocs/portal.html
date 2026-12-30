@@ -973,7 +973,8 @@
 <div style="margin: 10px 0;">
 <button class="btn-success" onclick="exportToCSV()" style="margin-right:5px;">Export CSV</button>
 <button class="btn-success" onclick="exportToExcel()" style="margin-right:5px;">Export Excel</button>
-<button class="btn-success" onclick="exportToGPX()">Export GPX</button>
+<button class="btn-success" onclick="exportToGPX()" style="margin-right:5px;">Export GPX</button>
+<button class="btn-success" onclick="exportToKML()" title="Opens in Google Earth">Export KML</button>
 <p class="export-notice" style="margin: 6px 0 0; font-size: 0.85em; color: #555;">To protect cave locations, every export is marked with your name and an export ID, and every download is logged.</p>
 <div id="download-database-button-container">
 <button class="btn-warning" onclick="downloadUpdatedCaveData()" style="margin-left:10px;">Download Updated Database</button>
@@ -1543,6 +1544,8 @@
 <script src="js/sinkhole-scan.js?v=19"></script>
 <script src="js/nhd-sinks.js?v=4"></script>
 <script src="js/water-scan.js?v=14"></script>
+<!-- "Measure" button on the Interactive Map: distance, area, elevation profile -->
+<script src="js/map-tools.js?v=1"></script>
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
@@ -2532,6 +2535,8 @@
           getMarkers: function() { return terrainOptions ? terrainOptions.getMarkers() : caveMarkers3D(); },
           getBasemaps: function() { return terrainOptions ? terrainOptions.getBasemaps() : []; }
         });
+        // Measure: distance, area and an elevation profile, for everyone (js/map-tools.js)
+        if (window.MapTools) MapTools.attachControl(map);
 
         // Create a custom location control
         const locationControl = L.Control.extend({
@@ -8578,29 +8583,9 @@ window.addEventListener('error', function(e) {
       // Reload all caves
       loadCavesToMap();
     }
-    async function exportToGPX() {
-      if (!Array.isArray(caveDataStore) || caveDataStore.length === 0) {
-        alert('No cave data available to export.');
-        return;
-      }
-      const wm = await startExport('gpx', caveDataStore.length);
-      if (!wm) return;
-
-      let gpx = `<?xml version="1.0" encoding="UTF-8"?>
-    <!-- ${xmlText(wm.notice).replace(/--/g, '-')} -->
-    <gpx version="1.1" creator="Florida Cave and Karst Survey" xmlns="http://www.topografix.com/GPX/1/1">
-      <metadata>
-        <name>Florida Cave and Karst Survey export ${xmlText(wm.exportId)}</name>
-        <desc>${xmlText(wm.notice)}</desc>
-        <author><name>${xmlText(wm.name)}</name></author>
-        <keywords>${xmlText(wm.exportId)}</keywords>
-      </metadata>
-    `;
-
-      caveDataStore.forEach(cave => {
-        if ((cave.latitude || cave.lat) && (cave.longitude || cave.lng)) {
-          const resolved = resolveCaveStateAndCounty(cave);
-          let description = `
+    // The details of one cave, as text, for the GPX and KML exports
+    function caveExportDescription(cave, resolved) {
+      return `
     State: ${resolved.state || 'N/A'}
     County: ${resolved.county || 'N/A'}
     Cave ID: ${cave.id || 'N/A'}
@@ -8643,7 +8628,32 @@ window.addEventListener('error', function(e) {
           ].filter(h => h).join(', ') : 'None'}
     Hazard Notes: ${cave.hazards?.notes || 'None'}
     Owner/Entity Info: ${cave.ownerInfo || 'None'}
-    `.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    `.trim();
+    }
+
+    async function exportToGPX() {
+      if (!Array.isArray(caveDataStore) || caveDataStore.length === 0) {
+        alert('No cave data available to export.');
+        return;
+      }
+      const wm = await startExport('gpx', caveDataStore.length);
+      if (!wm) return;
+
+      let gpx = `<?xml version="1.0" encoding="UTF-8"?>
+    <!-- ${xmlText(wm.notice).replace(/--/g, '-')} -->
+    <gpx version="1.1" creator="Florida Cave and Karst Survey" xmlns="http://www.topografix.com/GPX/1/1">
+      <metadata>
+        <name>Florida Cave and Karst Survey export ${xmlText(wm.exportId)}</name>
+        <desc>${xmlText(wm.notice)}</desc>
+        <author><name>${xmlText(wm.name)}</name></author>
+        <keywords>${xmlText(wm.exportId)}</keywords>
+      </metadata>
+    `;
+
+      caveDataStore.forEach(cave => {
+        if ((cave.latitude || cave.lat) && (cave.longitude || cave.lng)) {
+          const resolved = resolveCaveStateAndCounty(cave);
+          let description = xmlText(caveExportDescription(cave, resolved));
 
           // Format the waypoint name as "Cave ID - Cave Name"
           const waypointName = `${cave.id || 'Unknown'} - ${(cave.name || 'Unnamed Cave')}`;
@@ -8669,6 +8679,54 @@ window.addEventListener('error', function(e) {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     }
+    // The same caves as the GPX export, as KML for Google Earth: one pin per
+    // cave, coloured by cave type, with the same details and export notice
+    async function exportToKML() {
+      if (!Array.isArray(caveDataStore) || caveDataStore.length === 0) {
+        alert('No cave data available to export.');
+        return;
+      }
+      const wm = await startExport('kml', caveDataStore.length);
+      if (!wm) return;
+      // KML colours are aabbggrr
+      const styles = { land: 'ff22a033', underwater: 'ffd18a1e', other: 'ff3f5fd6' };
+      let kml = `<?xml version="1.0" encoding="UTF-8"?>
+<!-- ${xmlText(wm.notice).replace(/--/g, '-')} -->
+<kml xmlns="http://www.opengis.net/kml/2.2">
+<Document>
+  <name>Florida Cave and Karst Survey export ${xmlText(wm.exportId)}</name>
+  <description>${xmlText(wm.notice)}</description>
+  <ExtendedData><Data name="exportId"><value>${xmlText(wm.exportId)}</value></Data><Data name="exportedFor"><value>${xmlText(wm.name)}</value></Data></ExtendedData>
+${Object.entries(styles).map(([k, c]) => `  <Style id="${k}"><IconStyle><color>${c}</color><scale>0.9</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle><LabelStyle><scale>0.8</scale></LabelStyle></Style>`).join('\n')}
+`;
+      caveDataStore.forEach(cave => {
+        const lat = parseFloat(cave.latitude != null ? cave.latitude : cave.lat);
+        const lng = parseFloat(cave.longitude != null ? cave.longitude : cave.lng);
+        if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) return;
+        const resolved = resolveCaveStateAndCounty(cave);
+        const type = String(cave.type || '');
+        const style = /underwater/i.test(type) ? 'underwater' : /land/i.test(type) || !type ? 'land' : 'other';
+        kml += `  <Placemark>
+    <name>${xmlText(`${cave.id || 'Unknown'} - ${cave.name || 'Unnamed Cave'}`)}</name>
+    <description>${xmlText(caveExportDescription(cave, resolved).replace(/^[ \t]+/gm, '') + '\n\nExport ' + wm.exportId)}</description>
+    <styleUrl>#${style}</styleUrl>
+    <Point><coordinates>${lng},${lat},0</coordinates></Point>
+  </Placemark>
+`;
+      });
+      kml += `</Document>
+</kml>`;
+      const blob = new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `FCKS_Caves_${wm.exportId}.kml`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
     // Database search and filter functions
     function searchDatabase() {
       const searchTerm = document.getElementById('database-search').value.toLowerCase();

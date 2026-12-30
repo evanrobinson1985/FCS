@@ -4802,7 +4802,7 @@ function logFileDownloads(kind) {
   };
 }
 
-const EXPORT_KINDS = { csv: "CSV export", excel: "Excel export", gpx: "GPX export", databasejs: "Database file (.js)", profile: "Cave Profile" };
+const EXPORT_KINDS = { csv: "CSV export", excel: "Excel export", gpx: "GPX export", kml: "KML export (Google Earth)", databasejs: "Database file (.js)", profile: "Cave Profile" };
 app.post("/api/exports", authenticateToken, exportLimiter, express.json(), (req, res) => {
   const { kind, caves, caveId } = req.body || {};
   if (!Object.prototype.hasOwnProperty.call(EXPORT_KINDS, kind)) return res.status(400).json({ error: "Unknown export type." });
