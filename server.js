@@ -724,14 +724,10 @@ app.use(
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
         frameAncestors: ["'self'"],
-        // helmet defaults this to 'none', which is stricter than scriptSrc's
-        // 'unsafe-inline' above: it specifically blocks inline event-handler
-        // attributes (onclick="...", onchange="...", etc.), which this app
-        // uses throughout (dozens of buttons across the page). Without this,
-        // every one of those buttons is silently inert - CSP blocks the
-        // handler and logs a console warning, nothing else, so it's easy to
-        // miss outside of an actual browser test.
-        scriptSrcAttr: ["'unsafe-inline'"],
+        // Event handlers written into pages (onclick="...") don't run either:
+        // buttons say what they do with data-click="..." instead, which
+        // httpdocs/js/actions.js reads and carries out from a fixed list.
+        scriptSrcAttr: ["'none'"],
         // helmet includes this directive by default, which tells the browser
         // to rewrite every http: subresource request on the page to https: -
         // including this app's own same-origin requests. That's correct once

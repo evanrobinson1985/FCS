@@ -12,11 +12,11 @@
       <summary style="cursor: pointer;"><h4 style="display: inline;">Security Alerts <span id="security-alerts-new" class="sa-new" hidden></span></h4></summary>
       <p style="margin: 10px 0; color: #555;">Attacks the site detected: injection attempts, attack tools, probing for hidden files, forged logins and password guessing. Each is listed by the attacker's IP address, with whether it came from a member account or looks like a random attack. Webmasters are only emailed about serious ones: a forged login, an attack from a member's login or address, or a sustained attack (10 or more in an hour from one address). Random bot scans are just listed here. At most one email per address every 6 hours.</p>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
-        <button type="button" class="btn-success" onclick="loadSecurityAlerts()">Refresh</button>
-        <button type="button" onclick="markSecurityAlertsReviewed()">Mark all as reviewed</button>
-        <button type="button" onclick="exportSecurityAlerts('csv')" title="Every logged attack as a spreadsheet (opens in Excel or Google Sheets)">Export (CSV)</button>
-        <button type="button" onclick="exportSecurityAlerts('json')" title="Every logged attack with all its details, as JSON">Export (JSON)</button>
-        <button type="button" class="btn-danger" onclick="clearSecurityAlerts()">Clear log</button>
+        <button type="button" class="btn-success" data-click="loadSecurityAlerts()">Refresh</button>
+        <button type="button" data-click="markSecurityAlertsReviewed()">Mark all as reviewed</button>
+        <button type="button" data-click="exportSecurityAlerts('csv')" title="Every logged attack as a spreadsheet (opens in Excel or Google Sheets)">Export (CSV)</button>
+        <button type="button" data-click="exportSecurityAlerts('json')" title="Every logged attack with all its details, as JSON">Export (JSON)</button>
+        <button type="button" class="btn-danger" data-click="clearSecurityAlerts()">Clear log</button>
         <span id="security-alerts-status" style="align-self: center; color: #555;"></span>
       </div>
       <!-- How often the "you didn't say the magic word" screen was shown -->
@@ -30,8 +30,8 @@
       <p style="margin: 0 0 8px; color: #555;">How full the drive on the home file server is, where the photos and maps are kept. Webmasters are emailed when it passes 80%, 90% and 97% full.</p>
       <div id="hs-storage">Not checked yet.</div>
       <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
-        <button type="button" class="btn-success" onclick="loadHomeStorage()">Refresh</button>
-        <button type="button" onclick="loadHomeStorage(true)" title="Adds up every photo and map file: can take a little while with lots of files">Show what's using it</button>
+        <button type="button" class="btn-success" data-click="loadHomeStorage()">Refresh</button>
+        <button type="button" data-click="loadHomeStorage(true)" title="Adds up every photo and map file: can take a little while with lots of files">Show what's using it</button>
       </div>
     </div>
 
@@ -51,9 +51,9 @@
       </details>
       <div id="hs-backup">Not checked yet.</div>
       <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
-        <button type="button" class="btn-primary" onclick="backupHomeServer('backup')">Back Up Now</button>
-        <button type="button" onclick="backupHomeServer('scan')">Check for USB sticks</button>
-        <button type="button" id="hs-backup-stop" onclick="backupHomeServer('stop')" hidden>Stop backup</button>
+        <button type="button" class="btn-primary" data-click="backupHomeServer('backup')">Back Up Now</button>
+        <button type="button" data-click="backupHomeServer('scan')">Check for USB sticks</button>
+        <button type="button" id="hs-backup-stop" data-click="backupHomeServer('stop')" hidden>Stop backup</button>
       </div>
       <div id="hs-backup-usb" style="margin-top: 8px;"></div>
     </div>
@@ -63,8 +63,8 @@
       <p style="margin: 0 0 10px; color: #555;">Every change made by a webmaster, an admin or the Treasurer: approving or removing accounts, role changes, deletions, restores, site settings, dues, and cave approvals and edits - who did it, when, and from what address.</p>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center;">
         <input type="text" id="staff-activity-search" placeholder="Username, or a word like role, delete, restore" style="width: 280px; padding: 6px;" autocomplete="off">
-        <button type="button" class="btn-success" onclick="loadStaffActivity()">Look up</button>
-        <button type="button" onclick="document.getElementById('staff-activity-search').value=''; loadStaffActivity()">Show all</button>
+        <button type="button" class="btn-success" data-click="loadStaffActivity()">Look up</button>
+        <button type="button" data-click="clearValue('staff-activity-search'); loadStaffActivity()">Show all</button>
         <span id="staff-activity-status" style="color: #555;"></span>
       </div>
       <div id="staff-activity-list" style="max-height: 360px; overflow: auto;"></div>
@@ -82,8 +82,8 @@
           <option value="map file">Map files</option>
           <option value="backup">Backups</option>
         </select>
-        <button type="button" class="btn-success" onclick="loadDownloadLog()">Look up</button>
-        <button type="button" onclick="document.getElementById('downloads-search').value=''; loadDownloadLog()">Show all</button>
+        <button type="button" class="btn-success" data-click="loadDownloadLog()">Look up</button>
+        <button type="button" data-click="clearValue('downloads-search'); loadDownloadLog()">Show all</button>
         <span id="downloads-status" style="color: #555;"></span>
       </div>
       <div id="downloads-summary"></div>
@@ -97,7 +97,7 @@
         locked out. You (and any admin) can still use the site as usual by going to
         <strong><span id="portal-url-display">/portal</span></strong> directly instead of the normal site
         address - bookmark it now, since the normal login form won't be reachable while this is on.
-        <button type="button" class="btn-success" onclick="copyPortalUrl()" style="margin-left: 8px; padding: 2px 8px; font-size: 0.85em;">Copy link</button>
+        <button type="button" class="btn-success" data-click="copyPortalUrl()" style="margin-left: 8px; padding: 2px 8px; font-size: 0.85em;">Copy link</button>
       </p>
       <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
         <input type="checkbox" id="maintenance-mode-toggle" style="width: 18px; height: 18px;">
@@ -106,7 +106,7 @@
       <label for="maintenance-message-input" style="display: block; margin-bottom: 5px;">Message shown on the maintenance page (optional - a default message is used if left blank):</label>
       <textarea id="maintenance-message-input" rows="3" style="width: 100%; max-width: 600px; padding: 8px;" placeholder="e.g. We're performing scheduled maintenance and expect to be back online by 10 PM EST."></textarea>
       <div style="margin-top: 10px;">
-        <button type="button" class="btn-success" onclick="saveMaintenanceSettings()">Save Maintenance Settings</button>
+        <button type="button" class="btn-success" data-click="saveMaintenanceSettings()">Save Maintenance Settings</button>
         <span id="maintenance-save-status" style="margin-left: 10px;"></span>
       </div>
 
@@ -118,8 +118,8 @@
         <label>Ends: <input type="datetime-local" id="maintenance-schedule-end" style="padding: 6px;"></label>
       </div>
       <div>
-        <button type="button" class="btn-success" onclick="saveScheduledMaintenance()">Save Schedule</button>
-        <button type="button" class="btn-warning" onclick="clearScheduledMaintenance()">Clear Schedule</button>
+        <button type="button" class="btn-success" data-click="saveScheduledMaintenance()">Save Schedule</button>
+        <button type="button" class="btn-warning" data-click="clearScheduledMaintenance()">Clear Schedule</button>
         <span id="maintenance-schedule-status" style="margin-left: 10px;"></span>
       </div>
       <p id="maintenance-schedule-current" style="margin-top: 8px; font-size: 0.9em; color: #666;"></p>
@@ -140,7 +140,7 @@
       <label for="banner-message-input" style="display: block; margin-bottom: 5px;">Banner message:</label>
       <textarea id="banner-message-input" rows="2" style="width: 100%; max-width: 600px; padding: 8px;" placeholder="e.g. Scheduled maintenance this Friday 10 PM - 12 AM EST. Details: https://example.com/notice" maxlength="500"></textarea>
       <div style="margin-top: 10px;">
-        <button type="button" class="btn-success" onclick="saveBannerSettings()">Save Banner Settings</button>
+        <button type="button" class="btn-success" data-click="saveBannerSettings()">Save Banner Settings</button>
         <span id="banner-save-status" style="margin-left: 10px;"></span>
       </div>
       <div style="margin-top: 15px;">
@@ -159,7 +159,7 @@
       <label for="readonly-message-input" style="display: block; margin-bottom: 5px;">Message shown to a member who tries to submit something (optional):</label>
       <textarea id="readonly-message-input" rows="2" style="width: 100%; max-width: 600px; padding: 8px;" placeholder="e.g. New submissions are paused during a data migration - back soon."></textarea>
       <div style="margin-top: 10px;">
-        <button type="button" class="btn-success" onclick="saveReadOnlySettings()">Save Read-Only Settings</button>
+        <button type="button" class="btn-success" data-click="saveReadOnlySettings()">Save Read-Only Settings</button>
         <span id="readonly-save-status" style="margin-left: 10px;"></span>
       </div>
     </div>
@@ -176,7 +176,7 @@
         <strong>Hide the Donate button</strong> <span style="color: #555; font-size: 0.9em;">(dues payment links still work)</span>
       </label>
       <div>
-        <button type="button" class="btn-success" onclick="saveDonateSettings()">Save PayPal Settings</button>
+        <button type="button" class="btn-success" data-click="saveDonateSettings()">Save PayPal Settings</button>
         <span id="donate-save-status" style="margin-left: 10px;"></span>
       </div>
     </div>
@@ -191,7 +191,7 @@
       <label for="large-files-message-input" style="display: block; margin-bottom: 5px;">Message shown where an upload/download is blocked (optional):</label>
       <textarea id="large-files-message-input" rows="2" style="width: 100%; max-width: 600px; padding: 8px;" placeholder="e.g. Photo and map uploads are temporarily disabled while we set up additional storage."></textarea>
       <div style="margin-top: 10px;">
-        <button type="button" class="btn-success" onclick="saveLargeFilesSettings()">Save Large File Settings</button>
+        <button type="button" class="btn-success" data-click="saveLargeFilesSettings()">Save Large File Settings</button>
         <span id="large-files-save-status" style="margin-left: 10px;"></span>
       </div>
     </div>
@@ -201,7 +201,7 @@
       <p style="margin-bottom: 10px;">Hide a tab from members and admins while a feature in it is broken or still being worked on. Webmasters always keep every tab, marked "hidden", so you can keep working on it. Checked means visible to everyone; unchecked means webmasters only. Account Management and Website Management can't be hidden.</p>
       <div id="tab-visibility-list" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;"></div>
       <div style="margin-top: 10px;">
-        <button type="button" class="btn-success" onclick="saveTabVisibility()">Save Tab Visibility</button>
+        <button type="button" class="btn-success" data-click="saveTabVisibility()">Save Tab Visibility</button>
         <span id="tab-visibility-save-status" style="margin-left: 10px;"></span>
       </div>
     </div>
@@ -211,7 +211,7 @@
       <p style="margin-bottom: 10px;">Hide these parts of the Interactive Map tab from everyone except webmasters (members and admins). Webmasters always see them, marked as hidden. Checked means visible to everyone; unchecked means webmasters only.</p>
       <div id="map-tool-visibility-list" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;"></div>
       <div style="margin-top: 10px;">
-        <button type="button" class="btn-success" onclick="saveMapToolVisibility()">Save Map Tool Visibility</button>
+        <button type="button" class="btn-success" data-click="saveMapToolVisibility()">Save Map Tool Visibility</button>
         <span id="map-tool-visibility-save-status" style="margin-left: 10px;"></span>
       </div>
     </div>
@@ -219,7 +219,7 @@
     <div class="control-section">
       <h4>Cave Jump Scoreboard</h4>
       <p style="margin-bottom: 10px;">Clears every score from the Cave Jump Top 10 so everyone starts fresh. A backup of the old scores is kept on the server.</p>
-      <button type="button" class="btn-danger" onclick="resetCaveJumpScoreboard()">Reset Scoreboard</button>
+      <button type="button" class="btn-danger" data-click="resetCaveJumpScoreboard()">Reset Scoreboard</button>
       <span id="cave-jump-reset-status" style="margin-left: 10px;"></span>
     </div>
 
@@ -251,7 +251,7 @@
         </div>
       </div>
       <div>
-        <button type="button" class="btn-success" onclick="saveLoginLockoutSettings()">Save Login Security Settings</button>
+        <button type="button" class="btn-success" data-click="saveLoginLockoutSettings()">Save Login Security Settings</button>
         <span id="login-lockout-save-status" style="margin-left: 10px;"></span>
       </div>
     </div>
@@ -274,8 +274,8 @@
         <p style="margin: 0 0 10px; color: #555;">The site's data (accounts, caves, submissions, narratives and settings) is backed up automatically every day and kept for weeks, so it can be put back in one step if anything is damaged or maliciously changed. Restoring needs your password, saves the current data first (so a restore can itself be undone), and signs everyone out. Photos and cave map files aren't included; Plesk's own backups cover those.</p>
         <div id="backup-status" class="bk-status">Loading backups...</div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
-          <button type="button" class="btn-success" onclick="createBackupNow()">Back Up Now</button>
-          <button type="button" class="btn-warning" onclick="downloadBackupNow()">Download Full Backup</button>
+          <button type="button" class="btn-success" data-click="createBackupNow()">Back Up Now</button>
+          <button type="button" class="btn-warning" data-click="downloadBackupNow()">Download Full Backup</button>
           <span id="backup-action-status" style="align-self: center; color: #555;"></span>
         </div>
         <p style="margin: 0 0 10px; font-size: 0.9em; color: #555;">Keep a downloaded copy somewhere off the server now and then (your computer or cloud storage): it can rebuild the site even if the server's own backups are lost.</p>
@@ -291,7 +291,7 @@
             <input type="file" id="backup-upload-file" accept=".fcsbackup,.json,.gz,application/json,application/gzip,application/octet-stream">
             <input type="password" id="backup-upload-passphrase" placeholder="Backup passphrase" autocomplete="off" style="padding: 6px;">
             <input type="password" id="backup-upload-password" placeholder="Your password" autocomplete="current-password" style="padding: 6px;">
-            <button type="button" class="btn-danger" onclick="restoreBackupFromFile()">Restore This File</button>
+            <button type="button" class="btn-danger" data-click="restoreBackupFromFile()">Restore This File</button>
           </div>
           <div id="backup-upload-status" style="margin-top: 6px;"></div>
         </details>
@@ -329,17 +329,17 @@
       <div style="display: grid; gap: 6px; max-width: 640px;">
         <input type="password" id="hs-tunnel-token" autocomplete="off" placeholder="Cloudflare tunnel token, or the whole 'cloudflared service install ...' command" style="padding: 7px;">
         <input type="password" id="hs-tailscale-key" autocomplete="off" placeholder="Tailscale auth key (recommended, starts with tskey-)" style="padding: 7px;">
-        <div><button type="button" class="btn-primary" onclick="makeHomeServerSetupCode()">Make Setup Code</button></div>
+        <div><button type="button" class="btn-primary" data-click="makeHomeServerSetupCode()">Make Setup Code</button></div>
       </div>
       <div id="hs-result" style="margin-top: 10px;"></div>
       <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #e5e5e5;">
         <strong>Is it healthy?</strong> The website asks the home server every 10 minutes and emails webmasters about disk errors, a failing drive, a missing storage drive, storage passing 80%, 90% and 97% full, failed services, power cuts, and when it stops answering for 30 minutes (and when it's back).
-        <div style="margin-top: 6px;"><button type="button" class="btn-success" onclick="checkHomeServer()">Check Home Server</button></div>
+        <div style="margin-top: 6px;"><button type="button" class="btn-success" data-click="checkHomeServer()">Check Home Server</button></div>
         <div id="hs-health" style="margin-top: 6px;"></div>
       </div>
       <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #e5e5e5;">
         <strong>Update it.</strong> After the website gets an update in Plesk, press this so the home server gets the same version of its file server, plus Ubuntu's updates and fixes. It runs by itself on the home server (10&ndash;20 minutes, files stay available except for a few seconds at the end); you'll be asked for your password. This page shows how it's going, and you're emailed if it fails. The first time, the home server needs the setup run by hand once more (a new code above) to add the updater.
-        <div style="margin-top: 6px;"><button type="button" class="btn-primary" onclick="updateHomeServer()">Update Home Server</button></div>
+        <div style="margin-top: 6px;"><button type="button" class="btn-primary" data-click="updateHomeServer()">Update Home Server</button></div>
         <div id="hs-update" style="margin-top: 6px;"></div>
       </div>
     </div>
@@ -347,7 +347,7 @@
     <div class="control-section" id="cave-history-section">
       <h4>Cave Database History (Undo)</h4>
       <p style="margin-bottom: 10px;">Every change to the cave database is saved with the version before it. If something goes wrong, press <strong>Undo</strong> on that change to put the cave database back exactly as it was just before it (this also undoes any changes made after it). Only the cave database is put back: accounts, narratives and settings are left alone, and nobody is signed out. You'll be asked for your password. An undo is listed here too, so it can be undone.</p>
-      <button type="button" class="btn-primary" onclick="loadCaveHistory()">Show Recent Changes</button>
+      <button type="button" class="btn-primary" data-click="loadCaveHistory()">Show Recent Changes</button>
       <div id="cave-history-list" style="margin-top: 8px;"></div>
     </div>
 
@@ -357,8 +357,8 @@
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
         <input type="file" id="cave-import-file" accept=".json,application/json">
         <input type="text" id="cave-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" placeholder="Where these caves came from (noted on each)">
-        <button type="button" class="btn-success" onclick="previewCaveImport()">Check File</button>
-        <button type="button" class="btn-primary" id="cave-import-go" onclick="runCaveImport()" hidden>Add</button>
+        <button type="button" class="btn-success" data-click="previewCaveImport()">Check File</button>
+        <button type="button" class="btn-primary" id="cave-import-go" data-click="runCaveImport()" hidden>Add</button>
       </div>
       <div id="cave-import-result" style="margin-top: 8px;"></div>
     </div>
@@ -366,21 +366,21 @@
     <div class="control-section" id="geology-fill-section">
       <h4>Fill In Geology From the Map</h4>
       <p style="margin-bottom: 10px;">Looks up each cave on the Florida Geological Survey's geology map (the Interactive Map's Geology layer) and suggests its geology code: Ocala Limestone is OC, Suwannee SU, Chattahoochee CH, Marianna MA, and any Hawthorn Group unit HA. The map shows the rock at or near the surface, which isn't always the rock a cave is in, so nothing changes until you pick which to apply. Caves with no geology entered are ticked; caves where the map disagrees are listed unticked for you to look at. A backup is made first, and it can be undone.</p>
-      <button type="button" class="btn-success" onclick="checkCaveGeology()">Check Caves Against the Map</button>
+      <button type="button" class="btn-success" data-click="checkCaveGeology()">Check Caves Against the Map</button>
       <div id="geology-fill-result" style="margin-top: 8px;"></div>
     </div>
 
     <div class="control-section" id="owner-fill-section">
       <h4>Fill In Owner and Entry Status From Conservation Lands</h4>
       <p style="margin-bottom: 10px;">Looks up each cave on the Florida Natural Areas Inventory's conservation lands (the Interactive Map's Conservation lands layer: parks, forests, preserves and easements) and suggests its owner, like "Paynes Prairie Preserve State Park (State land, managed by ...; owner: ...)". Caves with no owner, or only "State", "Federal" and the like, are ticked; caves with a different owner entered are listed unticked. A cave on federal, state or local conservation land also gets entry status G (Government owned) if it has none or has P (Private property); other codes, like K, L or W, are kept. Caves not on conservation land are left alone. The matching is done on this website's server, so no cave's location is sent anywhere. A backup is made first, and it can be undone.</p>
-      <button type="button" class="btn-success" onclick="checkCaveOwners()">Check Caves Against Conservation Lands</button>
+      <button type="button" class="btn-success" data-click="checkCaveOwners()">Check Caves Against Conservation Lands</button>
       <div id="owner-fill-result" style="margin-top: 8px;"></div>
     </div>
 
     <div class="control-section" id="commercial-fill-section">
       <h4>Find Commercial Caves</h4>
       <p style="margin-bottom: 10px;">Finds caves at a business mapped in OpenStreetMap: dive resorts and dive sites, and attractions, campgrounds and resorts named for a spring, cave, cavern, sink, grotto or den. A cave on the business's property, or within 250 m of one mapped only as a point, is listed with the business's name and website. Caves with no entry status, or P (Private property), are ticked to become C (Commercial); caves with another code are asked about. The business's website is added to caves with none. Businesses run by a government, and caves on government conservation land, are left out. The matching is done on this website's server, so no cave's location is sent anywhere. OpenStreetMap is mapped by volunteers, so check the list before applying. A backup is made first, and it can be undone.</p>
-      <button type="button" class="btn-success" onclick="checkCommercialCaves()">Find Commercial Caves</button>
+      <button type="button" class="btn-success" data-click="checkCommercialCaves()">Find Commercial Caves</button>
       <div id="commercial-fill-result" style="margin-top: 8px;"></div>
     </div>
 
@@ -395,8 +395,8 @@
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
         <input type="file" id="narrative-import-file" accept=".txt,text/plain">
         <input type="text" id="narrative-import-source" maxlength="200" style="padding: 6px; min-width: 320px;" value="Florida Cave Survey Narrative File (compiled 2004, last updated 2022)" title="Shown under each imported narrative">
-        <button type="button" class="btn-success" onclick="previewNarrativeImport()">Check File</button>
-        <button type="button" class="btn-primary" id="narrative-import-go" onclick="runNarrativeImport()" hidden>Import</button>
+        <button type="button" class="btn-success" data-click="previewNarrativeImport()">Check File</button>
+        <button type="button" class="btn-primary" id="narrative-import-go" data-click="runNarrativeImport()" hidden>Import</button>
       </div>
       <div id="narrative-import-result" style="margin-top: 8px;"></div>
     </div>
@@ -409,8 +409,8 @@
         <label>Photos (zip or images): <input type="file" id="photo-import-files" accept=".zip,application/zip,image/*" multiple></label>
         <label>Cave report (.txt, one or more): <input type="file" id="photo-import-report" accept=".txt,text/plain" multiple></label>
         <input type="text" id="photo-import-source" maxlength="200" style="padding: 6px; width: 320px; max-width: 100%; box-sizing: border-box;" value="Florida Cave Survey photo files (FCR-Foto Files)" title="Where the photos came from; recorded with each one">
-        <button type="button" class="btn-success" onclick="previewPhotoImport()">Check Photos</button>
-        <button type="button" class="btn-primary" id="photo-import-go" onclick="runPhotoImport()" hidden>Import</button>
+        <button type="button" class="btn-success" data-click="previewPhotoImport()">Check Photos</button>
+        <button type="button" class="btn-primary" id="photo-import-go" data-click="runPhotoImport()" hidden>Import</button>
       </div>
       <datalist id="photo-import-caves"></datalist>
       <div id="photo-import-result" style="margin-top: 8px;"></div>
@@ -419,15 +419,15 @@
     <div class="control-section">
       <h4>Storage Path Diagnostics</h4>
       <p style="margin-bottom: 10px;">Shows exactly where the running server is reading/writing its data on disk right now - useful if something uploaded through Plesk's File Manager (narratives, cave maps, etc.) isn't showing up on the site, since that usually means a mismatch between where files were placed and where this app is actually looking. Shows folder paths and file names only, never file contents.</p>
-      <button type="button" class="btn-success" onclick="loadStoragePathDiagnostics()">Check Storage Paths</button>
+      <button type="button" class="btn-success" data-click="loadStoragePathDiagnostics()">Check Storage Paths</button>
       <pre id="storage-path-diagnostics-output" style="margin-top: 10px; padding: 12px; background: #f4f4f4; border: 1px solid #ccc; border-radius: 4px; max-height: 400px; overflow: auto; font-size: 0.85em; white-space: pre-wrap;"></pre>
     </div>
 
     <div class="control-section">
       <h4>Email Diagnostics</h4>
       <p style="margin-bottom: 10px;">"Forgot password" never reveals whether sending actually succeeded (so it can't be used to find out which emails are registered), so there's no way to tell from that form alone whether email is broken. Use this instead: "Check Configuration" reports what's set and tests the SMTP connection without sending anything; "Send Test Email" also sends a real email to your own account's address and reports the exact result.</p>
-      <button type="button" class="btn-success" onclick="checkEmailConfig()">Check Configuration</button>
-      <button type="button" class="btn-primary" onclick="sendTestEmail()">Send Test Email</button>
+      <button type="button" class="btn-success" data-click="checkEmailConfig()">Check Configuration</button>
+      <button type="button" class="btn-primary" data-click="sendTestEmail()">Send Test Email</button>
       <pre id="email-diagnostics-output" style="margin-top: 10px; padding: 12px; background: #f4f4f4; border: 1px solid #ccc; border-radius: 4px; max-height: 400px; overflow: auto; font-size: 0.85em; white-space: pre-wrap;"></pre>
     </div>
   </div>

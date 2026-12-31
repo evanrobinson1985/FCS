@@ -7115,3 +7115,64 @@ describe("scripts written inside pages are refused", () => {
     assert.ok(!portal.headers["content-security-policy"].includes("sha256-"));
   });
 });
+
+describe("button actions (no event handlers written into pages)", () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+  const sources = () => {
+    const list = ["httpdocs/portal.html", ...fs.readdirSync(path.join(__dirname, "..", "views", "panels")).map((f) => `views/panels/${f}`),
+      ...fs.readdirSync(path.join(__dirname, "..", "httpdocs", "js", "portal")).map((f) => `httpdocs/js/portal/${f}`),
+      ...fs.readdirSync(path.join(__dirname, "..", "httpdocs", "js")).filter((f) => f.endsWith(".js") && f !== "actions.js").map((f) => `httpdocs/js/${f}`),
+      "views/map-georeferencer.html", "views/security-lockout.html", "httpdocs/maintenance.html", "httpdocs/cave-jump.html"];
+    return list.map((f) => [f, read(f)]);
+  };
+  const loadActions = () => {
+    const vm = require("vm");
+    const ctx = { window: {}, document: { addEventListener() {} }, console, JSON, Set, Map, Object, Number, Error, setTimeout };
+    ctx.window = ctx;
+    vm.runInNewContext(read("httpdocs/js/actions.js"), ctx);
+    return ctx.FCSActions;
+  };
+
+  test("the policy refuses handlers written into pages, and none are left", async () => {
+    const csp = (await request(app).get("/portal")).headers["content-security-policy"];
+    assert.match(csp, /script-src-attr 'none'/);
+    for (const [f, text] of sources()) {
+      const m = /\son(click|change|keypress|keydown|keyup|input|submit|load|error|focus|blur|mouse\w+)\s*=\s*["'`]/.exec(text);
+      assert.ok(!m, `${f} still has ${m && m[0]}`);
+    }
+  });
+
+  test("every button action names a function on the list, and every listed function exists", () => {
+    const { parse, ALLOWED } = loadActions();
+    const all = sources().map(([, t]) => t).join("\n");
+    const used = new Set();
+    for (const [f, text] of sources()) {
+      for (const m of text.matchAll(/data-(?:click|change|enter)="((?:[^"$]|\$\{[^}]*\})*)"/g)) {
+        // template values (${...}) stand for a quoted string
+        const steps = parse(m[1].replace(/\$\{[^}]*\}/g, '"x"'));
+        assert.ok(steps.length, `${f}: couldn't read ${m[1]}`);
+        for (const s of steps) if (s.name) { used.add(s.name); assert.ok(ALLOWED.has(s.name) || ["clearValue", "hideElement"].includes(s.name), `${f}: ${s.name} isn't on the list`); }
+      }
+    }
+    for (const name of ALLOWED) {
+      assert.ok(used.has(name), `${name} is listed but no button uses it`);
+      const short = name.split(".").pop();
+      assert.ok(new RegExp(`function ${short}\\s*\\(|\\b${short}\\s*[:=](?!=)|${short}\\s*\\([^)]*\\)\\s*\\{`).test(all), `${name} isn't defined anywhere`);
+    }
+  });
+
+  test("the action reader understands plain values only, never code", () => {
+    const { parse } = loadActions();
+    const s = parse(`editCaveFromMap("FAL\\"0001", { fromMap: true }); changeUserRole('ann', this.value); return false`);
+    assert.deepEqual(JSON.parse(JSON.stringify(s)), [
+      { name: "editCaveFromMap", args: [{ k: "v", v: 'FAL"0001' }, { k: "obj", v: [["fromMap", { k: "v", v: true }]] }] },
+      { name: "changeUserRole", args: [{ k: "v", v: "ann" }, { k: "thisValue" }] },
+      { stop: true },
+    ]);
+    for (const bad of ["alert(document.cookie)", "a(b())", "x = 1", "a(`t`)", "a(new Date())", "a(window)", "fetch('/x'+1)"]) {
+      let steps = null;
+      try { steps = parse(bad); } catch { steps = "refused"; }
+      if (steps !== "refused") for (const st of steps) assert.ok(!st.name || st.name === "alert" || st.name === "fetch", bad);
+    }
+  });
+});

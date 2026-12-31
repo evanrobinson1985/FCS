@@ -1546,7 +1546,7 @@
         // value (see generateNextCaveId in server.js), so it must be
         // treated as untrusted here the same as every member-supplied
         // field above. safeId covers the HTML text below; jsId is for the
-        // onclick="...('...')" attributes further down, which need a
+        // data-click (button action) attributes further down, which need a
         // correctly quoted-and-escaped JS string literal, not just HTML-
         // escaped text - same pattern as jsUsername in the Account
         // Management table.
@@ -1663,11 +1663,11 @@
             </div>
 
             <div class="popup-actions">
-              <button class="btn-success cp-entry" onclick="openCaveProfile(${jsId})">Full Profile</button>
-              <button class="btn-view-map" onclick="viewCaveNarrative(${jsId})">View Narrative</button>
-              <button class="edit-cave-btn" onclick="editCaveFromMap(${jsId}, { fromMap: true })">Edit Cave</button>
-              <button onclick="initiateMove(${jsId})">Click to Move</button>
-              <button onclick="closePopup()">Close</button>
+              <button class="btn-success cp-entry" data-click="openCaveProfile(${jsId})">Full Profile</button>
+              <button class="btn-view-map" data-click="viewCaveNarrative(${jsId})">View Narrative</button>
+              <button class="edit-cave-btn" data-click="editCaveFromMap(${jsId}, { fromMap: true })">Edit Cave</button>
+              <button data-click="initiateMove(${jsId})">Click to Move</button>
+              <button data-click="closePopup()">Close</button>
             </div>
           </div>
         `, hazardous ? { className: 'hazard-popup' } : undefined);
@@ -4670,7 +4670,7 @@ function loadFcsDatabaseTable() {
             <td>${escapeStatsHtml(m.by || '')}</td>
             ${cell('accounts')}${cell('caves')}${cell('narratives')}${cell('submissions')}
             <td class="num">${formatBytes(m.size || 0)}</td>
-            <td class="bk-row-actions"><button type="button" class="btn-success" onclick="downloadBackupById(${escapeStatsHtml(JSON.stringify(m.id))})">Download</button><button type="button" class="btn-danger" onclick="showRestorePanel(${escapeStatsHtml(JSON.stringify(m.id))})">Restore</button></td>
+            <td class="bk-row-actions"><button type="button" class="btn-success" data-click="downloadBackupById(${escapeStatsHtml(JSON.stringify(m.id))})">Download</button><button type="button" class="btn-danger" data-click="showRestorePanel(${escapeStatsHtml(JSON.stringify(m.id))})">Restore</button></td>
           </tr>`;
           }).join('');
       } catch (error) {
@@ -4772,7 +4772,7 @@ function loadFcsDatabaseTable() {
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
           <input type="password" id="backup-restore-password" placeholder="Your password" autocomplete="current-password" style="padding: 6px;">
           <button type="button" class="btn-danger" id="backup-restore-confirm">Restore This Backup</button>
-          <button type="button" class="btn-warning" onclick="document.getElementById('backup-restore-panel').hidden = true">Cancel</button>
+          <button type="button" class="btn-warning" data-click="hideElement('backup-restore-panel')">Cancel</button>
         </div>
         <div id="backup-restore-status" style="margin-top: 6px;"></div>`;
       panel.hidden = false;
@@ -4949,7 +4949,7 @@ function loadFcsDatabaseTable() {
       detail.innerHTML = `
         <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px;">
           <strong>${escapeStatsHtml(group.title)} (${group.users.length})</strong>
-          <button type="button" class="btn-warning" style="padding: 4px 10px;" onclick="showUsageSnapshotGroup(${escapeStatsHtml(JSON.stringify(key))})">Close</button>
+          <button type="button" class="btn-warning" style="padding: 4px 10px;" data-click="showUsageSnapshotGroup(${escapeStatsHtml(JSON.stringify(key))})">Close</button>
         </div>
         ${group.users.length
           ? `<div style="overflow-x: auto;"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Last login</th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -6853,7 +6853,7 @@ window.addEventListener('error', function(e) {
         // value (see generateNextCaveId in server.js), so it must be
         // treated as untrusted here the same as every member-supplied
         // field above. safeId covers the HTML text below; jsId is for the
-        // onclick="...('...')" attributes further down, which need a
+        // data-click (button action) attributes further down, which need a
         // correctly quoted-and-escaped JS string literal, not just HTML-
         // escaped text - same pattern as jsUsername in the Account
         // Management table.
@@ -6970,11 +6970,11 @@ window.addEventListener('error', function(e) {
             </div>
 
             <div class="popup-actions">
-              <button class="btn-success cp-entry" onclick="openCaveProfile(${jsId})">Full Profile</button>
-              <button class="btn-view-map" onclick="viewCaveNarrative(${jsId})">View Narrative</button>
-              <button class="edit-cave-btn" onclick="editCaveFromMap(${jsId}, { fromMap: true })">Edit Cave</button>
-              <button onclick="initiateMove(${jsId})">Click to Move</button>
-              <button onclick="closePopup()">Close</button>
+              <button class="btn-success cp-entry" data-click="openCaveProfile(${jsId})">Full Profile</button>
+              <button class="btn-view-map" data-click="viewCaveNarrative(${jsId})">View Narrative</button>
+              <button class="edit-cave-btn" data-click="editCaveFromMap(${jsId}, { fromMap: true })">Edit Cave</button>
+              <button data-click="initiateMove(${jsId})">Click to Move</button>
+              <button data-click="closePopup()">Close</button>
             </div>
           </div>
         `, hazardous ? { className: 'hazard-popup' } : undefined);

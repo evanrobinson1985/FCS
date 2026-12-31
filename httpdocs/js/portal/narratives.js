@@ -168,7 +168,7 @@ async function loadNarrativeEditor() {
         <input type="file" id="narrative-image-upload-dynamic" accept="image/*" multiple style="margin-top: 15px;">
         <small style="display: block; color: #555; margin-top: 4px;">Photos only. Have a video? Upload it to YouTube, then paste its link into your narrative.</small>
         <div id="narrative-image-container-dynamic" style="margin-top: 10px;"></div>
-        <button class="btn-success" style="margin-top: 15px; padding: 10px 20px;" onclick="saveNarrativeToServer()">Save Your Narrative</button>
+        <button class="btn-success" style="margin-top: 15px; padding: 10px 20px;" data-click="saveNarrativeToServer()">Save Your Narrative</button>
       </div>
     `;
     viewer.appendChild(yourNarrativeSection);

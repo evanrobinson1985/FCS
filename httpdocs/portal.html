@@ -33,6 +33,8 @@
 <script src="js/theme.js?v=2"></script>
 <script src="js/role.js?v=2"></script>
 <script src="/js/portal/auth-fetch.js"></script>
+<!-- Button actions (data-click=...), in place of onclick=... in the page -->
+<script src="/js/actions.js?v=1"></script>
 
 </head>
 <body>
@@ -80,8 +82,8 @@
         <button id="login-btn" type="submit">Log In</button>
       </div>
       <div class="auth-links">
-        <a href="#" onclick="showCreateAccount()">Create New Account</a> | 
-        <a href="#" onclick="showForgotPassword()">Forgot Password?</a>
+        <a href="#" data-click="showCreateAccount()">Create New Account</a> | 
+        <a href="#" data-click="showForgotPassword()">Forgot Password?</a>
       </div>
     </div>
 
@@ -126,8 +128,8 @@
         <input id="confirm-password" placeholder="Confirm your password" type="password" required/>
       </div>
       <div class="form-group">
-        <button onclick="handleCreateAccount()">Send Confirmation Email</button>
-        <button type="button" onclick="showLogin()">Back to Login</button>
+        <button data-click="handleCreateAccount()">Send Confirmation Email</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
       </div>
     </div>
 
@@ -140,8 +142,8 @@
         <input id="reset-email" placeholder="Enter your email" type="email" required/>
       </div>
       <div class="form-group">
-        <button onclick="handleForgotPassword()">Send Reset Link</button>
-        <button type="button" onclick="showLogin()">Back to Login</button>
+        <button data-click="handleForgotPassword()">Send Reset Link</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
       </div>
     </div>
 
@@ -158,8 +160,8 @@
         <input id="reset-confirm-password" placeholder="Confirm your new password" type="password" required/>
       </div>
       <div class="form-group">
-        <button onclick="handleResetPassword()">Set New Password</button>
-        <button type="button" onclick="showLogin()">Back to Login</button>
+        <button data-click="handleResetPassword()">Set New Password</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
       </div>
     </div>
 
@@ -172,11 +174,11 @@
         <input id="two-factor-code" placeholder="123456" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required/>
       </div>
       <div class="form-group">
-        <button id="verify-2fa-btn" onclick="handleVerifyTwoFactor()">Verify</button>
-        <button type="button" onclick="showLogin()">Back to Login</button>
+        <button id="verify-2fa-btn" data-click="handleVerifyTwoFactor()">Verify</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
       </div>
       <div class="auth-links">
-        <a href="#" onclick="handleResendTwoFactorCode(); return false;">Resend code</a>
+        <a href="#" data-click="handleResendTwoFactorCode(); return false;">Resend code</a>
       </div>
     </div>
   </div>
@@ -190,14 +192,14 @@
 <span id="member-number-badge" style="margin-left: 8px; font-weight: 600;" title="Your member number stays the same for life"></span>
 <span id="twofa-status" style="margin-left: 15px; font-size: 0.9em;"></span>
 <div class="settings-menu-container" style="position: relative; display: inline-block; margin-left: 8px;">
-<button type="button" id="settings-menu-btn" onclick="toggleSettingsMenu()" title="Account Settings" aria-haspopup="true" aria-expanded="false" style="font-size: 1.1em; line-height: 1; padding: 6px 10px;">⚙️</button>
+<button type="button" id="settings-menu-btn" data-click="toggleSettingsMenu()" title="Account Settings" aria-haspopup="true" aria-expanded="false" style="font-size: 1.1em; line-height: 1; padding: 6px 10px;">⚙️</button>
 <div id="settings-menu-dropdown" style="display: none; position: absolute; right: 0; top: 100%; z-index: 100; margin-top: 4px; min-width: 190px; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 4px 10px rgba(0,0,0,0.15); overflow: hidden;">
-<button type="button" id="twofa-toggle-btn" class="settings-menu-item" onclick="handleToggleTwoFactor(); closeSettingsMenu();"></button>
-<button type="button" id="change-username-btn" class="settings-menu-item" onclick="toggleChangeUsernameForm(); closeSettingsMenu();">Change Username</button>
-<button type="button" id="change-password-btn" class="settings-menu-item" onclick="toggleChangePasswordForm(); closeSettingsMenu();">Change Password</button>
-<button type="button" id="ask-clippy-btn" class="settings-menu-item" onclick="if (window.FCSTips) FCSTips.ask(); closeSettingsMenu();">Ask Clippy</button>
-<button type="button" id="switch-helper-btn" class="settings-menu-item" onclick="if (window.FCSTips) FCSTips.switchHelper(); closeSettingsMenu();" hidden>Switch to Sallie 🦎</button>
-<button type="button" id="tips-toggle-btn" class="settings-menu-item" onclick="if (window.FCSTips) FCSTips.toggleFromMenu(); closeSettingsMenu();">Turn Off Tips</button>
+<button type="button" id="twofa-toggle-btn" class="settings-menu-item" data-click="handleToggleTwoFactor(); closeSettingsMenu();"></button>
+<button type="button" id="change-username-btn" class="settings-menu-item" data-click="toggleChangeUsernameForm(); closeSettingsMenu();">Change Username</button>
+<button type="button" id="change-password-btn" class="settings-menu-item" data-click="toggleChangePasswordForm(); closeSettingsMenu();">Change Password</button>
+<button type="button" id="ask-clippy-btn" class="settings-menu-item" data-click="FCSTips.ask(); closeSettingsMenu()">Ask Clippy</button>
+<button type="button" id="switch-helper-btn" class="settings-menu-item" data-click="FCSTips.switchHelper(); closeSettingsMenu()" hidden>Switch to Sallie 🦎</button>
+<button type="button" id="tips-toggle-btn" class="settings-menu-item" data-click="FCSTips.toggleFromMenu(); closeSettingsMenu()">Turn Off Tips</button>
 </div>
 </div>
 <button class="logout-btn" id="logout-btn">Log Out</button>
@@ -217,8 +219,8 @@
     <input id="change-username-password" type="password" autocomplete="current-password" required/>
   </div>
   <div class="form-group">
-    <button type="button" id="change-username-submit-btn" onclick="handleChangeUsername()">Update Username</button>
-    <button type="button" onclick="toggleChangeUsernameForm(false)">Cancel</button>
+    <button type="button" id="change-username-submit-btn" data-click="handleChangeUsername()">Update Username</button>
+    <button type="button" data-click="toggleChangeUsernameForm(false)">Cancel</button>
   </div>
 </div>
 <!-- Self-service password change, for a first login on temporary/shared
@@ -238,8 +240,8 @@
     <input id="change-password-confirm" type="password" autocomplete="new-password" required/>
   </div>
   <div class="form-group">
-    <button type="button" id="change-password-submit-btn" onclick="handleChangePassword()">Update Password</button>
-    <button type="button" onclick="toggleChangePasswordForm(false)">Cancel</button>
+    <button type="button" id="change-password-submit-btn" data-click="handleChangePassword()">Update Password</button>
+    <button type="button" data-click="toggleChangePasswordForm(false)">Cancel</button>
   </div>
 </div>
 <div class="tab-container">
@@ -307,7 +309,7 @@
 
   <!-- Narrative Activity Log -->
   <div id="narrative-log-container" style="margin-bottom: 20px;">
-    <h4 style="margin-bottom: 10px; color: #2a4d69; cursor: pointer;" onclick="openFullNarrativeLog()">
+    <h4 style="margin-bottom: 10px; color: #2a4d69; cursor: pointer;" data-click="openFullNarrativeLog()">
       📝 Recent Narrative Activity (Click to see all)
     </h4>
     <div id="narrative-log" style="max-height: 150px; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; background: #f9f9f9; padding: 10px;">
@@ -328,7 +330,7 @@
     <select id="narrative-cave-select" style="flex: 1; min-width: 220px;">
       <option value="">-- Select a cave --</option>
     </select>
-    <button type="button" id="narrative-goto-map" class="btn-view-map" hidden onclick="goToNarrativeCaveOnMap()" title="Show this cave on the Interactive Map">Go to on Map</button>
+    <button type="button" id="narrative-goto-map" class="btn-view-map" hidden data-click="goToNarrativeCaveOnMap()" title="Show this cave on the Interactive Map">Go to on Map</button>
   </div>
 
   <div id="narrative-editor-section" style="display: none; margin-top: 20px;">
@@ -352,8 +354,8 @@
       <select id="cave-maps-type" title="Show only one kind of file" style="padding: 8px; flex: 0 1 200px; min-width: 0;">
         <option value="">All file types</option>
       </select>
-      <button onclick="searchCaveMaps()">Search</button>
-      <button onclick="clearCaveMapsSearch()">Clear</button>
+      <button data-click="searchCaveMaps()">Search</button>
+      <button data-click="clearCaveMapsSearch()">Clear</button>
     </div>
     
     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
@@ -676,19 +678,19 @@
 <div style="margin-bottom: 15px;">
 <div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
 <input id="database-search" placeholder="Search by cave name or ID..." style="flex: 1; padding: 8px; min-width: 140px;" type="text"/>
-<button class="btn-success" onclick="searchDatabase()">Search</button>
-<button class="btn-warning" onclick="clearDatabaseSearch()">Clear</button>
+<button class="btn-success" data-click="searchDatabase()">Search</button>
+<button class="btn-warning" data-click="clearDatabaseSearch()">Clear</button>
 </div>
 <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-<select id="database-filter-county" onchange="filterDatabase()" style="padding: 8px;">
+<select id="database-filter-county" data-change="filterDatabase()" style="padding: 8px;">
 <option value="all">All Counties</option>
 </select>
-<select id="database-filter-type" onchange="filterDatabase()" style="padding: 8px;">
+<select id="database-filter-type" data-change="filterDatabase()" style="padding: 8px;">
 <option value="all">All Cave Types</option>
 <option value="land">Land Caves</option>
 <option value="underwater">Underwater Caves</option>
 </select>
-<select id="database-filter-status" onchange="filterDatabase()" style="padding: 8px;">
+<select id="database-filter-status" data-change="filterDatabase()" style="padding: 8px;">
 <option value="all">All Entry Status</option>
 <option value="C">C - Commercial</option>
 <option value="D">D - Destroyed or closed</option>
@@ -701,7 +703,7 @@
 <option value="R">R - Permission required</option>
 <option value="W">W - Waiver required</option>
 </select>
-<select id="database-filter-entrance-type" onchange="filterDatabase()" style="padding: 8px;">
+<select id="database-filter-entrance-type" data-change="filterDatabase()" style="padding: 8px;">
 <option value="all">All Entrance Types</option>
 <option value="E">E - Large Horizontal (20'+)</option>
 <option value="K">K - Crawl</option>
@@ -720,13 +722,13 @@
 <button class="btn-view-map view-all-caves-on-map">View All Caves on Map</button>
 <!-- Export Buttons Section -->
 <div style="margin: 10px 0;">
-<button class="btn-success" onclick="exportToCSV()" style="margin-right:5px;">Export CSV</button>
-<button class="btn-success" onclick="exportToExcel()" style="margin-right:5px;">Export Excel</button>
-<button class="btn-success" onclick="exportToGPX()" style="margin-right:5px;">Export GPX</button>
-<button class="btn-success" onclick="exportToKML()" title="Opens in Google Earth">Export KML</button>
+<button class="btn-success" data-click="exportToCSV()" style="margin-right:5px;">Export CSV</button>
+<button class="btn-success" data-click="exportToExcel()" style="margin-right:5px;">Export Excel</button>
+<button class="btn-success" data-click="exportToGPX()" style="margin-right:5px;">Export GPX</button>
+<button class="btn-success" data-click="exportToKML()" title="Opens in Google Earth">Export KML</button>
 <p class="export-notice" style="margin: 6px 0 0; font-size: 0.85em; color: #555;">To protect cave locations, every export is marked with your name and an export ID, and every download is logged.</p>
 <div id="download-database-button-container">
-<button class="btn-warning" onclick="downloadUpdatedCaveData()" style="margin-left:10px;">Download Updated Database</button>
+<button class="btn-warning" data-click="downloadUpdatedCaveData()" style="margin-left:10px;">Download Updated Database</button>
 </div>
 </div>
 <!-- Outside the scrollable wrapper below on purpose - pagination controls
@@ -749,14 +751,14 @@
 <h3>Florida Cave and Karst Survey Statistics</h3>
 <p>Overview of the cave database statistics and analytics.</p>
 <div id="stats-customize-bar" style="margin-bottom: 10px;">
-<button type="button" class="btn-success" onclick="toggleStatsCustomizeMode()" id="stats-customize-toggle-btn">Customize Layout</button>
+<button type="button" class="btn-success" data-click="toggleStatsCustomizeMode()" id="stats-customize-toggle-btn">Customize Layout</button>
 </div>
 <div id="stats-customize-panel" style="display: none; margin-bottom: 15px; padding: 12px; border: 1px solid #ccc; background: #f9f9f9; border-radius: 4px;">
 <p style="margin-bottom: 10px;">Show/hide cards and reorder them with the arrows. Changes apply immediately - click Save Layout to keep them for next time (saved to your account, so they follow you to any device), or Reset to Default to undo everything.</p>
 <div id="stats-customize-list"></div>
 <div style="margin-top: 10px;">
-<button type="button" class="btn-success" onclick="saveStatsLayout()">Save Layout</button>
-<button type="button" class="btn-warning" onclick="resetStatsLayout()">Reset to Default</button>
+<button type="button" class="btn-success" data-click="saveStatsLayout()">Save Layout</button>
+<button type="button" class="btn-warning" data-click="resetStatsLayout()">Reset to Default</button>
 <span id="stats-layout-save-status" style="margin-left: 10px;"></span>
 </div>
 </div>
@@ -862,8 +864,8 @@
 <!-- Add search bar here -->
 <div style="margin-bottom: 10px;">
 <input id="edit-cave-search" placeholder="Search cave name or ID..." style="width: 60%; padding: 8px;" type="text"/>
-<button class="btn-success" onclick="searchEditCave()">Search</button>
-<button class="btn-warning" onclick="clearEditCaveSearch()">Clear</button>
+<button class="btn-success" data-click="searchEditCave()">Search</button>
+<button class="btn-warning" data-click="clearEditCaveSearch()">Clear</button>
 <button class="btn-success" id="new-cave-btn" style="margin-left: 10px;">New Cave</button>
 </div>
 <label for="edit-cave-select">Choose a cave:</label>
@@ -919,7 +921,7 @@
 <label>Coordinates (Decimal Degrees):</label>
 <div class="coordinates-selector bg-white rounded-lg shadow-md p-4">
 <div style="margin-bottom: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-<button type="button" class="btn-success" id="pick-location-btn" onclick="pickCaveLocationFromMap()">&#128205; Select location on Interactive Map</button>
+<button type="button" class="btn-success" id="pick-location-btn" data-click="pickCaveLocationFromMap()">&#128205; Select location on Interactive Map</button>
 <small style="color: #555;">Opens the map zoomed to the county chosen above. Click the cave's spot and you'll come straight back here with the coordinates filled in.</small>
 </div>
 <div class="checkbox-group">
@@ -1229,7 +1231,7 @@
 <div class="form-group">
 <button class="btn-success" type="submit">Save Changes</button>
 <button class="btn-danger" id="cancel-edit" type="button">Cancel</button>
-<button class="btn-warning" onclick="downloadUpdatedCaveData()" type="button">Download Updated Database</button>
+<button class="btn-warning" data-click="downloadUpdatedCaveData()" type="button">Download Updated Database</button>
 </div>
 </div>
 <!-- Full Narrative Log Modal -->
@@ -1241,7 +1243,7 @@
         <label style="display: flex; align-items: center; gap: 5px;">
           <input type="checkbox" id="sort-oldest-first"> Sort Oldest First
         </label>
-        <button onclick="closeFullNarrativeLog()" style="background: #dc3545; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">✕ Close</button>
+        <button data-click="closeFullNarrativeLog()" style="background: #dc3545; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">✕ Close</button>
       </div>
     </div>
     <div id="full-narrative-log-content" style="flex: 1; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; padding: 10px; background: #f9f9f9;">
@@ -1304,7 +1306,7 @@
 <!-- "What's new" card after login + the Site Updates tab -->
 <script src="js/site-updates.js?v=10"></script>
 <!-- Tip pop-ups that explain each part of the site (can be turned off) -->
-<script src="js/tips.js?v=43"></script>
+<script src="js/tips.js?v=44"></script>
 <!-- Membership dues: status line, Dues column, dues settings -->
 <script src="js/membership.js?v=13"></script>
 <script src="js/nss-verify.js?v=1"></script>

@@ -1072,15 +1072,15 @@
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
             <strong style="font-size: 12px;">${escapeStatsHtml(map.name)}</strong>
             <div>
-              <button type="button" onclick="zoomToCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" title="Zoom the map to this cave map" style="padding: 2px 6px; font-size: 10px; margin-right: 3px;">⌖ Go to</button>
-              <button onclick="downloadCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" style="padding: 2px 6px; font-size: 10px; margin-right: 3px;" class="btn-success">↓</button>
-              <button onclick="removeCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" style="padding: 2px 6px; font-size: 10px;" class="btn-danger">×</button>
+              <button type="button" data-click="zoomToCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" title="Zoom the map to this cave map" style="padding: 2px 6px; font-size: 10px; margin-right: 3px;">⌖ Go to</button>
+              <button data-click="downloadCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" style="padding: 2px 6px; font-size: 10px; margin-right: 3px;" class="btn-success">↓</button>
+              <button data-click="removeCaveMapById(${escapeStatsHtml(JSON.stringify(String(mapId)))})" style="padding: 2px 6px; font-size: 10px;" class="btn-danger">×</button>
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
             <label style="font-size: 10px; margin: 0;">Transparency:</label>
             <input type="range" min="0" max="100" value="${opacity}" 
-                  onchange="updateCaveMapOpacity(${escapeStatsHtml(JSON.stringify(String(mapId)))}, this.value)"
+                  data-change="updateCaveMapOpacity(${escapeStatsHtml(JSON.stringify(String(mapId)))}, this.value)"
                   style="flex: 1; height: 4px;">
             <span style="font-size: 10px; min-width: 30px;">${opacity}%</span>
           </div>

@@ -47,7 +47,7 @@ function displayRecentNarratives(narratives) {
     const actionText = narrative.isDeleted ? 'deleted' : (narrative.isEdited ? 'edited' : 'created');
     const actionIcon = narrative.isDeleted ? '🗑️' : (narrative.isEdited ? '✏️' : '✨');
     const borderColor = narrative.isDeleted ? '#dc3545' : (narrative.isEdited ? '#ff9800' : '#4caf50');
-    const clickHandler = narrative.isDeleted ? '' : `onclick="goToNarrative(${escapeStatsHtml(JSON.stringify(String(narrative.caveId)))})"`;
+    const clickHandler = narrative.isDeleted ? '' : `data-click="goToNarrative(${escapeStatsHtml(JSON.stringify(String(narrative.caveId)))})"`;
     const cursorStyle = narrative.isDeleted ? 'default' : 'pointer';
     
     html += `
@@ -125,7 +125,7 @@ function displayFullNarrativeLog() {
     const actionText = narrative.isDeleted ? 'deleted' : (narrative.isEdited ? 'edited' : 'created');
     const actionIcon = narrative.isDeleted ? '🗑️' : (narrative.isEdited ? '✏️' : '✨');
     const borderColor = narrative.isDeleted ? '#dc3545' : (narrative.isEdited ? '#ff9800' : '#4caf50');
-    const clickHandler = narrative.isDeleted ? '' : `onclick="goToNarrativeAndClose(${escapeStatsHtml(JSON.stringify(String(narrative.caveId)))})"`;
+    const clickHandler = narrative.isDeleted ? '' : `data-click="goToNarrativeAndClose(${escapeStatsHtml(JSON.stringify(String(narrative.caveId)))})"`;
     const cursorStyle = narrative.isDeleted ? 'default' : 'pointer';
     
     html += `
@@ -845,7 +845,7 @@ function displayUsers(users) {
 
     row.innerHTML = `
       <td style="white-space: nowrap;">${user.memberNumber ? '<strong>#' + escapeStatsHtml(String(user.memberNumber)) + '</strong>' : '<span style="color: #999;" title="Given once the account has a name or NSS number">-</span>'}
-        <button type="button" onclick="changeMemberNumber(${jsUsername}, ${user.memberNumber ? Number(user.memberNumber) : 'null'})" style="display: block; margin-top: 4px; font-size: 0.8em;" title="Rarely needed: accounts with the same NSS number always share a number">Change</button></td>
+        <button type="button" data-click="changeMemberNumber(${jsUsername}, ${user.memberNumber ? Number(user.memberNumber) : 'null'})" style="display: block; margin-top: 4px; font-size: 0.8em;" title="Rarely needed: accounts with the same NSS number always share a number">Change</button></td>
       <td>${safeUsername}</td>
       <td>${window.Membership ? Membership.nameCellHtml(user) : escapeStatsHtml(user.fullName || '')}</td>
       <td>${safeEmail}</td>
@@ -860,19 +860,19 @@ function displayUsers(users) {
       <td style="font-size: 0.9em;">${ips}</td>
       <td>
         ${user.role === 'webmaster' ? '<em>Protected - no actions available</em>' : `
-        <select onchange="changeUserRole(${jsUsername}, this.value)">
+        <select data-change="changeUserRole(${jsUsername}, this.value)">
           <option value="member" ${user.role === 'member' ? 'selected' : ''}>Member</option>
           <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
           <option value="webmaster" ${user.role === 'webmaster' ? 'selected' : ''}>Webmaster</option>
         </select>
-        <button onclick="toggleUserStatus(${jsUsername}, ${user.isActive})"
+        <button data-click="toggleUserStatus(${jsUsername}, ${user.isActive})"
                 class="btn-${user.isActive ? 'warning' : 'success'}" style="margin-left: 5px;">
           ${user.isActive ? 'Disable' : 'Enable'}
         </button>
-        <button onclick="deleteUser(${jsUsername})" class="btn-danger" style="margin-left: 5px;">Delete</button>
-        ${user.restricted ? `<button onclick="liftRestriction(${jsUsername})" class="btn-success" style="margin-top: 5px; display: block;">Lift restriction</button>` : ''}
+        <button data-click="deleteUser(${jsUsername})" class="btn-danger" style="margin-left: 5px;">Delete</button>
+        ${user.restricted ? `<button data-click="liftRestriction(${jsUsername})" class="btn-success" style="margin-top: 5px; display: block;">Lift restriction</button>` : ''}
         `}
-        ${user.email ? `<button onclick="sendPasswordResetLink(${jsUsername}, ${escapeStatsHtml(JSON.stringify(user.email))})" style="margin-top: 5px; display: block;" title="Emails them a one-time link to set a new password">Send reset link</button>` : ''}
+        ${user.email ? `<button data-click="sendPasswordResetLink(${jsUsername}, ${escapeStatsHtml(JSON.stringify(user.email))})" style="margin-top: 5px; display: block;" title="Emails them a one-time link to set a new password">Send reset link</button>` : ''}
       </td>
     `;
     
@@ -974,8 +974,8 @@ function displayPendingApprovals(pending) {
         <td>${escapeStatsHtml(signedUp)}</td>
         <td style="font-size: 0.9em;">${escapeStatsHtml(ip)}</td>
         <td style="white-space: nowrap;">
-          <button type="button" class="btn-success" onclick="approveSignup(${jsUsername})">Approve</button>
-          <button type="button" class="btn-danger" style="margin-left: 5px;" onclick="rejectSignup(${jsUsername})">Reject</button>
+          <button type="button" class="btn-success" data-click="approveSignup(${jsUsername})">Approve</button>
+          <button type="button" class="btn-danger" style="margin-left: 5px;" data-click="rejectSignup(${jsUsername})">Reject</button>
         </td>
       `;
       body.appendChild(row);

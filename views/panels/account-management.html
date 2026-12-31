@@ -38,7 +38,7 @@
         <label>Password<br>
           <input type="text" id="new-user-password" style="padding: 6px; width: 160px;">
         </label>
-        <button type="button" class="btn-success" onclick="createUserAccount()">Create Account</button>
+        <button type="button" class="btn-success" data-click="createUserAccount()">Create Account</button>
       </div>
       <p id="create-user-status" style="margin-top: 8px;"></p>
     </div>
@@ -72,9 +72,9 @@
     <div class="control-section">
       <h4>Members</h4>
       <div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
-        <input id="user-account-search" placeholder="Search by username, email, name, NSS # or member #..." style="flex: 1; padding: 8px; min-width: 140px;" type="text" autocomplete="off" onkeypress="if (event.key === 'Enter') searchUserAccounts();">
-        <button type="button" class="btn-success" onclick="searchUserAccounts()">Search</button>
-        <button type="button" class="btn-warning" onclick="clearUserAccountSearch()">Clear</button>
+        <input id="user-account-search" placeholder="Search by username, email, name, NSS # or member #..." style="flex: 1; padding: 8px; min-width: 140px;" type="text" autocomplete="off" data-enter="searchUserAccounts()">
+        <button type="button" class="btn-success" data-click="searchUserAccounts()">Search</button>
+        <button type="button" class="btn-warning" data-click="clearUserAccountSearch()">Clear</button>
       </div>
       <div class="user-list-container">
         <table class="user-table">
@@ -103,7 +103,7 @@
     <div class="control-section">
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
         <h4 style="margin: 0;">Security Logs</h4>
-        <button type="button" onclick="exportSecurityLogs()" title="Every entry (not just the 50 shown) as a spreadsheet">Export (CSV)</button>
+        <button type="button" data-click="exportSecurityLogs()" title="Every entry (not just the 50 shown) as a spreadsheet">Export (CSV)</button>
         <span id="security-logs-export-status" style="color: #555; font-size: 0.9em;"></span>
       </div>
       <div id="security-logs" style="max-height: 300px; overflow-y: auto; border: 1px solid #ddd; padding: 10px;">
