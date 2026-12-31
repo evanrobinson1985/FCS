@@ -11,6 +11,14 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+
+// The main page's code: portal.html and the script files it loads from
+// httpdocs/js/portal/ (moved out of the page for the security policy)
+function portalSource() {
+  const dir = path.join(__dirname, "..", "httpdocs", "js", "portal");
+  return [fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8"),
+    ...fs.readdirSync(dir).sort().map((f) => fs.readFileSync(path.join(dir, f), "utf8"))].join("\n");
+}
 // A minimal GeoTIFF: a TIFF whose first directory has a ModelTiepoint tag
 const GEO_TIFF = Buffer.from("49492a00080000000100828" + "40c000600000000000000000000000000", "hex");
 const bcrypt = require("bcryptjs");
@@ -222,7 +230,7 @@ describe("login", () => {
     assert.equal(real[5].body.lockout, "password");
     const fake = await run("no-such-warn-target", "198.51.100.141");
     assert.deepEqual(fake, real, "a made-up username gets exactly the same replies");
-    const page = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    const page = portalSource();
     assert.match(page, /response\.status === 429 && result && result\.lockout === 'password'\) \{\s*window\.location\.href = '\/security-lockout\?mode=password'/);
     assert.ok(!/failedLogins/.test(page), "the page no longer counts on its own");
   });
@@ -240,7 +248,7 @@ describe("login", () => {
   });
 
   test("the wrong-password screen goes back to the login page by itself", () => {
-    const html = fs.readFileSync(path.join(__dirname, "..", "views", "security-lockout.html"), "utf8");
+    const html = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "js", "security-lockout.js"), "utf8");
     assert.match(html, /mode === "password"\) startCountdown\(AUTO_RETURN_SECONDS\)/);
     assert.match(html, /const RETURN_TO = "\/portal"/);
   });
@@ -4752,7 +4760,7 @@ describe("Donate button switch", () => {
     assert.match(portal, /<a class="donate-btn" id="donate-link" style="display: none;"/);
     const maint = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "maintenance.html"), "utf8");
     assert.match(maint, /id="donate-section"[^>]*display: none;/);
-    assert.match(maint, /!status\.donateHidden/);
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "httpdocs", "js", "maintenance.js"), "utf8"), /!status\.donateHidden/);
   });
 });
 
@@ -5043,21 +5051,23 @@ describe("the access-denied lockout screen", () => {
   test("serves the wrong-password and attack versions with the visitor's address", async () => {
     const pw = await request(app).get("/security-lockout").set("X-Forwarded-For", "198.51.100.90");
     assert.equal(pw.status, 200);
-    assert.match(pw.text, /(?:const|let) mode = "password" === "attack"/);
-    assert.match(pw.text, /const VISITOR_IP = "198\.51\.100\.90"/);
+    assert.match(pw.text, /<body data-mode="password"/);
+    assert.match(pw.text, /data-ip="198\.51\.100\.90"/);
     assert.equal(pw.headers["cache-control"], "no-store");
     const attack = await request(app).get("/security-lockout?mode=attack").set("X-Forwarded-For", "198.51.100.90");
-    assert.match(attack.text, /(?:const|let) mode = "attack" === "attack"/);
+    assert.match(attack.text, /<body data-mode="attack"/);
     const odd = await request(app).get("/security-lockout?mode=<script>");
-    assert.match(odd.text, /(?:const|let) mode = "password"/, "only the two known modes");
+    assert.match(odd.text, /<body data-mode="password"/, "only the two known modes");
     // opened for fun from the portal's Magic Word link: the visitor's own real address
     const play = await request(app).get("/security-lockout?play=1").set("X-Forwarded-For", "198.51.100.91");
-    assert.match(play.text, /const VISITOR_IP = "198\.51\.100\.91"/);
+    assert.match(play.text, /data-ip="198\.51\.100\.91"/);
   });
 
   test("the magic-word voice line is served to visitors who aren't logged in", async () => {
     const page = await request(app).get("/security-lockout");
-    const url = /const ALARM_SOUND_URL = "([^"]+)"/.exec(page.text)[1];
+    assert.match(page.text, /\/js\/security-lockout\.js/);
+    const code = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "js", "security-lockout.js"), "utf8");
+    const url = /const ALARM_SOUND_URL = "([^"]+)"/.exec(code)[1];
     const res = await request(app).get(url).buffer(true).parse((r, cb) => { const c = []; r.on("data", (d) => c.push(d)); r.on("end", () => cb(null, Buffer.concat(c))); });
     assert.equal(res.status, 200);
     assert.match(res.headers["content-type"], /audio\/(wav|wave|x-wav)/);
@@ -5068,7 +5078,7 @@ describe("the access-denied lockout screen", () => {
     const res = await request(app).get("/portal?id=1%27%20UNION%20SELECT%20passwordHash%20FROM%20users--")
       .set("Accept", "text/html,application/xhtml+xml").set("X-Forwarded-For", "203.0.113.200");
     assert.equal(res.status, 403);
-    assert.match(res.text, /(?:const|let) mode = "attack"/);
+    assert.match(res.text, /<body data-mode="attack"/);
     assert.match(res.text, /203\.0\.113\.200/);
     await new Promise((r) => setTimeout(r, 20));
     const wm = await login("webmaster1", WEBMASTER_PASSWORD);
@@ -6324,8 +6334,8 @@ describe("security review, fourth pass", () => {
   test("probing for files and attacking the page's own requests bring up the lockout screen", async () => {
     const probe = await request(app).get("/wp-login.php").set("Accept", "text/html").set("X-Forwarded-For", "198.51.100.140");
     assert.equal(probe.status, 403);
-    assert.match(probe.text, /magic-word\.wav/);
-    assert.match(probe.text, /"attack" === "attack"/);
+    assert.match(probe.text, /<body data-mode="attack"/);
+    assert.match(probe.text, /data-mode="attack"/);
     const env = await request(app).get("/.env").set("Accept", "text/html").set("X-Forwarded-For", "198.51.100.141");
     assert.equal(env.status, 403);
     const api = await request(app).get("/api/site-status?x=<script>alert(1)</script>").set("X-Forwarded-For", "198.51.100.142");
@@ -6334,7 +6344,7 @@ describe("security review, fourth pass", () => {
     // ...but never for an ordinary visit
     const plain = await request(app).get("/api/site-status").set("X-Forwarded-For", "198.51.100.143");
     assert.equal(plain.status, 200);
-    const src = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    const src = portalSource();
     assert.ok(src.includes('body.lockout === "attack"') && src.includes("endedForWrongPasswords"));
   });
 });
@@ -6385,7 +6395,7 @@ describe("web server firewall", () => {
   // empty header, which blocked sign-up. The page sent an empty X-CSRF-Token
   // that the server never read.
   test("the page sends no empty X-CSRF-Token header", () => {
-    const page = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    const page = portalSource();
     assert.ok(!/X-CSRF-Token|getCSRFToken/.test(page));
   });
 });
@@ -6436,7 +6446,7 @@ describe("bot and scraping prevention", () => {
     assert.equal((await request(app).get("/api/site-status").set(from)).status, 200);
     const trap = await request(app).get(guard.TRAP_PATH).set(from).set("Accept", "text/html");
     assert.equal(trap.status, 403);
-    assert.match(trap.text, /magic-word\.wav/);
+    assert.match(trap.text, /<body data-mode=/);
     const after = await request(app).get("/api/site-status").set(from);
     assert.equal(after.status, 403);
     assert.equal(after.body.lockout, "attack");
@@ -7071,3 +7081,37 @@ describe("cave websites and commercial caves", () => {
   });
 });
 
+
+describe("scripts written inside pages are refused", () => {
+  test("the site's policy has no 'unsafe-inline' for scripts, and its pages have no inline <script>", async () => {
+    const res = await request(app).get("/portal");
+    const csp = res.headers["content-security-policy"];
+    const scriptSrc = csp.split(";").find((d) => d.trim().startsWith("script-src "));
+    assert.ok(scriptSrc && !scriptSrc.includes("unsafe-inline"), scriptSrc);
+    for (const f of ["httpdocs/portal.html", "httpdocs/maintenance.html", "httpdocs/cave-jump.html", "views/security-lockout.html"]) {
+      const html = fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+      const bare = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<script[^>]*\ssrc=[^>]*>\s*<\/script>/gi, "");
+      assert.ok(!/<script(\s[^>]*)?>\s*[^<\s]/i.test(bare), `${f} has a script written inside it`);
+    }
+  });
+
+  test("the lockout screen gets its mode and address on <body>, not in a script", async () => {
+    const page = await request(app).get("/security-lockout?mode=attack").set("X-Forwarded-For", "198.51.100.77");
+    assert.match(page.text, /<body data-mode="attack" data-ip="[0-9a-f:.]+">/);
+    assert.match(page.text, /<script src="\/js\/security-lockout\.js/);
+  });
+
+  test("the Map Georeferencer's own scripts are allowed by fingerprint, and only those", async () => {
+    const res = await request(app).get("/map-georeferencer");
+    const scriptSrc = res.headers["content-security-policy"].split(";").find((d) => d.trim().startsWith("script-src "));
+    const crypto = require("crypto");
+    const page = fs.readFileSync(path.join(__dirname, "..", "views", "map-georeferencer.html"), "utf8");
+    const want = [...(res.text + page).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash("sha256").update(m[1]).digest("base64")}'`);
+    assert.ok(want.length >= 4);
+    for (const h of want) assert.ok(scriptSrc.includes(h), "every one of its scripts is named");
+    assert.ok(!scriptSrc.includes("unsafe-inline"));
+    // other pages don't get those fingerprints
+    const portal = await request(app).get("/portal");
+    assert.ok(!portal.headers["content-security-policy"].includes("sha256-"));
+  });
+});

@@ -698,7 +698,12 @@ app.use(
         // 'wasm-unsafe-eval' lets the page (and its workers) compile
         // WebAssembly - the Map Georeferencer's label reader (Tesseract) is
         // WebAssembly. It doesn't allow eval() or new Function().
-        scriptSrc: ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"],
+        // No 'unsafe-inline': a <script> written inside a page doesn't run,
+        // so text that slipped into a page can't be run as code. The pages'
+        // own code is in files (httpdocs/js); the members-only Map
+        // Georeferencer's is allowed by its exact fingerprint instead
+        // (georefScriptPolicy below).
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         fontSrc: ["'self'", "data:"],
         // Only the services the site actually uses - not "any HTTPS site" - so
@@ -4977,9 +4982,38 @@ const GEOREF_LOADER = `<!DOCTYPE html>
   }
 })();
 </script></body></html>`;
+// The georeferencer's code stays inside its page, so it's only sent to
+// members, not put in a public file. The site's security policy refuses
+// scripts written inside pages, so the loader's own policy names these
+// scripts by their SHA-256 fingerprint: exactly these run, nothing else
+// written into the page. Worked out from the file as it is now (kept until
+// the file changes), so an update never leaves the tool blocked.
+const GEOREF_PAGE = path.join(__dirname, "views", "map-georeferencer.html");
+function inlineScriptHashes(html) {
+  const out = [];
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    out.push(`'sha256-${crypto.createHash("sha256").update(m[1], "utf8").digest("base64")}'`);
+  }
+  return out;
+}
+let georefHashCache = { mtimeMs: -1, hashes: [] };
+function georefScriptPolicy(policy) {
+  try {
+    const st = fs.statSync(GEOREF_PAGE);
+    if (st.mtimeMs !== georefHashCache.mtimeMs) {
+      georefHashCache = { mtimeMs: st.mtimeMs, hashes: inlineScriptHashes(fs.readFileSync(GEOREF_PAGE, "utf8")) };
+    }
+  } catch (e) {
+    console.error("Couldn't read the Map Georeferencer page:", e.message);
+  }
+  const hashes = [...inlineScriptHashes(GEOREF_LOADER), ...georefHashCache.hashes].join(" ");
+  return String(policy || "").replace(/script-src 'self'/, `script-src 'self' ${hashes}`);
+}
 app.get(["/map-georeferencer", "/map-georeferencer.html"], (req, res) => {
   // the old address: on to the new one, keeping ?map=
   if (req.path.endsWith(".html")) return res.redirect(301, "/map-georeferencer" + (req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : ""));
+  const policy = res.getHeader("Content-Security-Policy");
+  if (policy) res.setHeader("Content-Security-Policy", georefScriptPolicy(policy));
   res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }).send(GEOREF_LOADER);
 });
 app.get("/api/pages/georeferencer", authenticateToken, (req, res) => {
@@ -4987,7 +5021,7 @@ app.get("/api/pages/georeferencer", authenticateToken, (req, res) => {
     return res.status(403).json({ hidden: true, error: "The Map Georeferencer isn't available right now: the webmasters have turned it off for the moment. Please check back later." });
   }
   res.set("Cache-Control", "no-store");
-  res.sendFile(path.join(__dirname, "views", "map-georeferencer.html"));
+  res.sendFile(GEOREF_PAGE);
 });
 
 // Lets a standalone page (the Map Georeferencer) check that the session

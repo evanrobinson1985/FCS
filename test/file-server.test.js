@@ -495,7 +495,7 @@ describe("attacks on the file server show in the website's Security Alerts", () 
     assert.equal((await fetch(base + "/nothing-here", { headers: { accept: "text/html" }, redirect: "manual" })).status, 404, "a plain missing page isn't one either");
     const lock = await request(app).get("/security-lockout?mode=attack&from=files").set("Accept", "text/html").set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36");
     assert.equal(lock.status, 200);
-    assert.match(lock.text, /MAGIC WORD/);
+    assert.match(lock.text, /<body data-mode="attack"/);
 
     await app.locals.checkFileServerVirusFinds();
     const groups = (await request(app).get("/api/security-alerts").set(wm)).body.groups;
