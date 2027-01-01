@@ -5295,7 +5295,9 @@ function loadMapLayerCopy(key) {
 }
 function mapLayerCopyStale(copy) {
   if (!copy) return true;
-  return Date.now() - copy.fetchedAt > (copy.fromBackup ? MAP_LAYER_BACKUP_MAX_AGE_MS : MAP_LAYER_COPY_MAX_AGE_MS);
+  // a backup, or a copy of only part of Florida, is replaced after a day.
+  // (Copies saved before copies were marked fromBackup are known by partial.)
+  return Date.now() - copy.fetchedAt > (copy.fromBackup || copy.partial ? MAP_LAYER_BACKUP_MAX_AGE_MS : MAP_LAYER_COPY_MAX_AGE_MS);
 }
 function refreshMapLayerCopy(key, fetchImpl) {
   if (!mapLayerCopyRefresh[key]) {
@@ -5351,6 +5353,7 @@ app.get("/api/map-layer-copy/:key", authenticateToken, async (req, res) => {
 });
 // (tests: fill a copy from a fake service)
 app.locals.refreshMapLayerCopy = refreshMapLayerCopy;
+app.locals.mapLayerCopyStale = mapLayerCopyStale;
 
 // Website Management -> Fill In Geology From the Map: the rock unit each
 // cave sits on in the geology layer's copy, and the code it stands for

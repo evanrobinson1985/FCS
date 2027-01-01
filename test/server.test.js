@@ -2894,6 +2894,21 @@ describe("website management: site status, banner, and maintenance mode", () => 
       // the browser checks back each time, so a newer copy shows at once
       assert.match(res.headers["cache-control"], /no-cache/);
     });
+
+    test("an old partial copy, saved before copies were marked as backups, is replaced", async () => {
+      const file = path.join(process.env.DATA_DIR, "map-layer-copies", "springsheds.json");
+      const old = { key: "springsheds", fetchedAt: Date.now() - 3 * 24 * 60 * 60 * 1000, source: "a district's layer", partial: true,
+        style: {}, geojson: { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [-82, 29] }, properties: {} }] } };
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(old));
+      const statewide = async (url) => {
+        if (/dep\.state\.fl\.us/.test(url)) return { ok: false, status: 500, text: async () => "down" };
+        return fake(url);
+      };
+      const copy = await app.locals.refreshMapLayerCopy("springsheds", statewide);
+      assert.equal(copy.partial, false);
+      assert.equal(app.locals.mapLayerCopyStale(old), true);
+    });
   });
 
   describe("Florida sinkhole reports", () => {
