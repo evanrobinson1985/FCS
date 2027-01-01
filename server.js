@@ -35,6 +35,7 @@ const caveLand = require("./lib/cave-land");
 const caveCommercial = require("./lib/cave-commercial");
 const attackDetect = require("./lib/attack-detect");
 const scrapeGuard = require("./lib/scrape-guard");
+const decoys = require("./lib/decoys");
 const { createSnapshotStore } = require("./lib/snapshots");
 const { isOffensiveName, OFFENSIVE_NAME_MESSAGE, isOffensivePersonName, OFFENSIVE_PERSON_NAME_MESSAGE } = require("./lib/username-filter");
 // DNS check of email domains at sign-up (see lib/email-check.js). Off in
@@ -861,6 +862,7 @@ const SUSPICION_LABELS = {
   flood: "sent an unusually large number of requests",
   password: "entered the wrong current password while changing account settings",
   scrape: "behaved like an automated collector (followed a link only a program can see)",
+  decoy: "opened a decoy left for attackers, or used a fake secret from one",
 };
 
 function suspicionSummary(events) {
@@ -1245,7 +1247,8 @@ const PAGE_BLOCKING_CATEGORIES = new Set([...BLOCKING_CATEGORIES, "tool", "probe
 const blockedAddresses = new scrapeGuard.AddressBlocks();
 app.locals.blockedAddresses = blockedAddresses; // for the test suite
 const TRAP_BLOCK_MS = 12 * 60 * 60 * 1000;
-app.get("/robots.txt", (req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(scrapeGuard.ROBOTS_TXT));
+// (robots.txt's "keep out" list also names the decoys: see lib/decoys.js)
+app.get("/robots.txt", (req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(scrapeGuard.ROBOTS_TXT + decoys.ROBOTS_BAIT));
 app.use((req, res, next) => {
   res.setHeader("X-Robots-Tag", req.path === "/" ? scrapeGuard.ROBOTS_HEADER_FRONT_PAGE : scrapeGuard.ROBOTS_HEADER);
   const kind = scrapeGuard.automatedKind(req.headers["user-agent"], req.path);
@@ -1287,6 +1290,9 @@ app.use((req, res, next) => {
       }
     }
   }
+  // A fake secret from a decoy, sent back: whoever sends it took the bait
+  const canary = decoys.findCanary(`${req.originalUrl}\n${JSON.stringify(req.headers)}`, decoyCanaries());
+  if (canary) return caughtWithCanary(req, res, canary);
   if (req.suspectUsername && req.path.startsWith("/api/") && !req.path.startsWith("/api/sqlite-hillshades/tiles/")) {
     const minute = Math.floor(Date.now() / 60000);
     const r = apiRateByUser.get(req.suspectUsername);
@@ -1320,6 +1326,9 @@ app.use((req, res, next) => {
       const all = findings.slice();
       if (req.body && typeof req.body === "object" && req.method !== "GET") {
         attackDetect.scanBody(req.body).forEach((f) => all.push(f));
+        // (typed into a form, e.g. the fake admin password at the real login)
+        const inBody = decoys.findCanary(JSON.stringify(req.body), decoyCanaries());
+        if (inBody) caughtWithCanary(req, null, inBody);
       }
       if (all.length) recordSecurityEvent(req, all, blocked ? "Shown the lockout screen instead of the page" : undefined);
     } catch (err) {
@@ -1342,6 +1351,46 @@ app.all(scrapeGuard.TRAP_PATH, (req, res) => {
   else if (!known) blockedAddresses.block(clientAddress(req), TRAP_BLOCK_MS);
   if (webmasterSeenAt(req.ip)) return res.status(404).type("text/plain").send("Not found");
   sendLockoutPage(req, res, "attack", 403);
+});
+
+// Decoys (lib/decoys.js): a fake old admin panel and admin API, named only
+// in robots.txt's "keep out" list and a comment in the page's source, and
+// fake settings files (/.env and the like). They hand out fake secrets.
+// Opening one is logged and, from an address no member has used, refused
+// for 12 hours; a webmaster's own address just gets "Not found".
+let decoyCanaryCache = null;
+function decoyCanaries() {
+  if (!decoyCanaryCache) decoyCanaryCache = decoys.loadCanaries(DATA_DIR);
+  return decoyCanaryCache;
+}
+app.locals.decoyCanaries = decoyCanaries; // for the test suite
+function blockUnlessMember(req) {
+  if (req.suspectUsername) { noteSuspicious(req, 10, "decoy"); return false; }
+  if (membersSeenAt(req.ip).length > 0) return false;
+  blockedAddresses.block(clientAddress(req), TRAP_BLOCK_MS);
+  return true;
+}
+// Someone sent back a fake secret: always worth an email
+function caughtWithCanary(req, res, which) {
+  const blocked = webmasterSeenAt(req.ip) ? false : blockUnlessMember(req);
+  recordSecurityEvent(req, [{ category: "canary", field: "request", sample: `Used ${which}, which only the decoys hand out` }],
+    blocked ? "Address refused for 12 hours" : undefined, { urgent: true });
+  if (!res || res.headersSent) return;
+  noteLockoutIssued(req, "attack");
+  if (req.method === "GET" && /text\/html/.test(String(req.headers.accept || ""))) return sendLockoutPage(req, res, "attack", 403);
+  res.status(403).json({ error: "Access denied.", lockout: "attack" });
+}
+app.use((req, res, next) => {
+  const kind = decoys.isDecoyPath(req.path);
+  if (!kind) return next();
+  if (webmasterSeenAt(req.ip)) return res.status(404).type("text/plain").send("Not found");
+  const blocked = blockUnlessMember(req);
+  recordSecurityEvent(req, [{ category: "decoy", field: "address", sample: `Opened the decoy ${kind}` }], blocked ? "Given fake secrets; address refused for 12 hours" : "Given fake secrets");
+  const c = decoyCanaries();
+  res.set("Cache-Control", "no-store");
+  if (kind === "settings file") return res.type("text/plain").send(decoys.fakeSettingsFile(c));
+  if (kind === "admin API") return res.json(decoys.fakeAdminConfig(c));
+  res.type("html").send(decoys.fakeAdminPage());
 });
 
 // Visitors who aren't signed in only need the sign-in page and its files.
@@ -4929,11 +4978,31 @@ const DEFAULT_STATE_CODE = "FL";
 // Express entirely, which means the maintenance-mode check below would
 // never even run. Giving the file a name DirectoryIndex won't auto-match
 // forces every "/" request through this handler instead.
+// The page is sent without its comments: they explain how the site works,
+// which is for whoever reads the code here, not for whoever reads the page's
+// source. The only comment left is the decoys' bait (lib/decoys.js).
+const PORTAL_PAGE = path.join(__dirname, "httpdocs", "portal.html");
+let portalPageCache = { mtime: 0, html: "" };
+function sendPortalPage(res) {
+  let html;
+  try {
+    const mtime = fs.statSync(PORTAL_PAGE).mtimeMs;
+    if (mtime !== portalPageCache.mtime) {
+      const stripped = fs.readFileSync(PORTAL_PAGE, "utf8").replace(/<!--[\s\S]*?-->/g, "").replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n");
+      portalPageCache = { mtime, html: stripped.replace("</body>", `${decoys.PAGE_BAIT}\n</body>`) };
+    }
+    html = portalPageCache.html;
+  } catch (e) {
+    console.error("Couldn't read the page:", e.message);
+    return res.status(500).type("text/plain").send("The site couldn't load. Try again shortly.");
+  }
+  res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }).send(html);
+}
 app.get("/", (req, res) => {
   if (isMaintenanceActive()) {
     return res.sendFile(path.join(__dirname, "httpdocs", "maintenance.html"));
   }
-  res.sendFile(path.join(__dirname, "httpdocs", "portal.html"));
+  sendPortalPage(res);
 });
 
 // Always serves the real app, maintenance mode or not - the "staff door"
@@ -4941,9 +5010,7 @@ app.get("/", (req, res) => {
 // maintenance mode back off while "/" is showing the maintenance page to
 // everyone else. Not secret (login is still fully password/rate-limit
 // protected either way), just not the address regular visitors are given.
-app.get("/portal", (req, res) => {
-  res.sendFile(path.join(__dirname, "httpdocs", "portal.html"));
-});
+app.get(["/portal", "/portal.html"], (req, res) => sendPortalPage(res));
 
 // The Map Georeferencer: members only. The page itself (views/, outside the
 // public web folder, so neither this server nor the web server in front of

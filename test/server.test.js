@@ -6474,6 +6474,58 @@ describe("bot and scraping prevention", () => {
     assert.equal((await request(app).get("/api/site-status").set(from)).status, 200);
   });
 
+  test("decoys: named in robots.txt and the page's source, they hand out fake secrets and refuse the address", async () => {
+    const decoys = require("../lib/decoys");
+    const robots = (await request(app).get("/robots.txt")).text;
+    assert.ok(robots.includes(`Disallow: ${decoys.ADMIN_PANEL}/`) && robots.includes(`Disallow: ${decoys.ADMIN_API}/`));
+    const page = (await request(app).get("/").set("User-Agent", BROWSER)).text;
+    assert.ok(page.includes(decoys.PAGE_BAIT), "the bait comment is in the page");
+    assert.equal((page.match(/<!--/g) || []).length, 1, "and it's the only comment: the others explain how the site works");
+    assert.ok(page.includes(`<a href="${guard.TRAP_PATH}"`), "the trap link is still there");
+    assert.equal((await request(app).get("/portal.html").set("User-Agent", BROWSER)).text, page, "the file's own address sends the same");
+    const c = app.locals.decoyCanaries();
+    assert.match(c.apiKey, /^fcks_live_sk_[0-9a-f]{40}$/);
+
+    const from = { "X-Forwarded-For": "198.51.100.220", "User-Agent": BROWSER };
+    const cfg = await request(app).get(`${decoys.ADMIN_API}/config`).set(from);
+    assert.equal(cfg.status, 200);
+    assert.equal(cfg.body.auth.apiKey, c.apiKey, "the fake key is handed out");
+    const after = await request(app).get("/api/site-status").set(from);
+    assert.equal(after.status, 403, "then the address is refused");
+    app.locals.blockedAddresses.clear();
+
+    // a program asking for /.env gets a fake one (a browser gets the lockout screen)
+    const env = await request(app).get("/.env").set({ "X-Forwarded-For": "198.51.100.221", "User-Agent": BROWSER });
+    assert.equal(env.status, 200);
+    assert.ok(env.text.includes(`ADMIN_PASSWORD=${c.password}`));
+    assert.equal((await request(app).get("/.env").set({ "X-Forwarded-For": "198.51.100.222", "User-Agent": BROWSER, Accept: "text/html" })).status, 403);
+    app.locals.blockedAddresses.clear();
+  });
+
+  test("a fake secret sent back, from any address, is caught and emailed about", async () => {
+    const c = app.locals.decoyCanaries();
+    const from = { "X-Forwarded-For": "198.51.100.230", "User-Agent": BROWSER };
+    const used = await request(app).get("/api/cave-database").set({ ...from, "X-API-Key": c.apiKey });
+    assert.equal(used.status, 403);
+    assert.equal(used.body.lockout, "attack");
+    assert.equal((await request(app).get("/api/site-status").set(from)).status, 403, "the address is refused");
+    // typed into the real login
+    const other = { "X-Forwarded-For": "198.51.100.231", "User-Agent": BROWSER };
+    assert.equal((await request(app).post("/api/login").set(other).send({ username: "fcks-admin", password: c.password })).status, 401);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await request(app).get("/api/site-status").set(other)).status, 403);
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const groups = (await request(app).get("/api/security-alerts").set(wm)).body.groups;
+    for (const ip of ["198.51.100.230", "198.51.100.231"]) {
+      const g = groups.find((x) => x.ip === ip);
+      assert.ok(g && g.categories.canary, ip);
+    }
+    const ev = groups.find((x) => x.ip === "198.51.100.231").events.find((e) => e.categories.includes("canary"));
+    assert.equal(ev.urgent, true);
+    assert.ok(!JSON.stringify(groups).includes(c.password), "the log never repeats the secret");
+    app.locals.blockedAddresses.clear();
+  });
+
   test("a signed-in member who follows the trap isn't blocked by address, but is scored", async () => {
     await seedUser({ username: "trapmember", password: "TrapMemberPass123!", role: "member" });
     const from = { "X-Forwarded-For": "198.51.100.210" };
