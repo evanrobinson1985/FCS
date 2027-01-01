@@ -183,8 +183,8 @@
       // the aquifer's contour values, on the lines once zoomed in
       if (isLine) labelContours(key, map);
       const when = new Date(copy.fetchedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-      status(key, `The state's map server isn't answering, so this is the website's copy (${copy.source}, saved ${when}).` +
-        (copy.partial ? ' It covers only part of Florida.' : ''), '#92400e');
+      status(key, `FDEP's own map server is down right now, so this is the website's saved copy of the same map (${copy.source}, saved ${when}). It works the same way.` +
+        (copy.partial ? ' It covers only part of Florida.' : ''), '#64748b');
       const box = document.getElementById(`data-layer-${key}-legend`);
       if (box && st.items && st.items.length) {
         box.textContent = '';
@@ -261,7 +261,7 @@
       const label = (p) => {
         const v = contourValue(p);
         if (v != null) return `${v} ft above sea level`;
-        const nameKey = Object.keys(p).find((k) => /name/i.test(k));
+        const nameKey = Object.keys(p).find((k) => /name|^springshed$/i.test(k));
         if (nameKey) return p[nameKey];
         const it = st.field && (st.items || []).find((x) => x.value === String(p[st.field]));
         return it ? it.label : '';

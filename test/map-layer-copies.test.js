@@ -40,8 +40,12 @@ test("both FDEP servers down: the backup source is used", async () => {
   assert.equal(copy.partial, false);
 });
 
-test("a partial backup is used only when there's no full copy yet", async () => {
-  const down = ["ca.dep.state.fl.us", "ags.dep.state.fl.us"];
+test("springsheds: FDEP down, the statewide copy; a partial backup only when there's no copy yet", async () => {
+  const fdep = ["ca.dep.state.fl.us", "ags.dep.state.fl.us"];
+  const statewide = await mlc.fetchCopy("springsheds", { fetchImpl: fakeFetch(fdep), havePrevious: true });
+  assert.match(statewide.sourceUrl, /Springsheds_PERCH/);
+  assert.equal(statewide.partial, false);
+  const down = [...fdep, "services1.arcgis.com"];
   const first = await mlc.fetchCopy("springsheds", { fetchImpl: fakeFetch(down) });
   assert.equal(first.partial, true);
   await assert.rejects(mlc.fetchCopy("springsheds", { fetchImpl: fakeFetch(down), havePrevious: true }));
