@@ -154,10 +154,12 @@
       status(key, 'The state\'s map server isn\'t answering. Loading the website\'s copy…', '#92400e');
       let copy;
       try {
-        const res = await fetch(`/api/map-layer-copy/${key}`, { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('sessionToken') } });
+        const res = await fetch(`/api/map-layer-copy/${key}`, { cache: 'no-cache', headers: { Authorization: 'Bearer ' + sessionStorage.getItem('sessionToken') } });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `answered ${res.status}`);
         copy = data;
+        const failed = res.headers.get('X-Map-Copy-Update-Failed');
+        if (failed) copy.updateFailed = failed;
       } catch (e) {
         if (want === wanted[key]) status(key, `${def.source}'s map server isn't answering, and the website's copy couldn't be loaded. Try again later.`, '#b3261e');
         return;
@@ -184,7 +186,8 @@
       if (isLine) labelContours(key, map);
       const when = new Date(copy.fetchedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
       status(key, `FDEP's own map server is down right now, so this is the website's saved copy of the same map (${copy.source}, saved ${when}). It works the same way.` +
-        (copy.partial ? ' It covers only part of Florida.' : ''), '#64748b');
+        (copy.partial ? ' It covers only part of Florida.' : '') +
+        (copy.updateFailed ? ` (Getting a newer copy failed: ${copy.updateFailed})` : ''), '#64748b');
       const box = document.getElementById(`data-layer-${key}-legend`);
       if (box && st.items && st.items.length) {
         box.textContent = '';

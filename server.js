@@ -5331,7 +5331,11 @@ app.get("/api/map-layer-copy/:key", authenticateToken, async (req, res) => {
     // a stale partial copy (only part of Florida) waits for the new one,
     // rather than being handed out once more while it downloads
     if (copy && copy.partial) {
-      try { copy = await refreshMapLayerCopy(key); } catch (e) { console.error(`Map layer copy (${key}) refresh failed:`, e.message); }
+      try { copy = await refreshMapLayerCopy(key); } catch (e) {
+        console.error(`Map layer copy (${key}) refresh failed:`, e.message);
+        // shown under the layer, so a failed update can be seen
+        res.set("X-Map-Copy-Update-Failed", String(e.message).replace(/[^\x20-\x7e]/g, "").slice(0, 300));
+      }
     } else if (copy) refreshMapLayerCopy(key).catch((e) => console.error(`Map layer copy (${key}) refresh failed:`, e.message));
     else {
       try { copy = await refreshMapLayerCopy(key); } catch (e) {
