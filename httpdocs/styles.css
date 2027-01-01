@@ -1564,3 +1564,18 @@ html[data-theme="dark"] .pair-chip { background: #0c4a6e !important; color: #e0f
 /* The aquifer's contour values on the website's copy of the layer (js/data-layers.js) */
 .leaflet-tooltip.data-layer-contour-label { background: rgba(255,255,255,0.8); border: none; box-shadow: none; padding: 0 3px; font: 600 10px system-ui, sans-serif; color: #433fa8; }
 .leaflet-tooltip.data-layer-contour-label::before { display: none; }
+
+/* Caves per county (js/county-counts.js): the count in each county's middle */
+.county-count-icon { background: none; border: none; }
+.county-count-label {
+  transform: translate(-50%, -50%); display: inline-flex; flex-direction: column; align-items: center;
+  white-space: nowrap; line-height: 1.05; color: #0f172a; text-align: center;
+  background: rgba(255, 255, 255, 0.88); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.county-count-label.county-count-zero { background: rgba(255, 255, 255, 0.6); border-color: #94a3b8; padding: 1px 4px; }
+.county-count-label b { font-size: 15px; font-weight: 800; }
+.county-count-label span { font-size: 10.5px; font-weight: 600; }
+.county-count-label.county-count-zero b { color: #64748b; font-weight: 600; }
+.county-counts-far .county-count-label span { display: none; }
+.county-counts-far .county-count-label b { font-size: 12px; }

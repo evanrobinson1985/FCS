@@ -176,3 +176,21 @@ test("commercial caves: the survey's own list is matched by county and name, Flo
   ]);
   assert.equal(r.notNear, 2);
 });
+
+test("the county boundaries copy asks only for Florida's counties", async () => {
+  const asked = [];
+  const fake = async (url) => {
+    asked.push(url);
+    const body = url.includes("/query?")
+      ? { type: "FeatureCollection", features: [{ type: "Feature", properties: { NAME: "Test County", GEOID: "12999", INTPTLAT: "+29.5", INTPTLON: "-082.5", OBJECTID: 1 },
+        geometry: { type: "Polygon", coordinates: [[[-83, 29], [-82, 29], [-82, 30], [-83, 29]]] } }] }
+      : { name: "Counties", geometryType: "esriGeometryPolygon", drawingInfo: { renderer: { type: "simple", symbol: {} } } };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
+  };
+  const copy = await mlc.fetchCopy("counties", { fetchImpl: fake });
+  const q = asked.find((u) => u.includes("/query?"));
+  assert.match(q, /tigerweb\.geo\.census\.gov/);
+  assert.equal(new URL(q).searchParams.get("where"), "STATE='12'");
+  assert.equal(new URL(q).searchParams.get("outFields"), "NAME,GEOID,INTPTLAT,INTPTLON");
+  assert.equal(copy.geojson.features[0].properties.NAME, "Test County");
+});

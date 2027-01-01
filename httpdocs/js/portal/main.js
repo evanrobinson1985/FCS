@@ -845,6 +845,7 @@
         if (window.ReportedSinkholes) ReportedSinkholes.init({ getMap: () => map });
         // Geology, conservation lands, springsheds and the aquifer's water level (js/data-layers.js)
         if (window.DataLayers) DataLayers.init({ getMap: () => map });
+        if (window.CountyCounts) CountyCounts.init({ getMap: () => map, getCaves: () => cavesLayer });
 
         // If checkbox is checked on page load, show the heatmap
         const heatmapCheckbox = document.getElementById('waypoints-heatmap');
