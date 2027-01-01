@@ -5328,7 +5328,11 @@ app.get("/api/map-layer-copy/:key", authenticateToken, async (req, res) => {
   if (!Object.prototype.hasOwnProperty.call(mapLayerCopies.LAYERS, key)) return res.status(404).json({ error: "No such layer." });
   let copy = loadMapLayerCopy(key);
   if (mapLayerCopyStale(copy)) {
-    if (copy) refreshMapLayerCopy(key).catch((e) => console.error(`Map layer copy (${key}) refresh failed:`, e.message));
+    // a stale partial copy (only part of Florida) waits for the new one,
+    // rather than being handed out once more while it downloads
+    if (copy && copy.partial) {
+      try { copy = await refreshMapLayerCopy(key); } catch (e) { console.error(`Map layer copy (${key}) refresh failed:`, e.message); }
+    } else if (copy) refreshMapLayerCopy(key).catch((e) => console.error(`Map layer copy (${key}) refresh failed:`, e.message));
     else {
       try { copy = await refreshMapLayerCopy(key); } catch (e) {
         console.error(`Map layer copy (${key}) download failed:`, e.message);
@@ -5336,7 +5340,9 @@ app.get("/api/map-layer-copy/:key", authenticateToken, async (req, res) => {
       }
     }
   }
-  res.set("Cache-Control", "private, max-age=3600");
+  // no-cache: the browser asks each time (a quick "not changed" answer,
+  // by ETag, when it already has this copy), so a new copy shows at once
+  res.set("Cache-Control", "private, no-cache");
   res.type("application/json").send(mapLayerCopyCache[key].body);
 });
 // (tests: fill a copy from a fake service)

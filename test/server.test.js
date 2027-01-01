@@ -2891,6 +2891,8 @@ describe("website management: site status, banner, and maintenance mode", () => 
       assert.equal(res.body.geojson.features[0].properties.CONTOUR, 50);
       assert.deepEqual(res.body.style.line, [1, 2, 3, 255]);
       assert.ok(fs.existsSync(path.join(process.env.DATA_DIR, "map-layer-copies", "aquifer.json")));
+      // the browser checks back each time, so a newer copy shows at once
+      assert.match(res.headers["cache-control"], /no-cache/);
     });
   });
 
