@@ -303,6 +303,26 @@ function createFileServer(options = {}) {
     stream.pipe(res);
   }
 
+  // ---- Addresses the website refuses (it sends the list: POST /api/blocked)
+  // An address caught at one of the website's traps is refused here too, so
+  // a scanner the website has blocked can't carry on here instead.
+  let blockedUntil = new Map(); // address (signing.addressKey) -> ms
+  const MAX_BLOCK_MS = 7 * 24 * 60 * 60 * 1000;
+  function isBlocked(req) {
+    if (typeof signing.addressKey !== "function") return false;
+    const until = blockedUntil.get(signing.addressKey(clientIp(req)));
+    return !!until && until > Date.now();
+  }
+  function readSmallBody(req, limit) {
+    return new Promise((ok, fail) => {
+      const parts = [];
+      let size = 0;
+      req.on("data", (c) => { size += c.length; if (size > limit) { fail(new Error("too big")); req.destroy(); } else parts.push(c); });
+      req.on("end", () => ok(Buffer.concat(parts)));
+      req.on("error", fail);
+    });
+  }
+
   // ---- /api/... (the website, with a signed request) ----
   function checkApiSignature(req, url) {
     const time = Number(req.headers["x-fcs-time"]);
@@ -625,7 +645,7 @@ function createFileServer(options = {}) {
   }
 
   // The management part's real addresses (method and path)
-  const API_ACTIONS = new Set(["GET /api/health", "POST /api/request-update", "GET /api/usage", "GET /api/security-finds", "GET /api/backup", "POST /api/backup",
+  const API_ACTIONS = new Set(["POST /api/blocked", "GET /api/health", "POST /api/request-update", "GET /api/usage", "GET /api/security-finds", "GET /api/backup", "POST /api/backup",
     "GET /api/virus-finds", "GET /api/upload-result", "GET /api/list", "GET /api/stat", "PUT /api/file", "POST /api/rename", "DELETE /api/file"]);
 
   async function handleApi(req, res, url) {
@@ -652,6 +672,22 @@ function createFileServer(options = {}) {
     }
     const area = url.searchParams.get("area");
     const op = url.pathname;
+    if (op === "/api/blocked" && req.method === "POST") {
+      let body;
+      try { body = await readSmallBody(req, 512 * 1024); } catch { return send(res, 413, { error: "Too big." }); }
+      if (signing.sha256(body) !== req.headers["x-fcs-body-sha256"]) return send(res, 400, { error: "The list didn't arrive whole." });
+      let list;
+      try { list = JSON.parse(body.toString("utf8")).blocked; } catch { list = null; }
+      if (!Array.isArray(list)) return send(res, 400, { error: "Bad list." });
+      const now = Date.now();
+      const next = new Map();
+      for (const b of list.slice(0, 5000)) {
+        if (!b || typeof b.address !== "string" || b.address.length > 60 || !Number.isFinite(b.until)) continue;
+        if (b.until > now) next.set(b.address, Math.min(b.until, now + MAX_BLOCK_MS));
+      }
+      blockedUntil = next;
+      return send(res, 200, { ok: true, blocked: next.size });
+    }
     if (op === "/api/health" && req.method === "GET") {
       let free = null;
       let total = null;
@@ -799,6 +835,13 @@ function createFileServer(options = {}) {
     res.setHeader("Referrer-Policy", "no-referrer");
     let url;
     try { url = new URL(req.url, "http://files.local"); } catch { return send(res, 400, "Bad request"); }
+    // An address the website has blocked is refused here too (not logged
+    // again: the website already has it)
+    if (!req.headers["x-fcs-signature"] && isBlocked(req)) {
+      req.fcsAttack = true;
+      req.resume();
+      return refuse(req, res, 403, "Not allowed");
+    }
     // (requests to /api/ are checked by their signature instead: only the
     // website can make them, and one it didn't sign is logged as forged)
     if (attackDetect && !url.pathname.startsWith("/api/")) {

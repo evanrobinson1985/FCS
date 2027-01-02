@@ -138,7 +138,21 @@ function readUploadTicket(secret, ticket, { now = Date.now(), graceSeconds = 0 }
   return body;
 }
 
+// The address a block is kept against, the same on the website and the
+// file server: an IPv4 address as it is, an IPv6 one by its /64 (the block
+// one customer is handed)
+function addressKey(ip) {
+  const a = String(ip || "unknown").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
+  if (!a.includes(":")) return a;
+  const [head, tail = ""] = a.toLowerCase().split("%")[0].split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = a.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+
 module.exports = {
+  addressKey,
   UPLOAD_TICKET_MINUTES, makeUploadTicket, readUploadTicket,
   AREAS, isArea, cleanPath, sha256, EMPTY_SHA256, safeEqual, checkSecret, linkWasSigned, uploadTicketWasSigned,
   LINK_BUCKET_SECONDS, API_WINDOW_SECONDS,

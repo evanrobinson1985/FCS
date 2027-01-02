@@ -614,13 +614,7 @@ app.set("case sensitive routing", true);
 // separately would let a single machine walk past every per-address limit:
 // IPv6 addresses are counted by their /64 instead.
 function clientAddress(req) {
-  const ip = String((req && req.ip) || "unknown").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
-  if (!ip.includes(":")) return ip;
-  let [head, tail = ""] = ip.toLowerCase().split("%")[0].split("::");
-  const h = head ? head.split(":") : [];
-  const t = tail ? tail.split(":") : [];
-  const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
-  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+  return fileSigning.addressKey(req && req.ip);
 }
 app.locals.clientAddress = clientAddress; // for the test suite
 
@@ -1246,6 +1240,24 @@ const PAGE_BLOCKING_CATEGORIES = new Set([...BLOCKING_CATEGORIES, "tool", "probe
 // front page and the status check.
 const blockedAddresses = new scrapeGuard.AddressBlocks();
 app.locals.blockedAddresses = blockedAddresses; // for the test suite
+// The home file server refuses the same addresses: it's sent the list a few
+// seconds after each new block, and every 10 minutes (after it restarts)
+let blockPushTimer = null;
+function sendBlocksToFileServer() {
+  if (!fileStore || !fileStore.remote || typeof fileStore.setBlocked !== "function") return Promise.resolve(null);
+  return fileStore.setBlocked(blockedAddresses.list()).catch((e) => { console.error("Couldn't send the block list to the file server:", e.message); return null; });
+}
+function sendBlocksSoon() {
+  if (blockPushTimer) return;
+  blockPushTimer = setTimeout(() => { blockPushTimer = null; sendBlocksToFileServer(); }, 3000);
+  if (blockPushTimer.unref) blockPushTimer.unref();
+}
+{
+  const block = blockedAddresses.block.bind(blockedAddresses);
+  blockedAddresses.block = (...args) => { block(...args); sendBlocksSoon(); };
+}
+if (process.env.NODE_ENV !== "test") setInterval(sendBlocksToFileServer, 10 * 60 * 1000).unref();
+app.locals.sendBlocksToFileServer = sendBlocksToFileServer; // for the test suite
 const TRAP_BLOCK_MS = 12 * 60 * 60 * 1000;
 // (robots.txt's "keep out" list also names the decoys: see lib/decoys.js)
 app.get("/robots.txt", (req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(scrapeGuard.ROBOTS_TXT + decoys.ROBOTS_BAIT));

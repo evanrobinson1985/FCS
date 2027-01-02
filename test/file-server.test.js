@@ -462,6 +462,36 @@ describe("the website with its files on the file server", () => {
   });
 });
 
+describe("an address the website blocks is refused by the file server too", () => {
+  test("a decoy visit on the website; the file server refuses that address; only the website can send the list", async () => {
+    const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+    const get = (p, headers = {}) => fetch(base + p, { headers, redirect: "manual" });
+    assert.equal((await get("/nothing-here", { "cf-connecting-ip": "203.0.113.170" })).status, 404, "not refused before");
+    assert.equal((await request(app).get("/config.json").set({ "X-Forwarded-For": "203.0.113.170", "User-Agent": BROWSER })).status, 200);
+    const sent = await app.locals.sendBlocksToFileServer();
+    assert.ok(sent && sent.ok && sent.blocked >= 1, JSON.stringify(sent));
+    assert.equal((await get("/nothing-here", { "cf-connecting-ip": "203.0.113.170" })).status, 403);
+    const page = await get("/f/maps/x.tif", { "cf-connecting-ip": "203.0.113.170", accept: "text/html" });
+    assert.equal(page.status, 302, "a browser is sent to the lockout screen");
+    assert.match(page.headers.get("location"), /security-lockout\?mode=attack&from=files/);
+    assert.equal((await get("/nothing-here", { "cf-connecting-ip": "203.0.113.171" })).status, 404, "other addresses aren't");
+    // someone else sending an empty list doesn't lift the block
+    const forged = await fetch(base + "/api/blocked", { method: "POST", headers: { "cf-connecting-ip": "203.0.113.172", "Content-Type": "application/json" }, body: JSON.stringify({ blocked: [] }) });
+    assert.equal(forged.status, 403);
+    assert.equal((await get("/nothing-here", { "cf-connecting-ip": "203.0.113.170" })).status, 403, "still refused");
+    // and the website lifting it, lifts it there
+    app.locals.blockedAddresses.clear();
+    await app.locals.sendBlocksToFileServer();
+    assert.equal((await get("/nothing-here", { "cf-connecting-ip": "203.0.113.170" })).status, 404);
+  });
+  test("the same address key on both sides: IPv6 by its /64", () => {
+    assert.equal(signing.addressKey("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
+    assert.equal(signing.addressKey("2001:db8:1:2::9"), "2001:db8:1:2::/64");
+    assert.equal(signing.addressKey("::ffff:203.0.113.5"), "203.0.113.5");
+    assert.equal(app.locals.clientAddress({ ip: "2001:0db8:0001:0002::1" }), "2001:db8:1:2::/64");
+  });
+});
+
 describe("attacks on the file server show in the website's Security Alerts", () => {
   test("forged requests, made-up links and attack patterns are logged there; an expired link isn't", async () => {
     const get = (p, headers = {}) => fetch(base + p, { headers });
