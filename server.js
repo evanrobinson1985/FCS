@@ -1323,7 +1323,8 @@ app.use((req, res, next) => {
   // isn't tied to a request, so it would stop the whole server.)
   res.on("close", () => {
     try {
-      const all = findings.slice();
+      // (a decoy logs its own visit: not again as a probe)
+      const all = decoys.isDecoyPath(req.path) ? findings.filter((f) => f.category !== "probe") : findings.slice();
       if (req.body && typeof req.body === "object" && req.method !== "GET") {
         attackDetect.scanBody(req.body).forEach((f) => all.push(f));
         // (typed into a form, e.g. the fake admin password at the real login)
@@ -1390,6 +1391,7 @@ app.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (kind === "settings file") return res.type("text/plain").send(decoys.fakeSettingsFile(c));
   if (kind === "admin API") return res.json(decoys.fakeAdminConfig(c));
+  if (kind === "settings API") return res.json(decoys.fakeApiSettings(c));
   res.type("html").send(decoys.fakeAdminPage());
 });
 

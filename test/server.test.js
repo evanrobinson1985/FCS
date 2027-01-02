@@ -6502,6 +6502,24 @@ describe("bot and scraping prevention", () => {
     app.locals.blockedAddresses.clear();
   });
 
+  test("decoy settings APIs newer scanners try; no real address is ever a decoy; one log entry per visit", async () => {
+    const decoys = require("../lib/decoys");
+    const router = app.router || app._router;
+    const real = router.stack.filter((l) => l.route).flatMap((l) => [].concat(l.route.path)).filter((p) => typeof p === "string");
+    assert.ok(real.length > 100);
+    for (const p of real) assert.equal(decoys.isDecoyPath(p), null, `${p} is a real address`);
+    const c = app.locals.decoyCanaries();
+    const ip = "198.51.100.225";
+    const res = await request(app).get("/api/config.json").set({ "X-Forwarded-For": ip, "User-Agent": BROWSER });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.apiKey, c.apiKey);
+    await new Promise((r) => setTimeout(r, 50));
+    const wm = { Authorization: `Bearer ${await login("webmaster1", WEBMASTER_PASSWORD)}` };
+    const g = (await request(app).get("/api/security-alerts").set(wm)).body.groups.find((x) => x.ip === ip);
+    assert.equal(g.count, 1, "logged once, as a decoy, not also as a probe");
+    app.locals.blockedAddresses.clear();
+  });
+
   test("a fake secret sent back, from any address, is caught and emailed about", async () => {
     const c = app.locals.decoyCanaries();
     const from = { "X-Forwarded-For": "198.51.100.230", "User-Agent": BROWSER };
