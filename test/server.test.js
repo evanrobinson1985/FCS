@@ -4956,7 +4956,7 @@ describe("attack detection and Security Alerts", () => {
   test("no login, but an address a member has used, is flagged as possibly a member", async () => {
     const ok = await request(app).post("/api/login").set("X-Forwarded-For", "198.51.100.33").send({ username: "attacker1", password: "Attacker1Pass!" });
     assert.equal(ok.status, 200);
-    await request(app).get("/.env").set("X-Forwarded-For", "198.51.100.33");
+    await request(app).get("/wp-login.php").set("X-Forwarded-For", "198.51.100.33");
     const g = await groupFor("198.51.100.33");
     assert.ok(g.categories.probe);
     assert.equal(g.whoType, "ip-match");
