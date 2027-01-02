@@ -1,0 +1,9 @@
+[Unit]
+Description=Florida Cave and Karst Survey - watch for an update asked for from the website
+
+[Path]
+PathExists=/var/lib/fcs-files-update/requested
+Unit=fcs-update.service
+
+[Install]
+WantedBy=multi-user.target

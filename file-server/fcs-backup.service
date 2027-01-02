@@ -1,0 +1,10 @@
+[Unit]
+Description=Florida Cave and Karst Survey - back up the photos and maps to a USB stick (asked for from the website)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /opt/fcs-file-server/backup.js run-request
+# the first backup of a big collection can take hours
+TimeoutStartSec=24h
+Nice=10
+IOSchedulingClass=idle

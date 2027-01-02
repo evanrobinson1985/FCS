@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1" name="viewport"/>
+<title>Florida Cave and Karst Survey</title>
+<!-- Link previews (Messenger, Facebook, iMessage, etc.) scrape this page's
+     raw HTML with no login and no JS execution - they will never see the
+     role-specific title completeLogin() sets further down, only whatever
+     is static here. Keep this generic; the page's own <h1>/<h2> and
+     document.title become role-specific (Webmaster/Admin/Member Portal)
+     only after an actual login, in JS - see completeLogin(). -->
+<meta property="og:title" content="Florida Cave and Karst Survey">
+<meta property="og:site_name" content="Florida Cave and Karst Survey">
+<meta property="og:description" content="Documenting and preserving Florida's cave systems.">
+<!-- Preview apps need the full address of the picture, not just /fcks-logo.png -->
+<meta property="og:url" content="https://www.floridacaveandkarst.org/">
+<meta property="og:image" content="https://www.floridacaveandkarst.org/fcks-logo.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="398">
+<meta property="og:image:height" content="400">
+<meta property="og:image:alt" content="Florida Cave and Karst Survey logo">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="/fcks-logo.png">
+<link rel="apple-touch-icon" href="/fcks-logo.png">
+<!-- External CSS Libraries -->
+<link href="/js/vendor/leaflet-1.9.4/leaflet.css" rel="stylesheet"/>
+<link rel="stylesheet" href="/js/vendor/leaflet-compass-1.5.6/src/leaflet-compass.css">
+ <link rel="stylesheet" href="styles.css?v=27">
+<!-- Dark mode: in <head> so a dark-mode visitor never sees a white flash -->
+<script src="js/theme.js?v=2"></script>
+<script src="js/role.js?v=2"></script>
+<script src="/js/portal/auth-fetch.js"></script>
+<!-- Button actions (data-click=...), in place of onclick=... in the page -->
+<script src="/js/actions.js?v=1"></script>
+
+</head>
+<body>
+<!-- Site-wide notice banner (Website Management tab, "Notification Banner").
+     Hidden by default; shown/filled in by loadSiteStatus() on every page
+     load, logged in or not, so a logged-out visitor sees it too. -->
+<div id="site-banner" style="display: none; padding: 8px 16px; text-align: center; font-size: 0.9em;"></div>
+<div class="container">
+<div class="container">
+<div class="header">
+<div class="header-content">
+<div class="logo-container">
+<img alt="Florida Cave and Karst Survey Logo" class="header-logo" src="fcks-logo.png"/>
+</div>
+<div class="title-container">
+<h1 id="main-header-title">Florida Cave and Karst Survey</h1>
+<p>Review and manage cave survey submissions</p>
+<p id="cave-counter-banner" aria-live="polite"></p>
+</div>
+<!-- Donate: opens PayPal's own donation page for the FCS PayPal account in
+     a new tab. A plain link (not a form) so no payment data ever touches
+     this site, and so the page's CSP form-action rule doesn't apply. -->
+<div class="donate-container">
+<button type="button" class="donate-btn theme-toggle-btn" data-theme-toggle aria-pressed="false">&#127769; Dark</button>
+<a class="donate-btn" id="donate-link" style="display: none;" href="#" target="_blank" rel="noopener noreferrer" title="Donate to the Florida Cave and Karst Survey with PayPal (opens in a new tab)">&#10084; Donate</a>
+</div>
+</div>
+</div>
+<!-- Login Section -->
+<div class="login-section" id="login-section">
+  <div class="login-form">
+    <!-- Main Login Form -->
+    <div id="login-form" class="auth-form">
+      <h2>Login to Florida Cave and Karst Survey</h2>
+      <p>Please enter your credentials to access the portal.</p>
+      <div class="form-group">
+        <label for="username">Username or Email:</label>
+        <input id="username" placeholder="Enter username or email" type="text" autocomplete="username" required/>
+      </div>
+      <div class="form-group">
+        <label for="password">Password:</label>
+        <input id="password" placeholder="Enter password" type="password" autocomplete="current-password" required/>
+      </div>
+      <div class="form-group">
+        <button id="login-btn" type="submit">Log In</button>
+      </div>
+      <div class="auth-links">
+        <a href="#" data-click="showCreateAccount()">Create New Account</a> | 
+        <a href="#" data-click="showForgotPassword()">Forgot Password?</a>
+      </div>
+    </div>
+
+    <!-- Create Account Form -->
+    <div id="create-account-form" class="auth-form" style="display: none;">
+      <h2>Create New Account</h2>
+      <div class="signup-verify-notice" role="note" style="margin: 0 0 14px; padding: 10px 12px; border: 1px solid #f0c36d; border-left: 4px solid #d68910; background: #fff8e6; border-radius: 4px; color: #4a3b12; line-height: 1.45;">
+        <strong>Your account is not created until you confirm your email address.</strong>
+        After you submit this form we'll email you a link. <strong>Open it within 10 minutes</strong> to create your account, then an administrator approves it before you can log in. If the link expires, nothing is saved and you'll need to sign up again.
+      </div>
+      <p class="required-note">All fields are required <span class="required-mark" aria-hidden="true">*</span></p>
+      <div class="form-group">
+        <label for="new-first-name">First name: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="new-first-name" placeholder="Your legal first name" type="text" maxlength="50" autocomplete="given-name" required/>
+      </div>
+      <div class="form-group">
+        <label for="new-last-name">Last name: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="new-last-name" placeholder="Your legal last name" type="text" maxlength="50" autocomplete="family-name" required/>
+        <small>Your legal name, so the Florida Cave and Karst Survey can identify its members. Only webmasters can see it.</small>
+      </div>
+      <div class="form-group">
+        <label for="new-nss-number">NSS member number: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="new-nss-number" placeholder="The number on your NSS membership card" type="text" inputmode="numeric" maxlength="12" autocomplete="off" required/>
+        <small>Membership requires National Speleological Society membership. If you've been a member before, this gives you your old member number back.</small>
+      </div>
+      <div class="form-group">
+        <label for="new-username">Username: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="new-username" placeholder="Choose a username" type="text" required/>
+      </div>
+      <div class="form-group">
+        <label for="new-email">Email: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="new-email" placeholder="Enter your email" type="email" autocomplete="email" required/>
+        <small>Use an address you can check now: the confirmation link goes here.</small>
+        <small id="new-email-check" class="email-check" aria-live="polite"></small>
+      </div>
+      <div class="form-group">
+        <label for="new-password">Password: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="new-password" placeholder="Choose a password" type="password" required/>
+      </div>
+      <div class="form-group">
+        <label for="confirm-password">Confirm Password: <span class="required-mark" aria-hidden="true">*</span></label>
+        <input id="confirm-password" placeholder="Confirm your password" type="password" required/>
+      </div>
+      <div class="form-group">
+        <button data-click="handleCreateAccount()">Send Confirmation Email</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
+      </div>
+    </div>
+
+    <!-- Forgot Password Form -->
+    <div id="forgot-password-form" class="auth-form" style="display: none;">
+      <h2>Reset Password</h2>
+      <p>Enter your email address and we'll send you a reset link.</p>
+      <div class="form-group">
+        <label for="reset-email">Email:</label>
+        <input id="reset-email" placeholder="Enter your email" type="email" required/>
+      </div>
+      <div class="form-group">
+        <button data-click="handleForgotPassword()">Send Reset Link</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
+      </div>
+    </div>
+
+    <!-- Set New Password Form (shown when a password reset link is opened) -->
+    <div id="set-new-password-form" class="auth-form" style="display: none;">
+      <h2>Set a New Password</h2>
+      <p>Choose a new password for your account.</p>
+      <div class="form-group">
+        <label for="reset-new-password">New Password:</label>
+        <input id="reset-new-password" placeholder="Choose a new password" type="password" required/>
+      </div>
+      <div class="form-group">
+        <label for="reset-confirm-password">Confirm New Password:</label>
+        <input id="reset-confirm-password" placeholder="Confirm your new password" type="password" required/>
+      </div>
+      <div class="form-group">
+        <button data-click="handleResetPassword()">Set New Password</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
+      </div>
+    </div>
+
+    <!-- Two-Factor Verification Form (shown after a correct password on a 2FA-enabled account) -->
+    <div id="two-factor-form" class="auth-form" style="display: none;">
+      <h2>Enter Verification Code</h2>
+      <p>We emailed a 6-digit code to your account's email address. It expires in 10 minutes.</p>
+      <div class="form-group">
+        <label for="two-factor-code">Verification Code:</label>
+        <input id="two-factor-code" placeholder="123456" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required/>
+      </div>
+      <div class="form-group">
+        <button id="verify-2fa-btn" data-click="handleVerifyTwoFactor()">Verify</button>
+        <button type="button" data-click="showLogin()">Back to Login</button>
+      </div>
+      <div class="auth-links">
+        <a href="#" data-click="handleResendTwoFactorCode(); return false;">Resend code</a>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- Dashboard -->
+<div class="dashboard" id="dashboard">
+<div class="dashboard-header">
+<h2 id="dashboard-heading">Webmaster Dashboard</h2>
+<div>
+<span id="logged-in-user">Logged in as: </span>
+<span id="member-number-badge" style="margin-left: 8px; font-weight: 600;" title="Your member number stays the same for life"></span>
+<span id="twofa-status" style="margin-left: 15px; font-size: 0.9em;"></span>
+<div class="settings-menu-container" style="position: relative; display: inline-block; margin-left: 8px;">
+<button type="button" id="settings-menu-btn" data-click="toggleSettingsMenu()" title="Account Settings" aria-haspopup="true" aria-expanded="false" style="font-size: 1.1em; line-height: 1; padding: 6px 10px;">⚙️</button>
+<div id="settings-menu-dropdown" style="display: none; position: absolute; right: 0; top: 100%; z-index: 100; margin-top: 4px; min-width: 190px; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 4px 10px rgba(0,0,0,0.15); overflow: hidden;">
+<button type="button" id="twofa-toggle-btn" class="settings-menu-item" data-click="handleToggleTwoFactor(); closeSettingsMenu();"></button>
+<button type="button" id="change-username-btn" class="settings-menu-item" data-click="toggleChangeUsernameForm(); closeSettingsMenu();">Change Username</button>
+<button type="button" id="change-password-btn" class="settings-menu-item" data-click="toggleChangePasswordForm(); closeSettingsMenu();">Change Password</button>
+<button type="button" id="ask-clippy-btn" class="settings-menu-item" data-click="FCSTips.ask(); closeSettingsMenu()">Ask Clippy</button>
+<button type="button" id="switch-helper-btn" class="settings-menu-item" data-click="FCSTips.switchHelper(); closeSettingsMenu()" hidden>Switch to Sallie 🦎</button>
+<button type="button" id="tips-toggle-btn" class="settings-menu-item" data-click="FCSTips.toggleFromMenu(); closeSettingsMenu()">Turn Off Tips</button>
+</div>
+</div>
+<button class="logout-btn" id="logout-btn">Log Out</button>
+</div>
+</div>
+<!-- Self-service username change, for any logged-in account - see POST
+     /api/change-username. -->
+<div id="change-username-form" class="auth-form" style="display: none; margin: 0 0 20px;">
+  <h3>Change Username</h3>
+  <div class="form-group">
+    <label for="change-username-new">New Username:</label>
+    <input id="change-username-new" type="text" autocomplete="username" required/>
+    <small>3-32 characters: letters, numbers, periods, underscores, and hyphens only.</small>
+  </div>
+  <div class="form-group">
+    <label for="change-username-password">Current Password:</label>
+    <input id="change-username-password" type="password" autocomplete="current-password" required/>
+  </div>
+  <div class="form-group">
+    <button type="button" id="change-username-submit-btn" data-click="handleChangeUsername()">Update Username</button>
+    <button type="button" data-click="toggleChangeUsernameForm(false)">Cancel</button>
+  </div>
+</div>
+<!-- Self-service password change, for a first login on temporary/shared
+     credentials or just routine rotation - see POST /api/change-password. -->
+<div id="change-password-form" class="auth-form" style="display: none; margin: 0 0 20px;">
+  <h3>Change Password</h3>
+  <div class="form-group">
+    <label for="change-password-current">Current Password:</label>
+    <input id="change-password-current" type="password" autocomplete="current-password" required/>
+  </div>
+  <div class="form-group">
+    <label for="change-password-new">New Password:</label>
+    <input id="change-password-new" type="password" autocomplete="new-password" required/>
+  </div>
+  <div class="form-group">
+    <label for="change-password-confirm">Confirm New Password:</label>
+    <input id="change-password-confirm" type="password" autocomplete="new-password" required/>
+  </div>
+  <div class="form-group">
+    <button type="button" id="change-password-submit-btn" data-click="handleChangePassword()">Update Password</button>
+    <button type="button" data-click="toggleChangePasswordForm(false)">Cancel</button>
+  </div>
+</div>
+<div class="tab-container">
+<div class="tabs">
+<div class="tab" id="pending-submissions-tab" data-tab="pending-submissions">Pending Submissions</div>
+<div class="tab" data-tab="approved-submissions">Approved Submissions</div>
+<div class="tab" data-tab="cave-database">Cave Database</div>
+<div class="tab" data-tab="map-tab">Interactive Map</div>
+<div class="tab" data-tab="statistics">Statistics</div>
+<div class="tab" data-tab="edit-cave-tab">Edit Cave Data</div>
+<div class="tab" data-tab="cave-maps-section">Cave Maps</div>
+<div class="tab" data-tab="narrative-tab">Narrative</div>
+<div class="tab" id="account-management-tab" data-tab="account-management" style="display: none;">Account Management</div>
+<div class="tab" id="website-management-tab" data-tab="website-management" style="display: none;">Website Management</div>
+<div class="tab" id="votes-tab-button" data-tab="votes-tab" style="display: none;">Votes</div>
+<div class="tab" id="meetings-tab-button" data-tab="meetings-tab" style="display: none;">Meetings</div>
+<div class="tab" data-tab="site-updates">Site Updates</div>
+</div>
+
+<!-- Quill Core CSS -->
+<link href="/js/vendor/quill-1.3.7/quill.snow.css" rel="stylesheet">
+<!-- Quill JS -->
+<script src="/js/vendor/quill-1.3.7/quill.js"></script>
+
+<!-- (The mention, emoji and KaTeX formula add-ons used to load here; none
+     were ever turned on in the editor, so they're gone.) -->
+
+<!-- Quill Image Resize Module -->
+<script src="/js/vendor/quill-image-resize-module-3.0.0/image-resize.min.js"></script>
+
+<script src="/js/portal/quill-setup.js"></script>
+
+<!-- Account Management Tab Content -->
+<div class="tab-content" id="account-management">
+  <!-- Filled in after login, only for a webmaster or the Treasurer: the server
+       sends it (views/panels/account-management.html) - see loadPanels(). -->
+</div>
+
+<!-- Website Management Tab Content -->
+<style>
+  #security-alerts-section .sa-new, #website-management-tab .sa-tab-count { display: inline-block; min-width: 1.4em; padding: 1px 7px; border-radius: 999px; background: #b3261e; color: #fff; font-size: 0.78em; font-weight: 700; text-align: center; margin-left: 6px; }
+  #security-alerts-section .sa-new[hidden], #website-management-tab .sa-tab-count[hidden] { display: none; }
+  .sa-group { border: 1px solid #e0e0e0; border-left: 4px solid #9aa5ad; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; background: #fff; }
+  .sa-group.sev-high { border-left-color: #b3261e; } .sa-group.sev-medium { border-left-color: #d68910; }
+  .sa-group.unreviewed { background: #fffaf3; }
+  .sa-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+  .sa-ip { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; font-size: 1.05em; }
+  .sa-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.8em; background: #eef1f4; color: #33404a; margin: 2px 4px 2px 0; }
+  .sa-sev { text-transform: uppercase; font-size: 0.72em; font-weight: 700; letter-spacing: .04em; padding: 1px 7px; border-radius: 999px; }
+  .sa-sev.high { background: #fbe9e7; color: #b3261e; } .sa-sev.medium { background: #fdf0dc; color: #9a5b00; } .sa-sev.low { background: #eef1f4; color: #55606a; }
+  .sa-who { margin: 6px 0 4px; font-size: 0.95em; }
+  .sa-who.member, .sa-who.forged { color: #b3261e; font-weight: 600; } .sa-who.ip-match { color: #9a5b00; font-weight: 600; } .sa-who.anonymous { color: #55606a; }
+  .sa-meta { color: #666; font-size: 0.85em; }
+  .sa-group details { margin-top: 6px; } .sa-group summary { cursor: pointer; color: #2a5d84; font-size: 0.9em; }
+  .sa-event { border-top: 1px solid #eee; padding: 6px 0; font-size: 0.85em; overflow-wrap: anywhere; }
+  .sa-event code { background: #f4f5f7; padding: 0 4px; border-radius: 3px; }
+</style>
+<div class="tab-content" id="website-management">
+  <!-- Filled in after login, only for a webmaster: the server sends it
+       (views/panels/website-management.html) - see loadPanels(). -->
+</div>
+
+<div class="tab-content" id="narrative-tab">
+  <h3>Cave Narrative & Trip Reports</h3>
+
+  <!-- Narrative Activity Log -->
+  <div id="narrative-log-container" style="margin-bottom: 20px;">
+    <h4 style="margin-bottom: 10px; color: #2a4d69; cursor: pointer;" data-click="openFullNarrativeLog()">
+      📝 Recent Narrative Activity (Click to see all)
+    </h4>
+    <div id="narrative-log" style="max-height: 150px; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; background: #f9f9f9; padding: 10px;">
+      <div style="text-align: center; color: #666; font-style: italic;">Loading recent narratives...</div>
+    </div>
+  </div>
+
+  <input type="text" id="narrative-search" placeholder="Search cave by ID or name..." style="width: 100%; margin-bottom: 10px; padding: 5px;">
+  
+  <div style="margin-bottom: 15px;">
+    <label style="display: flex; align-items: center; gap: 10px; font-weight: bold;">
+      <input type="checkbox" id="narratives-only-toggle" checked autocomplete="off" style="transform: scale(1.2);">
+      <span>Show only caves with narratives</span>
+    </label>
+  </div>
+
+  <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+    <select id="narrative-cave-select" style="flex: 1; min-width: 220px;">
+      <option value="">-- Select a cave --</option>
+    </select>
+    <button type="button" id="narrative-goto-map" class="btn-view-map" hidden data-click="goToNarrativeCaveOnMap()" title="Show this cave on the Interactive Map">Go to on Map</button>
+  </div>
+
+  <div id="narrative-editor-section" style="display: none; margin-top: 20px;">
+    <div><strong id="narrative-cave-id-name"></strong></div>
+
+    <!-- Viewer for all user submissions -->
+    <div id="narrative-view-all" style="margin-bottom: 30px;"></div>
+
+  </div>
+  
+</div>
+
+<!-- Cave Map Tab -->
+<div class="tab-content" id="cave-maps-section">
+  <h3>Cave Maps Collection</h3>
+  <p>Browse and download cave maps from the collection.</p>
+
+  <div class="cave-maps-search-controls" style="margin-bottom: 20px;">
+    <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center; flex-wrap: wrap;">
+      <input type="text" id="cave-maps-search" placeholder="Search cave maps..." style="flex: 1 1 220px; min-width: 0; padding: 8px;">
+      <select id="cave-maps-type" title="Show only one kind of file" style="padding: 8px; flex: 0 1 200px; min-width: 0;">
+        <option value="">All file types</option>
+      </select>
+      <button data-click="searchCaveMaps()">Search</button>
+      <button data-click="clearCaveMapsSearch()">Clear</button>
+    </div>
+    
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+      <label for="cave-maps-dropdown">Select Cave Map:</label>
+      <select id="cave-maps-dropdown" style="flex: 1 1 220px; min-width: 0; padding: 8px;">
+        <option value="">-- Select a cave map --</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="cave-map-preview-container" style="text-align: center; margin-bottom: 20px;">
+    <div id="cave-map-loading" style="display: none; padding: 40px;">
+      <p>Loading map preview...</p>
+    </div>
+    <div id="cave-map-preview" style="display: none;">
+      <img id="cave-map-image" style="max-width: 100%; max-height: 600px; border: 1px solid #ddd; box-shadow: var(--shadow);" alt="Cave Map Preview">
+      <div style="margin-top: 15px;">
+        <button id="download-cave-map" class="btn-success" style="padding: 10px 20px; font-size: 16px;">
+          Download Map
+        </button>
+      </div>
+      <div id="cave-map-info" style="margin-top: 10px; font-size: 14px; color: #666;"></div>
+    </div>
+    <div id="no-map-selected" style="padding: 40px; color: #888;">
+      <p>Select a cave map from the dropdown above to view and download.</p>
+    </div>
+  </div>
+
+  <!-- Upload and pairing: below the map viewer, each in a section that
+       opens and closes. "Upload Cave Maps" is filled in after login for
+       everyone signed in (the server sends it -
+       views/panels/cave-map-upload.html; see loadPanels()). -->
+  <details class="cave-maps-fold" id="cave-map-upload-fold" data-map-tool="cave-map-upload">
+    <summary>Upload Cave Maps</summary>
+    <div class="cave-maps-admin cave-maps-fold-body" id="cave-map-upload-panel"></div>
+  </details>
+
+  <!-- Pair maps with caves (js/map-pairing.js) -->
+  <details class="cave-maps-fold" id="map-pairing-fold">
+    <summary>Pair Maps with Caves</summary>
+    <div id="map-pairing-panel" class="cave-maps-fold-body">
+    <p style="margin: 0 0 8px; color: #555; font-size: 0.9em;">Match each map file to its cave in the database so it shows on that cave's profile. Paired maps drop off this list. A cave can have several maps (older and newer ones). Pairings from members count once a webmaster or admin approves them.</p>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px;">
+      <input type="search" id="pair-map-search" placeholder="Filter maps by file name…" style="flex: 1 1 200px; padding: 8px;" autocomplete="off">
+      <select id="pair-map" style="flex: 3 1 320px; padding: 8px; max-width: 100%;"><option value="">Loading…</option></select>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+      <input type="text" id="pair-cave" list="pair-cave-list" placeholder="Cave: type its ID or name…" style="flex: 1 1 260px; padding: 8px;" autocomplete="off">
+      <datalist id="pair-cave-list"></datalist>
+      <button type="button" id="pair-btn" style="padding: 8px 16px;">Pair</button>
+    </div>
+    <div id="pair-suggest" style="margin-top: 6px; font-size: 0.9em;"></div>
+    <div id="pair-msg" role="status" style="margin-top: 6px; font-weight: 600;"></div>
+    <div id="pair-count" style="margin-top: 4px; color: #555; font-size: 0.85em;"></div>
+    </div>
+  </details>
+</div>
+
+<!-- Site Updates Tab Content: timeline of every change to the site,
+     filled by js/site-updates.js from config/site-updates.json -->
+<div class="tab-content" id="site-updates">
+<h3>Site Updates</h3>
+<p style="color: #555; margin-top: 0;">Every change to the site, newest first. Have an idea, or found something broken? Let the webmasters know.</p>
+<div id="feedback-section"></div>
+<div id="site-updates-list">Loading&hellip;</div>
+</div>
+
+<div class="tab-content" id="votes-tab">
+<h3>Member Votes</h3>
+<p style="color: #555; margin-top: 0;">Secret ballot: the site records that you voted, never what you chose. Results appear when voting closes.</p>
+<div id="votes-root">Loading&hellip;</div>
+</div>
+
+<div class="tab-content" id="meetings-tab">
+<h3>Meetings</h3>
+<p style="color: #555; margin-top: 0;">Upcoming meetings. For video meetings, a Join button appears 15 minutes before the start.</p>
+<div id="meetings-root">Loading&hellip;</div>
+</div>
+
+<!-- Interactive Map Tab Content -->
+<div class="tab-content" id="map-tab">
+<div class="map-controls">
+<div class="map-title">
+<h3>Florida Cave and Karst Survey Interactive Map</h3>
+<div class="map-options">
+<!-- County Filter -->
+<select class="filter-select" id="map-filter-county">
+<option value="all">All Counties</option>
+</select>
+<select class="filter-select" id="map-filter-type">
+<option value="all">All Cave Types</option>
+<option value="land">Land Caves</option>
+<option value="underwater">Underwater Caves</option>
+</select>
+<select class="filter-select" id="map-filter-status">
+<option value="all">All Entry Status</option>
+<option value="C">C - Commercial</option>
+<option value="D">D - Destroyed or closed</option>
+<option value="F">F - Forbidden by owner</option>
+<option value="G">G - Government owned</option>
+<option value="K">K - Government park</option>
+<option value="L">L - Locked or gated</option>
+<option value="N">N - Non-government preserve</option>
+<option value="P">P - Private property</option>
+<option value="R">R - Permission required</option>
+<option value="W">W - Waiver required</option>
+</select>
+<select class="filter-select" id="map-filter-map-status">
+<option value="all">All Map Status</option>
+<option value="unmapped">Needs a Map (Unmapped)</option>
+</select>
+<!-- Add this right after the map filter dropdowns in the map-options div -->
+<div class="search-bar" style="margin-top: 10px;">
+<input id="cave-search" placeholder="Search by cave name..." style="width: 70%; padding: 5px;" type="text"/>
+<button id="search-btn" style="padding: 5px 10px;">Search</button>
+<button id="clear-search-btn" style="padding: 5px 10px;">Clear</button>
+</div>
+</div>
+</div>
+<div class="basemap-options">
+<button class="basemap-btn active" id="satellite-basemap">Satellite Imagery</button>
+<button class="basemap-btn" id="topo-basemap">USGS Topo Map</button>
+<button class="basemap-btn" id="hillshade-basemap">USGS DEM Hillshade</button>
+<button class="basemap-btn" id="osm-basemap">Street Map</button>
+</div>
+</div>
+
+<!-- Cave Maps Layer Control -->
+<div class="cave-maps-controls control-bar-horizontal" data-map-tool="cave-map-overlays">
+  <div class="control-block">
+    <label for="cave-maps-select">Add Cave Map Overlay:</label>
+    <input type="search" id="cave-maps-overlay-search" placeholder="🔍 Search overlays…" autocomplete="off" style="width: 200px; padding: 4px 6px; margin-bottom: 4px; box-sizing: border-box;">
+    <select id="cave-maps-overlay-type" title="Show only one kind of overlay" style="width: 200px; margin-bottom: 4px;">
+      <option value="">All types</option>
+    </select>
+    <select id="cave-maps-select" style="width: 200px;">
+      <option value="">-- Select a cave map to add --</option>
+    </select>
+    <button id="add-cave-map-btn" class="btn-success" style="margin-top: 5px;">
+      Add Selected Map
+    </button>
+    <!-- webmasters: folded away so they aren't pressed by mistake -->
+    <details id="cave-map-overlay-manage" hidden style="margin-top: 6px;">
+      <summary style="cursor: pointer; color: #2a4d69; font-weight: 600; padding: 2px 0;">⚙ Manage map</summary>
+      <button type="button" id="rename-cave-map-btn" style="margin-top: 5px;" hidden title="Webmasters: rename the selected map file">✏ Rename</button>
+      <button type="button" id="delete-cave-map-btn" class="btn-danger" style="margin-top: 5px;" hidden title="Webmasters: delete the selected map file from the server">🗑 Delete</button>
+    </details>
+  </div>
+  
+  <div class="control-block">
+    <label>Active Cave Map Overlays:</label>
+    <div id="active-cave-maps-list" style="max-height: 200px; overflow-y: auto; border: 1px solid #ddd; padding: 5px; background: white; border-radius: 4px; min-height: 40px;">
+      <em style="color: #888;">No cave maps active</em>
+    </div>
+  </div>
+  
+  <div class="control-block">
+    <button id="clear-all-cave-maps" class="btn-warning">
+      Clear All Maps
+    </button>
+    <button id="download-all-active-maps" class="btn-success" disabled style="margin-top: 5px;">
+      Download All Active
+    </button>
+  </div>
+</div>
+
+
+<div class="cave-maps-admin" style="margin-top: 20px;" data-map-tool="georeferencer">
+  <h4>Map Georeferencer</h4>
+  <p style="margin: 0 0 10px; color: #555;">Turn a scanned/PDF cave map into a georeferenced GeoTIFF or shapefile ready to upload above.</p>
+  <!-- rel="opener", deliberately: a same-origin tab opened with an opener
+       shares sessionStorage with this page, which is how the georeferencer
+       picks up the logged-in session token (to browse the login-gated cave
+       maps collection, and to know a webmaster from anyone else) - see
+       map-georeferencer.html. It has to be explicit: browsers now treat
+       target="_blank" as rel="noopener" by default, which leaves the new tab
+       with empty sessionStorage. Safe only because this points at our own
+       page, never third-party content. -->
+  <a href="/map-georeferencer" target="_blank" rel="opener" class="btn-success" style="display: inline-block; text-decoration: none; padding: 8px 14px; border-radius: 4px;">Open Map Georeferencer &#8599;</a>
+</div>
+
+<!-- Map display controls, in three groups. Element IDs are what the map's scripts and the saved
+     map settings use, so they must not change. -->
+<div class="map-controls-panel">
+  <section class="mc-group" aria-labelledby="mc-terrain-title">
+    <h4 class="mc-title" id="mc-terrain-title">Terrain</h4>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="multi-angle-hillshade" type="checkbox"/> Multi-Angle Hillshade</label>
+      <div class="mc-setting"><label for="hillshade-opacity">Transparency</label><span class="mc-val" id="hillshade-opacity-value">25%</span></div>
+      <input class="slider" id="hillshade-opacity" max="100" min="0" type="range" value="25"/>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name" title="How steep the ground is, from USGS 3DEP elevation (US only). Sinkhole walls and stream banks stand out as yellow-to-red rings and lines."><input id="slope-layer" type="checkbox"/> Slope</label>
+      <div class="mc-setting"><label for="slope-opacity">Transparency</label><span class="mc-val" id="slope-opacity-value">40%</span></div>
+      <input class="slider" id="slope-opacity" max="100" min="0" type="range" value="40"/>
+      <div class="mc-key" aria-hidden="true"><span class="mc-ramp mc-ramp-slope"></span><span>flat</span><span class="mc-key-end">steep</span></div>
+    </div>
+    <div class="mc-item">
+      <div class="mc-setting mc-setting-main"><label for="contour-slider">Contour Lines</label><span class="mc-val" id="contour-value">None</span></div>
+      <input class="slider" id="contour-slider" max="21" min="0" type="range" value="0"/>
+      <div class="mc-setting"><label for="contour-color">Line color</label><input id="contour-color" class="mc-color" type="color" value="#FF8000"/></div>
+    </div>
+  </section>
+
+  <section class="mc-group" aria-labelledby="mc-caves-title">
+    <h4 class="mc-title" id="mc-caves-title">Cave markers</h4>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="toggle-waypoints" type="checkbox" checked/> Show Waypoints</label>
+      <div class="mc-setting"><label for="waypoint-size" title="Also sets the size of the reported sinkhole dots">Marker Size</label><span class="mc-val" id="waypoint-size-value">7</span></div>
+      <input class="slider" id="waypoint-size" max="16" min="3" type="range" value="7"/>
+    </div>
+    <div class="mc-item">
+      <div class="mc-setting mc-setting-main"><label for="label-size">Label Size</label><span class="mc-val" id="label-size-value">10px</span></div>
+      <input class="slider" id="label-size" max="16" min="0" type="range" value="10"/>
+    </div>
+    <div class="mc-item">
+      <div class="mc-setting mc-setting-main"><label for="label-opacity">Label Transparency</label><span class="mc-val" id="label-opacity-value">30%</span></div>
+      <input class="slider" id="label-opacity" max="100" min="0" type="range" value="30"/>
+    </div>
+  </section>
+
+  <section class="mc-group" aria-labelledby="mc-heatmap-title">
+    <h4 class="mc-title" id="mc-heatmap-title">Heatmap</h4>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="waypoints-heatmap" type="checkbox"/> Waypoints Heatmap</label>
+      <div class="mc-setting"><label for="heatmap-opacity">Opacity</label><span class="mc-val" id="heatmap-opacity-value">50%</span></div>
+      <input class="slider" id="heatmap-opacity" max="100" min="0" type="range" value="50"/>
+    </div>
+    <div class="mc-item">
+      <div class="mc-setting mc-setting-main"><label for="heatmap-gradient-style">Color Style</label></div>
+      <select id="heatmap-gradient-style" class="mc-select">
+        <option value="classic">Classic (blue/cyan/lime/yellow/red)</option>
+        <option value="vivid">Vivid (blue/violet/cyan/orange/red)</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="mc-group mc-wide" aria-labelledby="mc-datalayers-title">
+    <h4 class="mc-title" id="mc-datalayers-title">Land &amp; water</h4>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="county-counts-toggle" type="checkbox"/> Caves per county</label>
+      <div class="mc-key">County boundaries, with the number of cave waypoints inside each county in its middle. Counted from where each waypoint is on the map, not the county in its record, and following the map's filters.</div>
+      <div class="mc-key" id="county-counts-status" aria-live="polite"></div>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-geology" type="checkbox"/> Geology</label>
+      <div class="mc-key">The rock or sediment at or near the surface (Florida Geological Survey). Tap the map to see which unit is there.</div>
+      <div class="mc-key" id="data-layer-geology-legend"></div><div class="mc-key" id="data-layer-geology-status" aria-live="polite"></div>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-lands" type="checkbox"/> Conservation lands (who owns it)</label>
+      <div class="mc-key">Parks, forests, preserves and other managed land (Florida Natural Areas Inventory). Tap one for its owner, manager and phone number.</div>
+      <div class="mc-key" id="data-layer-lands-legend"></div><div class="mc-key" id="data-layer-lands-status" aria-live="polite"></div>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-springsheds" type="checkbox"/> Springsheds</label>
+      <div class="mc-key">The land that drains underground to each Outstanding Florida Spring (FDEP).</div>
+      <div class="mc-key" id="data-layer-springsheds-legend"></div><div class="mc-key" id="data-layer-springsheds-status" aria-live="polite"></div>
+    </div>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="data-layer-aquifer" type="checkbox"/> Aquifer water level</label>
+      <div class="mc-key">Contour lines of the Upper Floridan aquifer's water level, in feet above sea level: water flows from high to low (Florida Geological Survey).</div>
+      <div class="mc-key" id="data-layer-aquifer-legend"></div><div class="mc-key" id="data-layer-aquifer-status" aria-live="polite"></div>
+    </div>
+  </section>
+  <section class="mc-group mc-wide" data-map-tool="reported-sinkholes" aria-labelledby="mc-sinkreports-title">
+    <h4 class="mc-title" id="mc-sinkreports-title">Reported sinkholes</h4>
+    <div class="mc-item mc-toggled">
+      <label class="mc-name"><input id="reported-sinkholes" type="checkbox"/> Show Florida Sinkhole Reports</label>
+      <label class="mc-setting"><span><input id="reported-sinkholes-confirmed" type="checkbox"/> Confirmed sinkholes only</span></label>
+      <div class="mc-key" aria-hidden="true"><span class="rs-dot" style="background:#c0262d"></span>confirmed <span class="rs-dot" style="background:#e08a1e"></span>not verified <span class="rs-dot" style="background:#7a7f87"></span>not a sinkhole</div>
+      <div class="mc-key" id="reported-sinkholes-status" aria-live="polite"></div>
+      <div class="mc-key"><span>Faint, dashed dots are only roughly located. Source: <a href="https://floridadep.gov/fgs/sinkholes/content/subsidence-incident-reports" target="_blank" rel="noopener noreferrer">Florida Geological Survey (FDEP) Subsidence Incident Reports</a></span></div>
+    </div>
+  </section>
+</div>
+<div id="map-container"></div>
+<div class="map-legend">
+<h4>Legend</h4>
+<div class="legend-item">
+<div class="legend-color" style="background-color: #1a9641;"></div>
+<span>Land Cave</span>
+</div>
+<div class="legend-item">
+<div class="legend-color" style="background-color: #2c7fb8;"></div>
+<span>Underwater Cave</span>
+</div>
+<div class="legend-item">
+<div class="legend-color" style="background-color: #f46d43;"></div>
+<span>Commercial Access</span>
+</div>
+<div class="legend-item">
+<div class="legend-color" style="background-color: #7b3294;"></div>
+<span>Government Owned</span>
+</div>
+<div class="legend-item">
+<div class="legend-color" style="background-color: #d53e4f;"></div>
+<span>Private Property</span>
+</div>
+</div>
+</div>
+<div class="tab-content" id="pending-submissions">
+<h3>Pending Submissions</h3>
+<div id="pending-submissions-list">
+</div>
+<h3 id="photo-reviews-heading" style="margin-top: 24px;">Photos Waiting for Approval</h3>
+<p style="color: #555; margin-top: 0;">Photos members add to narratives are hidden from other members until approved here. Rejecting a photo deletes it and takes it out of the narrative.</p>
+<div id="photo-reviews-list"></div>
+<h3 id="map-reviews-heading" style="margin-top: 24px;">Cave Maps Waiting for Approval</h3>
+<p style="color: #555; margin-top: 0;">Cave maps members upload are hidden from other members until approved here. Approving links the map to the cave the member named; rejecting deletes its files.</p>
+<div id="map-reviews-list"></div>
+<h3 id="map-pairing-reviews-heading" style="margin-top: 24px;">Map Pairings Waiting for Approval</h3>
+<p style="color: #555; margin-top: 0;">Members' suggestions for which cave a map belongs to. Approving puts the map on that cave's profile.</p>
+<div id="map-pairing-reviews-list"></div>
+</div>
+<div class="tab-content" id="approved-submissions">
+<h3>Approved Submissions</h3>
+<div id="approved-submissions-list">
+</div>
+</div>
+<div class="tab-content" id="cave-database">
+<h3>Cave Database</h3>
+<p>This section allows you to browse and manage all caves in the Florida Cave and Karst Survey database.</p>
+<!-- Add search bar and filters here -->
+<div style="margin-bottom: 15px;">
+<div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
+<input id="database-search" placeholder="Search by cave name or ID..." style="flex: 1; padding: 8px; min-width: 140px;" type="text"/>
+<button class="btn-success" data-click="searchDatabase()">Search</button>
+<button class="btn-warning" data-click="clearDatabaseSearch()">Clear</button>
+</div>
+<div style="display: flex; gap: 10px; flex-wrap: wrap;">
+<select id="database-filter-county" data-change="filterDatabase()" style="padding: 8px;">
+<option value="all">All Counties</option>
+</select>
+<select id="database-filter-type" data-change="filterDatabase()" style="padding: 8px;">
+<option value="all">All Cave Types</option>
+<option value="land">Land Caves</option>
+<option value="underwater">Underwater Caves</option>
+</select>
+<select id="database-filter-status" data-change="filterDatabase()" style="padding: 8px;">
+<option value="all">All Entry Status</option>
+<option value="C">C - Commercial</option>
+<option value="D">D - Destroyed or closed</option>
+<option value="F">F - Forbidden by owner</option>
+<option value="G">G - Government owned</option>
+<option value="K">K - Government park</option>
+<option value="L">L - Locked or gated</option>
+<option value="N">N - Non-government preserve</option>
+<option value="P">P - Private property</option>
+<option value="R">R - Permission required</option>
+<option value="W">W - Waiver required</option>
+</select>
+<select id="database-filter-entrance-type" data-change="filterDatabase()" style="padding: 8px;">
+<option value="all">All Entrance Types</option>
+<option value="E">E - Large Horizontal (20'+)</option>
+<option value="K">K - Crawl</option>
+<option value="L">L - Large walk-in</option>
+<option value="H">H - Stoop or Duck Walk</option>
+<option value="T">T - Artificial tunnel</option>
+<option value="A">A - Artificial shaft</option>
+<option value="B">B - Bottleneck/small but bells out</option>
+<option value="C">C - Chimney or Climb</option>
+<option value="O">O - Very wide pit (20'+)</option>
+<option value="P">P - Pit</option>
+<option value="S">S - Tight pit</option>
+</select>
+</div>
+</div>
+<button class="btn-view-map view-all-caves-on-map">View All Caves on Map</button>
+<!-- Export Buttons Section -->
+<div style="margin: 10px 0;">
+<button class="btn-success" data-click="exportToCSV()" style="margin-right:5px;">Export CSV</button>
+<button class="btn-success" data-click="exportToExcel()" style="margin-right:5px;">Export Excel</button>
+<button class="btn-success" data-click="exportToGPX()" style="margin-right:5px;">Export GPX</button>
+<button class="btn-success" data-click="exportToKML()" title="Opens in Google Earth">Export KML</button>
+<p class="export-notice" style="margin: 6px 0 0; font-size: 0.85em; color: #555;">To protect cave locations, every export is marked with your name and an export ID, and every download is logged.</p>
+<div id="download-database-button-container">
+<button class="btn-warning" data-click="downloadUpdatedCaveData()" style="margin-left:10px;">Download Updated Database</button>
+</div>
+</div>
+<!-- Outside the scrollable wrapper below on purpose - pagination controls
+     need to stay visible regardless of how far the table itself is
+     scrolled, horizontally or vertically. -->
+<div id="cave-database-pagination" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;"></div>
+<!-- This is the scrollable wrapper for the spreadsheet -->
+<div id="cave-database-scroll-wrapper" style="
+                  width: 100%;
+                  max-height: 700px;        /* limit the viewport height */
+                  overflow-x: auto;         /* horizontal scroll */
+                  overflow-y: auto;         /* vertical scroll */
+                  border: 1px solid #ccc;
+                  background: white;
+                ">
+</div>
+</div>
+<!-- Statistics Tab Content -->
+<div class="tab-content" id="statistics">
+<h3>Florida Cave and Karst Survey Statistics</h3>
+<p>Overview of the cave database statistics and analytics.</p>
+<div id="stats-customize-bar" style="margin-bottom: 10px;">
+<button type="button" class="btn-success" data-click="toggleStatsCustomizeMode()" id="stats-customize-toggle-btn">Customize Layout</button>
+</div>
+<div id="stats-customize-panel" style="display: none; margin-bottom: 15px; padding: 12px; border: 1px solid #ccc; background: #f9f9f9; border-radius: 4px;">
+<p style="margin-bottom: 10px;">Show/hide cards and reorder them with the arrows. Changes apply immediately - click Save Layout to keep them for next time (saved to your account, so they follow you to any device), or Reset to Default to undo everything.</p>
+<div id="stats-customize-list"></div>
+<div style="margin-top: 10px;">
+<button type="button" class="btn-success" data-click="saveStatsLayout()">Save Layout</button>
+<button type="button" class="btn-warning" data-click="resetStatsLayout()">Reset to Default</button>
+<span id="stats-layout-save-status" style="margin-left: 10px;"></span>
+</div>
+</div>
+<div class="stats-grid" id="stats-grid">
+<!-- Summary Cards -->
+<div class="stats-card" data-card-id="summary">
+<div class="stats-card-header">
+<h4>Database Summary</h4>
+</div>
+<div class="stats-card-body">
+<div class="stat-item">
+<span class="stat-label">Total Caves:</span>
+<span class="stat-value" id="total-caves">0</span>
+</div>
+<div class="stat-item">
+<span class="stat-label">Total Entrances:</span>
+<span class="stat-value" id="total-entrances">0</span>
+</div>
+<div class="stat-item">
+<span class="stat-label">Land Caves:</span>
+<span class="stat-value" id="land-caves">0</span>
+</div>
+<div class="stat-item">
+<span class="stat-label">Underwater Caves:</span>
+<span class="stat-value" id="underwater-caves">0</span>
+</div>
+<div class="stat-item">
+<span class="stat-label">Counties Represented:</span>
+<span class="stat-value" id="counties-count">0</span>
+</div>
+</div>
+</div>
+<div class="stats-card" data-card-id="access-status">
+<div class="stats-card-header">
+<h4>Access Status</h4>
+</div>
+<div class="stats-card-body">
+<div class="stat-item">
+<span class="stat-label">Commercial:</span>
+<span class="stat-value" id="commercial-caves">0</span>
+</div>
+<div class="stat-item">
+<span class="stat-label">Government Owned:</span>
+<span class="stat-value" id="government-caves">0</span>
+</div>
+<div class="stat-item">
+<span class="stat-label">Private Property:</span>
+<span class="stat-value" id="private-caves">0</span>
+</div>
+<div class="stat-item">
+<span class="stat-label">Other:</span>
+<span class="stat-value" id="other-access-caves">0</span>
+</div>
+</div>
+</div>
+<!-- Charts -->
+<div class="stats-card chart-card" data-card-id="cave-types">
+<div class="stats-card-header">
+<h4>Cave Types Distribution</h4>
+</div>
+<div class="stats-card-body">
+<div class="chart-container" id="cave-types-chart"></div>
+</div>
+</div>
+<div class="stats-card chart-card" data-card-id="counties">
+<div class="stats-card-header">
+<h4>Caves by County</h4>
+</div>
+<div class="stats-card-body">
+<div class="chart-container" id="counties-chart"></div>
+</div>
+</div>
+<div class="stats-card chart-card" data-card-id="entry-status">
+<div class="stats-card-header">
+<h4>Caves by Entry Status</h4>
+</div>
+<div class="stats-card-body">
+<div class="chart-container" id="entry-status-chart"></div>
+</div>
+</div>
+<div class="stats-card chart-card" data-card-id="equipment">
+<div class="stats-card-header">
+<h4>Equipment Requirements</h4>
+</div>
+<div class="stats-card-body">
+<div class="chart-container" id="equipment-chart"></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- Cave Profile: everything about one cave (js/cave-profile.js). Opened from
+     a cave in the Cave Database table or a map marker's popup, not a tab. -->
+<div class="tab-content" id="cave-profile" aria-label="Cave profile"></div>
+<div class="tab-content" id="edit-cave-tab">
+<h3>Edit Cave Data</h3>
+<div id="my-submissions-section" class="my-submissions" hidden>
+<h4 id="my-submissions-title">Your submissions</h4>
+<p class="my-sub-help">New caves and changes you send wait here until a webmaster or admin reviews them. Until then you can correct one (Edit) or take it back (Delete) - only you can. Nothing in the cave database changes until it's approved.</p>
+<div id="my-submissions-list"></div>
+</div>
+
+<!-- Add search bar here -->
+<div style="margin-bottom: 10px;">
+<input id="edit-cave-search" placeholder="Search cave name or ID..." style="width: 60%; padding: 8px;" type="text"/>
+<button class="btn-success" data-click="searchEditCave()">Search</button>
+<button class="btn-warning" data-click="clearEditCaveSearch()">Clear</button>
+<button class="btn-success" id="new-cave-btn" style="margin-left: 10px;">New Cave</button>
+</div>
+<label for="edit-cave-select">Choose a cave:</label>
+<select id="edit-cave-select">
+<option value="">-- Select a cave --</option>
+</select>
+<div id="edit-cave-form-container"></div>
+<div id="editing-submission-banner" class="editing-submission-banner" role="status" hidden></div>
+<form id="edit-cave-form">
+<div class="form-row">
+<div class="form-column">
+<div class="form-group">
+<label for="edit-cave-id">Cave ID:</label>
+<input id="edit-cave-id" readonly="" type="text" autocomplete="off" spellcheck="false"/>
+<small id="edit-cave-id-status" style="display: block; margin-top: 4px;" aria-live="polite"></small>
+</div>
+<div class="form-group">
+<label for="edit-cave-name">Cave Name:</label>
+<input id="edit-cave-name" type="text"/>
+</div>
+<div class="form-group">
+<label for="edit-county">County:</label>
+<select id="edit-county">
+<option value="">Select a county</option>
+</select>
+</div>
+<div class="form-group">
+<label for="hazard-conditions">Hazardous Conditions:</label>
+<div class="checkbox-group" style="background: #df7721; padding: 10px; border-radius: 8px;">
+<div style="display: flex; align-items: center; margin-bottom: 8px;">
+<input id="hazard-bad-air" style="margin-right: 8px;" type="checkbox"/>
+<label for="hazard-bad-air">Bad Air (Low Oxygen, CO₂, etc.)</label>
+</div>
+<div style="display: flex; align-items: center; margin-bottom: 8px;">
+<input id="hazard-unstable" style="margin-right: 8px;" type="checkbox"/>
+<label for="hazard-unstable">Unstable Structure (Collapse Risk)</label>
+</div>
+<div style="display: flex; align-items: center; margin-bottom: 8px;">
+<input id="hazard-casualties" style="margin-right: 8px;" type="checkbox"/>
+<label for="hazard-casualties">Known Casualties / Deaths</label>
+</div>
+<div style="display: flex; align-items: center;">
+<input id="hazard-histoplasmosis" style="margin-right: 8px;" type="checkbox"/>
+<label for="hazard-histoplasmosis">Histoplasmosis (Bat/Bird Guano Fungus)</label>
+</div>
+<div class="form-group">
+<label for="hazard-notes">Hazard Notes:</label>
+<textarea id="hazard-notes" placeholder="Additional details about hazards..." rows="3" style="width: 100%;"></textarea>
+</div>
+</div>
+</div>
+<div class="form-group">
+<label>Coordinates (Decimal Degrees):</label>
+<div class="coordinates-selector bg-white rounded-lg shadow-md p-4">
+<div style="margin-bottom: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+<button type="button" class="btn-success" id="pick-location-btn" data-click="pickCaveLocationFromMap()">&#128205; Select location on Interactive Map</button>
+<small style="color: #555;">Opens the map zoomed to the county chosen above. Click the cave's spot and you'll come straight back here with the coordinates filled in.</small>
+</div>
+<div class="checkbox-group">
+<div class="checkbox-item">
+<label for="edit-latitude">Latitude (°):</label>
+<input id="edit-latitude" max="90" min="-90" placeholder="e.g., 29.834123" step="any" style="width: 120px;" type="number"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-longitude">Longitude (°):</label>
+<input id="edit-longitude" max="180" min="-180" placeholder="e.g., -82.683812" step="any" style="width: 120px;" type="number"/>
+</div>
+<div class="form-group">
+<label for="edit-location-accuracy">Location Accuracy:</label>
+<select id="edit-location-accuracy" style="width: 220px;">
+<option value="">Select accuracy</option>
+<option value="D">D - 5 feet (lidar)</option>
+<option value="E">E - 10 feet</option>
+<option value="F">F - 20 feet</option>
+<option value="G">G - 30 feet</option>
+<option value="H">H - 55 feet</option>
+<option value="I">I - 100 feet</option>
+<option value="J">J - 200 feet</option>
+<option value="K">K - 300 feet</option>
+<option value="L">L - 550 feet</option>
+<option value="M">M - 1000 feet</option>
+<option value="N">N - Mapped</option>
+<option value="U">U - Unknown</option>
+</select>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="form-column">
+<div class="form-group">
+<label>Entrance Details:</label>
+<div class="bg-white rounded-lg shadow-md p-4">
+<div class="checkbox-group">
+<div class="checkbox-item">
+<label for="edit-entrance-type">Entrance Type:</label>
+<select id="edit-entrance-type" style="width: 220px;">
+<option value="">Select entrance type</option>
+<option value="E">E - Large Horizontal (20'+)</option>
+<option value="K">K - Crawl</option>
+<option value="L">L - Large walk-in</option>
+<option value="H">H - Stoop or Duck Walk</option>
+<option value="T">T - Artificial tunnel</option>
+<option value="A">A - Artificial shaft</option>
+<option value="B">B - Bottleneck/small but bells out</option>
+<option value="C">C - Chimney or Climb</option>
+<option value="O">O - Very wide pit (20'+)</option>
+<option value="P">P - Pit</option>
+<option value="S">S - Tight pit</option>
+</select>
+</div>
+<!-- ADD THE NEW FIELD RIGHT HERE, BETWEEN ENTRANCE TYPE AND EXISTING FIELD -->
+<div class="checkbox-item">
+<label for="entrance-elevation-1">Entrance Elevation (ft):</label>
+<input id="entrance-elevation-1" max="10000" min="0" placeholder="e.g., 350" style="width: 100px;" type="number"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-type">Cave Type:</label>
+<select id="edit-type" style="width: 220px;">
+<option value="land">Land Cave</option>
+<option value="underwater">Underwater Cave</option>
+</select>
+</div>
+<div class="checkbox-item">
+<label for="edit-field-indication">Field Indication:</label>
+<select id="edit-field-indication" style="width: 220px;">
+<option value="">Select field indication</option>
+<option value="B">B - Bluff or outcrop</option>
+<option value="F">F - Flat ground</option>
+<option value="H">H - Dry hillside</option>
+<option value="I">I - In-flowing stream</option>
+<option value="O">O - Obscure</option>
+<option value="Q">Q - Quarry</option>
+<option value="S">S - Sink (dry)</option>
+<option value="T">T - Tree cluster</option>
+<option value="W">W - Wet weather stream</option>
+<option value="P">P - Lake, pond or pool</option>
+<option value="X">X - Spring</option>
+</select>
+</div>
+<div class="form-group">
+<label for="edit-num-entrances">Number of Additional Entrances (excluding main entrance):</label>
+<input id="edit-num-entrances" max="10" min="0" step="1" style="width: 80px;" type="number" value="0"/>
+</div>
+<div id="additional-entrances-container">
+<!-- Dynamically generated additional entrances will appear here -->
+</div>
+</div>
+</div>
+</div>
+<div class="form-group">
+<label>Access and Cave Type:</label>
+<div class="bg-white rounded-lg shadow-md p-4">
+<div class="checkbox-group">
+<div class="checkbox-item">
+<label for="edit-entry-status">Entry Status:</label>
+<select id="edit-entry-status" style="width: 220px;">
+<option value="">Select entry status</option>
+<option value="C">C - Commercial</option>
+<option value="D">D - Destroyed or closed</option>
+<option value="F">F - Forbidden by owner</option>
+<option value="G">G - Government owned</option>
+<option value="K">K - Government park</option>
+<option value="L">L - Locked or gated</option>
+<option value="N">N - Non-government preserve</option>
+<option value="P">P - Private property</option>
+<option value="R">R - Permission required</option>
+<option value="W">W - Waiver required</option>
+</select>
+</div>
+<div class="checkbox-item">
+<label for="edit-owner-info">Owner/Entity Info:</label>
+<input id="edit-owner-info" placeholder="e.g., John Smith Ranch, Florida Park Service" style="width: 220px;" type="text"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-website">Website:</label>
+<input id="edit-website" maxlength="300" placeholder="https://… (park, business or owner)" style="width: 220px;" type="url"/>
+</div>
+</div>
+</div>
+</div>
+<div class="form-group">
+<label for="edit-equipment">Equipment Needed:</label>
+<div class="equipment-selector bg-white rounded-lg shadow-md p-4">
+<div class="checkbox-group">
+<div class="checkbox-item">
+<input id="edit-equipment-B" type="checkbox"/>
+<label for="edit-equipment-B">B - Boat or flotation</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-D" type="checkbox"/>
+<label for="edit-equipment-D">D - Diving gear</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-H" type="checkbox"/>
+<label for="edit-equipment-H">H - Handline</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-K" type="checkbox"/>
+<label for="edit-equipment-K">K - Kneepads</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-L" type="checkbox"/>
+<label for="edit-equipment-L">L - Ladder</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-N" type="checkbox"/>
+<label for="edit-equipment-N">N - Normal speleo gear</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-R" type="checkbox"/>
+<label for="edit-equipment-R">R - Rope</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-S" type="checkbox"/>
+<label for="edit-equipment-S">S - Shovel/dig/blasting</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-W" type="checkbox"/>
+<label for="edit-equipment-W">W - Wetsuit</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-equipment-X" type="checkbox"/>
+<label for="edit-equipment-X">X - Other special equipment</label>
+</div>
+</div> <!-- ✅ Now close checkbox-group here -->
+</div>
+</div>
+</div>
+<div class="form-group">
+<label>Mapping and Geology:</label>
+<div class="checkbox-group" style="background:  rgb(168, 204, 228); padding: 10px; border-radius: 8px;">
+<div class="checkbox-item" style="margin-bottom: 8px;">
+<label for="edit-map-type">Map Type:</label>
+<select id="edit-map-type">
+<option value="">Select map type</option>
+<option value="K">K - Knotted Line and Compass</option>
+<option value="M">M - Mixed Methods</option>
+<option value="P">P - Pace and Compass</option>
+<option value="S">S - Sketch</option>
+<option value="T">T - Tape, Compass, Inclinometer</option>
+<option value="U">U - Unmapped</option>
+</select>
+</div>
+<div class="checkbox-item" style="margin-bottom: 8px;">
+<label for="edit-map-status">Map Status:</label>
+<select id="edit-map-status">
+<option value="">Select map status</option>
+<option value="I">I - Improved Map</option>
+<option value="N">N - New Map / Survey</option>
+<option value="P">P - In Progress</option>
+<option value="R">R - Redraw of Old Map</option>
+</select>
+</div>
+<div class="checkbox-item" style="margin-bottom: 8px;">
+<label for="edit-geology">Geological Formation:</label>
+<select id="edit-geology">
+<option value="">Select geological formation</option>
+<option value="HA">HA - Hawthorne Formation</option>
+<option value="CH">CH - Chattahoochee Formation</option>
+<option value="SU">SU - Suwannee Formation</option>
+<option value="MA">MA - Marianna Formation</option>
+<option value="CR">CR - Crystal River Formation</option>
+<option value="OC">OC - Ocala Limestone</option>
+</select>
+</div>
+<div class="checkbox-item">
+<label for="edit-topo-province">Topographic Province:</label>
+<select id="edit-topo-province">
+<option value="">Select topographic province</option>
+<option value="B">B - Brooksville Ridge</option>
+<option value="D">D - Dade County</option>
+<option value="F">F - Santa Fe River Basin</option>
+<option value="N">N - Newberry Karst Plain</option>
+<option value="O">O - Ocala Karst</option>
+<option value="P">P - Panhandle</option>
+<option value="S">S - Suwannee Valley</option>
+<option value="T">T - Tampa Karst</option>
+<option value="W">W - Wakulla Karst Plain</option>
+</select>
+</div>
+</div>
+<div class="form-group">
+<label>Dimensions:</label>
+<div class="dimensions-selector bg-white rounded-lg shadow-md p-4">
+<div class="checkbox-group">
+<div class="checkbox-item">
+<label for="edit-overall-length" title="Total length of all surveyed passage">Overall Length (ft):</label>
+<input id="edit-overall-length" max="1000000" min="0" style="width: 100px;" type="number"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-length" title="Straight-line distance between the cave's farthest points">Horizontal Length (ft):</label>
+<input id="edit-length" max="10000" min="0" style="width: 100px;" type="number"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-vertical">Vertical Extent (ft):</label>
+<input id="edit-vertical" max="1000" min="0" style="width: 80px;" type="number"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-water">Water Depth (ft):</label>
+<input id="edit-water" max="1000" min="0" style="width: 80px;" type="number"/>
+</div>
+<div class="checkbox-item">
+<label for="edit-pitch">Deepest Pitch (ft):</label>
+<input id="edit-pitch" max="1000" min="0" style="width: 80px;" type="number"/>
+</div>
+</div>
+</div>
+</div>
+<div class="form-group">
+<label>Exploration Possibilities:</label>
+<div class="exploration-selector bg-white rounded-lg shadow-md p-4">
+<div class="checkbox-group">
+<div class="checkbox-item">
+<input id="edit-exploration-B" type="checkbox"/>
+<label for="edit-exploration-B">B - Blind Pit</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-exploration-C" type="checkbox"/>
+<label for="edit-exploration-C">C - Climb or Bolt</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-exploration-D" type="checkbox"/>
+<label for="edit-exploration-D">D - Possible Dig</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-exploration-E" type="checkbox"/>
+<label for="edit-exploration-E">E - Explosive Application</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-exploration-N" type="checkbox"/>
+<label for="edit-exploration-N">N - No Chance</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-exploration-S" type="checkbox"/>
+<label for="edit-exploration-S">S - Extend Penetration</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-exploration-T" type="checkbox"/>
+<label for="edit-exploration-T">T - Too Tight</label>
+</div>
+<div class="checkbox-item">
+<input id="edit-exploration-W" type="checkbox"/>
+<label for="edit-exploration-W">W - Water Too High</label>
+</div>
+</div>
+</form></div>
+<div id="edit-actions-container">
+<div class="form-group">
+<label for="edit-notes">Notes:</label>
+<textarea id="edit-notes" rows="3"></textarea>
+</div>
+<!-- Reporter fields -->
+<div class="form-group">
+<label for="edit-reporter-name">Reporter Name:</label>
+<input id="edit-reporter-name" type="text">
+</input></div>
+<div class="form-group">
+<label for="edit-reporter-nss">Reporter NSS #:</label>
+<input id="edit-reporter-nss" type="text">
+</input></div>
+<div class="form-group">
+<button class="btn-success" type="submit">Save Changes</button>
+<button class="btn-danger" id="cancel-edit" type="button">Cancel</button>
+<button class="btn-warning" data-click="downloadUpdatedCaveData()" type="button">Download Updated Database</button>
+</div>
+</div>
+<!-- Full Narrative Log Modal -->
+<div id="full-narrative-log-modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000;">
+  <div style="background: white; margin: 2% auto; padding: 20px; width: 90%; max-width: 800px; height: 85%; border-radius: 8px; display: flex; flex-direction: column;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 1px solid #ddd; padding-bottom: 10px;">
+      <h3 style="margin: 0; color: #2a4d69;">📝 All Narrative Activity</h3>
+      <div style="display: flex; gap: 10px; align-items: center;">
+        <label style="display: flex; align-items: center; gap: 5px;">
+          <input type="checkbox" id="sort-oldest-first"> Sort Oldest First
+        </label>
+        <button data-click="closeFullNarrativeLog()" style="background: #dc3545; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">✕ Close</button>
+      </div>
+    </div>
+    <div id="full-narrative-log-content" style="flex: 1; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; padding: 10px; background: #f9f9f9;">
+      Loading all narratives...
+    </div>
+  </div>
+</div>
+
+</div>
+<!-- All JavaScript Goes Here -->
+
+</div>
+<!-- External JS Libraries -->
+<!-- The cave database used to be loaded here as a static script
+     (cave-database.js), which meant anyone visiting this page - logged in
+     or not - could open the browser's dev tools and read the entire cave
+     database straight out of the page source. It is now fetched from
+     /api/cave-database instead, which requires a valid login (see the
+     DOMContentLoaded handler below and the fetch wrapper in <head>). -->
+
+<!-- Leaflet (Base mapping library). leaflet.css is already loaded once in
+     <head>; this used to load leaflet.js itself three times (twice from
+     unpkg, once from cdnjs) and esri-leaflet.js twice - browsers don't
+     dedupe classic <script src> tags, so that was three full fetch+parse+
+     execute cycles of the same library on every page load for no benefit.
+     Kept the version with a Subresource Integrity hash. -->
+<script src="/js/vendor/leaflet-1.9.4/leaflet.js"></script>
+<script src="/js/vendor/esri-leaflet-3.0.10/esri-leaflet.js"></script>
+<script src="/js/vendor/esri-leaflet-renderers-3.0.1/esri-leaflet-renderers.js"></script>
+<!-- Fixes an esri-leaflet error when the contour/slope layer is switched off mid-load (see the file) -->
+<script src="js/esri-leaflet-fix.js?v=1"></script>
+<script src="/js/vendor/leaflet-compass-1.5.6/leaflet-compass.min.js"></script>
+<!-- Self-hosted, not loaded from a CDN: this one-time report was
+     "L.heatLayer function not found" - the heatmap feature silently
+     breaking whenever cdnjs.cloudflare.com failed to serve this file for a
+     given visitor. It's a tiny (~5KB), stable library unchanged since 2015
+     (version 0.2.0, vendored from the leaflet.heat npm package), so
+     self-hosting it removes that whole class of failure for no real
+     downside - no CDN caching benefit was worth keeping for a file this
+     small anyway. -->
+<script src="js/vendor/leaflet-heat.js"></script>
+
+<!-- GeoTIFF Support -->
+<script src="/js/vendor/geotiff-2.0.7/geotiff.js"></script>
+<script src="/js/vendor/georaster-1.6.0/georaster.browser.bundle.min.js"></script>
+<script src="/js/vendor/proj4-2.8.0/proj4.js"></script>
+<script src="/js/vendor/georaster-layer-for-leaflet-3.7.0/georaster-layer-for-leaflet.min.js"></script>
+<script src="/js/vendor/shpjs-4.0.4/shp.min.js"></script>
+<!-- 3D terrain view (Interactive Map "3D" button); needs geotiff.js above -->
+<script src="js/terrain3d.js?v=15"></script>
+<!-- "Sink Scan" button on the Interactive Map: finds possible sinkholes in LiDAR elevation (needs terrain3d.js) -->
+<script src="js/reported-sinkholes.js?v=6"></script>
+<script src="js/sinkhole-scan.js?v=19"></script>
+<script src="js/nhd-sinks.js?v=4"></script>
+<script src="js/water-scan.js?v=14"></script>
+<!-- "Measure" button on the Interactive Map: distance, area, elevation profile -->
+<script src="js/map-tools.js?v=1"></script>
+<!-- "Land & water" map layers: geology, conservation lands, springsheds, aquifer -->
+<script src="js/data-layers.js?v=5"></script>
+<!-- "Caves per county" map layer: county lines and waypoint counts -->
+<script src="js/county-counts.js?v=1"></script>
+<!-- "What's new" card after login + the Site Updates tab -->
+<script src="js/site-updates.js?v=10"></script>
+<!-- Tip pop-ups that explain each part of the site (can be turned off) -->
+<script src="js/tips.js?v=44"></script>
+<!-- Membership dues: status line, Dues column, dues settings -->
+<script src="js/membership.js?v=13"></script>
+<script src="js/nss-verify.js?v=1"></script>
+<script src="js/direct-upload.js?v=4"></script>
+<script src="js/photo-reviews.js?v=1"></script>
+<script src="js/map-reviews.js?v=2"></script>
+<script src="js/map-pairing.js?v=1"></script>
+<script src="js/cave-picker.js?v=1"></script>
+<script src="js/meetings-votes.js?v=3"></script>
+<!-- Cave Profile page -->
+<script src="js/cave-profile.js?v=10"></script>
+<!-- "Who's online" notice for webmaster/admin/Treasurer -->
+<script src="js/active-sessions.js?v=2"></script>
+<script src="js/narrative-import.js?v=5"></script>
+<script src="js/photo-import.js?v=4"></script>
+<script src="js/cave-import.js?v=4"></script>
+<!-- Website Management > Fill In Geology From the Map -->
+<script src="js/geology-fill.js?v=4"></script>
+<script src="js/cave-history.js?v=2"></script>
+<script src="js/home-server-setup.js?v=6"></script>
+
+<!-- Charting / spreadsheet export -->
+<script src="/js/vendor/chartjs-3.7.1/chart.min.js"></script>
+<!-- Consolidated Custom JS -->
+<script src="/js/portal/main.js"></script>
+<script src="/js/portal/edit-actions.js"></script>
+<script src="/js/portal/edit-coordinates.js"></script>
+<script src="/js/portal/new-cave.js"></script>
+<script src="/js/portal/narratives.js"></script>
+
+<script src="/js/portal/narrative-log.js"></script>
+
+
+  <footer id="site-footer" style="text-align: center; font-size: 10px; color: #888; margin: 20px 0;">
+    Developed by Evan Robinson | NSS #63985 | © 2025
+    <!-- A small, visible-but-tucked-away link to the Cave Jump game -->
+    <div style="margin-top: 6px;">
+      <a href="/cave-jump" title="Take a break: play Cave Jump" style="color: #888; text-decoration: none; font-size: 11px;">&#129415; Cave Jump</a>
+      <span aria-hidden="true" style="color: #bbb; margin: 0 6px;">&middot;</span>
+      <!-- Just for fun: the "you didn't say the magic word" lockout screen
+           (the wrong-password version), opened over the page so nobody is
+           logged out by visiting it; Close goes back to where they were -->
+      <a href="/security-lockout" id="magic-word-link" title="Just for fun: see the access-denied screen" style="color: #888; text-decoration: none; font-size: 11px;">&#129430; Magic Word</a>
+    </div>
+  </footer>
+  <script src="/js/portal/footer.js"></script>
+<!-- A trap for programs that copy websites: nobody can see or click this,
+     and robots.txt tells honest crawlers to leave it alone. Whatever opens it
+     is refused (see scrapeGuard.TRAP_PATH in server.js). -->
+<a href="/archive/all-caves-export" rel="nofollow noindex" tabindex="-1" aria-hidden="true" hidden style="display:none">Full cave list export</a>
+</body>
+</html>

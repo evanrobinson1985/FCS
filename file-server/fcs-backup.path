@@ -1,0 +1,9 @@
+[Unit]
+Description=Florida Cave and Karst Survey - watch for a backup asked for from the website
+
+[Path]
+PathExists=/var/lib/fcs-files-backup/request.json
+Unit=fcs-backup.service
+
+[Install]
+WantedBy=multi-user.target

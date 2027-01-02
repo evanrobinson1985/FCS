@@ -1,0 +1,18 @@
+{
+  "name": "fcks-clippy-build",
+  "private": true,
+  "description": "Builds httpdocs/js/clippy.bundle.js (the animated tip helpers, Clippy and Sallie) from clippy.mjs and three.js. Run: npm install && npm run build. Sallie's model: npm run build:sallie -- <salamander.glb> <helmet.glb>",
+  "scripts": {
+    "build": "esbuild clippy.mjs --bundle --minify --format=iife --target=es2019 --legal-comments=eof --outfile=../../httpdocs/js/clippy.bundle.js",
+    "build:sallie": "node build-sallie-model.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "three": "0.170.0",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "meshoptimizer": "1.3.0",
+    "sharp": "0.35.6"
+  }
+}

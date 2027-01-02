@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# The backup command on the home server (installed as /usr/local/sbin/fcs-backup).
+#   sudo fcs-backup password   choose the backup password (do this once)
+#   sudo fcs-backup backup     back up to the USB stick now (same as the website's button)
+#   sudo fcs-backup list       the backups on the stick
+#   sudo fcs-backup restore    put the newest backup's photos and maps back
+#   sudo fcs-backup status     how the last backup went
+# The website's "Back Up to USB" button is the usual way; this is for setting
+# the password and for getting the files back.
+set -uo pipefail
+APP=/opt/fcs-file-server
+PASS_FILE=/etc/fcs-backup.pass
+
+if [ "$(id -u)" != 0 ]; then echo "Run it with sudo: sudo fcs-backup ${1:-}"; exit 1; fi
+
+case "${1:-}" in
+  password)
+    echo "The backup password locks the backups on the USB stick. Without it nobody can read"
+    echo "them - including you - so also save it in a password manager, not on the stick."
+    if [ -s "$PASS_FILE" ]; then
+      echo "There is a password already. A stick prepared with the old one needs the old one,"
+      echo "or preparing again on the website (which erases it)."
+    fi
+    while :; do
+      read -rsp "New backup password (at least 10 characters): " p1; echo
+      [ "${#p1}" -ge 10 ] || { echo "Too short."; continue; }
+      read -rsp "Type it again: " p2; echo
+      [ "$p1" = "$p2" ] && break
+      echo "They don't match; try again."
+    done
+    ( umask 077; printf '%s' "$p1" > "$PASS_FILE.new" ) && chmod 600 "$PASS_FILE.new" && mv -f "$PASS_FILE.new" "$PASS_FILE"
+    unset p1 p2
+    echo "Saved. The website's Back Up to USB button can use it now."
+    ;;
+  restore)
+    echo "This puts the photos and maps from the newest backup on the stick back on this server."
+    echo "Files with the same name are replaced by the backup's copy; other files stay."
+    read -rp "Type yes to go ahead: " ok
+    [ "$ok" = yes ] || { echo "Nothing was changed."; exit 0; }
+    exec /usr/bin/node "$APP/backup.js" restore "${2:-}"
+    ;;
+  backup|list|status)
+    exec /usr/bin/node "$APP/backup.js" "$1"
+    ;;
+  *)
+    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

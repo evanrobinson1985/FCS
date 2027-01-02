@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320">
+  <rect width="480" height="320" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2"/>
+  <g fill="none" stroke="#94a3b8" stroke-width="6" stroke-linecap="round">
+    <circle cx="240" cy="130" r="44"/>
+    <path d="M240 104v28l18 12"/>
+  </g>
+  <text x="240" y="218" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#475569">Photo waiting for approval</text>
+  <text x="240" y="248" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15" fill="#64748b">A webmaster will review it soon.</text>
+</svg>

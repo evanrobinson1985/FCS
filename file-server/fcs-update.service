@@ -1,0 +1,11 @@
+[Unit]
+Description=Florida Cave and Karst Survey - update the home file server (asked for from the website)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/fcs-file-server/fcs-update.sh
+# Ubuntu's updates come first, and can be slow
+TimeoutStartSec=90min
+Nice=5
