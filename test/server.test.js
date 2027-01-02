@@ -16,7 +16,7 @@ const path = require("path");
 // httpdocs/js/portal/ (moved out of the page for the security policy)
 function portalSource() {
   const dir = path.join(__dirname, "..", "httpdocs", "js", "portal");
-  return [fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8"),
+  return [fs.readFileSync(path.join(__dirname, "..", "views", "portal.html"), "utf8"),
     ...fs.readdirSync(dir).sort().map((f) => fs.readFileSync(path.join(dir, f), "utf8"))].join("\n");
 }
 // A minimal GeoTIFF: a TIFF whose first directory has a ModelTiepoint tag
@@ -4773,7 +4773,7 @@ describe("Donate button switch", () => {
     }
   });
   test("the page and the maintenance page start with the Donate button hidden until the setting says so", () => {
-    const portal = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    const portal = fs.readFileSync(path.join(__dirname, "..", "views", "portal.html"), "utf8");
     assert.match(portal, /<a class="donate-btn" id="donate-link" style="display: none;"/);
     const maint = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "maintenance.html"), "utf8");
     assert.match(maint, /id="donate-section"[^>]*display: none;/);
@@ -5755,7 +5755,7 @@ describe("webmaster screens are sent only to confirmed accounts (GET /api/panels
   });
 
   test("the page itself carries no webmaster controls", () => {
-    const page = require("fs").readFileSync(require("path").join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    const page = require("fs").readFileSync(require("path").join(__dirname, "..", "views", "portal.html"), "utf8");
     for (const id of ["new-user-username", "user-list-table", "security-logs", "backup-upload-file", "maintenance-mode-toggle", "tab-visibility-list"]) {
       assert.ok(!page.includes(`id="${id}"`), `${id} should not be in portal.html`);
     }
@@ -5784,7 +5784,7 @@ describe("webmaster screens are sent only to confirmed accounts (GET /api/panels
   });
 
   test("the Upload Cave Maps box goes to everyone signed in (members' maps wait for review)", async () => {
-    const page = require("fs").readFileSync(require("path").join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    const page = require("fs").readFileSync(require("path").join(__dirname, "..", "views", "portal.html"), "utf8");
     assert.ok(!page.includes('id="cave-map-upload"'), "the upload box is not in portal.html");
     const as = async (u, pw) => request(app).get("/api/panels/cave-map-upload").set({ Authorization: `Bearer ${await login(u, pw)}` });
     const admin = await as("panels-admin", "PanelsAdminPass123!");
@@ -6457,7 +6457,7 @@ describe("bot and scraping prevention", () => {
   });
 
   test("the hidden trap link is in the page, and following it gets an unknown address refused", async () => {
-    const page = fs.readFileSync(path.join(__dirname, "..", "httpdocs", "portal.html"), "utf8");
+    const page = fs.readFileSync(path.join(__dirname, "..", "views", "portal.html"), "utf8");
     assert.ok(page.includes(`<a href="${guard.TRAP_PATH}"`) && guard.ROBOTS_TXT.includes("Disallow: /\n"));
     const from = { "X-Forwarded-For": "198.51.100.200", "User-Agent": BROWSER };
     assert.equal((await request(app).get("/api/site-status").set(from)).status, 200);
@@ -7157,7 +7157,7 @@ describe("scripts written inside pages are refused", () => {
     const csp = res.headers["content-security-policy"];
     const scriptSrc = csp.split(";").find((d) => d.trim().startsWith("script-src "));
     assert.ok(scriptSrc && !scriptSrc.includes("unsafe-inline"), scriptSrc);
-    for (const f of ["httpdocs/portal.html", "httpdocs/maintenance.html", "httpdocs/cave-jump.html", "views/security-lockout.html"]) {
+    for (const f of ["views/portal.html", "httpdocs/maintenance.html", "httpdocs/cave-jump.html", "views/security-lockout.html"]) {
       const html = fs.readFileSync(path.join(__dirname, "..", f), "utf8");
       const bare = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<script[^>]*\ssrc=[^>]*>\s*<\/script>/gi, "");
       assert.ok(!/<script(\s[^>]*)?>\s*[^<\s]/i.test(bare), `${f} has a script written inside it`);
@@ -7188,7 +7188,7 @@ describe("scripts written inside pages are refused", () => {
 describe("button actions (no event handlers written into pages)", () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
   const sources = () => {
-    const list = ["httpdocs/portal.html", ...fs.readdirSync(path.join(__dirname, "..", "views", "panels")).map((f) => `views/panels/${f}`),
+    const list = ["views/portal.html", ...fs.readdirSync(path.join(__dirname, "..", "views", "panels")).map((f) => `views/panels/${f}`),
       ...fs.readdirSync(path.join(__dirname, "..", "httpdocs", "js", "portal")).map((f) => `httpdocs/js/portal/${f}`),
       ...fs.readdirSync(path.join(__dirname, "..", "httpdocs", "js")).filter((f) => f.endsWith(".js") && f !== "actions.js").map((f) => `httpdocs/js/${f}`),
       "views/map-georeferencer.html", "views/security-lockout.html", "httpdocs/maintenance.html", "httpdocs/cave-jump.html"];

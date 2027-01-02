@@ -4981,7 +4981,9 @@ const DEFAULT_STATE_CODE = "FL";
 // The page is sent without its comments: they explain how the site works,
 // which is for whoever reads the code here, not for whoever reads the page's
 // source. The only comment left is the decoys' bait (lib/decoys.js).
-const PORTAL_PAGE = path.join(__dirname, "httpdocs", "portal.html");
+// (in views/, not httpdocs/: Plesk's web server hands out httpdocs/ files itself,
+// comments and all, without asking this code)
+const PORTAL_PAGE = path.join(__dirname, "views", "portal.html");
 let portalPageCache = { mtime: 0, html: "" };
 function sendPortalPage(res) {
   let html;
@@ -11650,7 +11652,7 @@ app.get("/api/security-logs", authenticateToken, requireRole("webmaster"), (req,
 
 // Create account endpoint
 // This is the public "Create New Account" form on the login page (see
-// handleCreateAccount() in httpdocs/portal.html) - it must stay reachable by
+// handleCreateAccount() in views/portal.html) - it must stay reachable by
 // anyone, so it's rate-limited instead of authenticated.
 const SIGNUP_SENT_REPLY = {
   success: true,
@@ -12160,7 +12162,7 @@ app.post("/api/change-username", authLimiter, authenticateToken, express.json(),
     // `users.find(u => u.username === req.user.username)`, would stop
     // finding this account on the very next request otherwise. Issue a
     // fresh token the same way login does, so the client can swap it in
-    // immediately (see handleChangeUsername() in httpdocs/portal.html).
+    // immediately (see handleChangeUsername() in views/portal.html).
     const token = issueSessionToken(user, req.user.sid);
 
     res.json({ success: true, message: "Username updated.", username: user.username, token, assetToken: issueAssetToken(user, req.user.sid) });
@@ -12170,7 +12172,7 @@ app.post("/api/change-username", authLimiter, authenticateToken, express.json(),
   }
 });
 
-// Every card that can appear on the Statistics tab (see httpdocs/portal.html's
+// Every card that can appear on the Statistics tab (see views/portal.html's
 // data-card-id attributes and card.dataset.cardId assignments) - the
 // allowlist a saved layout's hidden/order arrays are validated against
 // below, so a user's own record can never end up holding arbitrary strings.
